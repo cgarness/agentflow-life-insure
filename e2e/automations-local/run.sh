@@ -387,3 +387,9 @@ refusal check
 docker exec -i -e PGOPTIONS -e PGPASSWORD "$db" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < scripts/tests/automations/appointment-record-fixture.sql
 native scripts/tests/automations/appointment-record-native.ts
 docker exec -i -e PGPASSWORD "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < scripts/tests/automations/appointment-record-check.sql
+# Two stop checks with the real worker: an earlier qualifying reply that a later one hides, and a stop the move back
+# finds on an older run while another worker is at the final send decision. A case where the reminder still goes out is
+# pinned as a known gap until an approved fix.
+docker exec -i -e PGOPTIONS -e PGPASSWORD "$db" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < scripts/tests/automations/appointment-stops-fixture.sql
+native scripts/tests/automations/appointment-stops-native.ts
+docker exec -i -e PGPASSWORD "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < scripts/tests/automations/appointment-stops-check.sql
