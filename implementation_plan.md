@@ -1,3 +1,100 @@
+## November 28, 2026 (second request) — Automations V2: two stop checks with the real worker, the pilot's name, the rehearsal waived
+
+Chris asked for this on November 28, after accepting the reminder record, including the nullable `automation_runs.replaced_stop_reason` and the 60-second backoff after a confirmed Twilio rate-limit rejection. It is for draft pull request cgarness/agentflow-life-insure#536 only, which stays a draft. A merge, a production migration, a deployment, enrollment, scheduling and live delivery each still need Chris's separate approval.
+
+**Base.** `claude/cool-maxwell-15hyq7` at `1571c26`. The code last changed at `efb732d`.
+
+**Chris's instructions**
+1. **The pilot agency's name.** The pilot agency is "Family First Life - Chris Garness" (`a0000000-0000-0000-0000-000000000001`), and the pilot already points to it. The current pilot documentation, the pull request description and the final handoff use that exact name. This is a wording correction only: the production organization record and the pilot settings stay as they are.
+2. **Scope.** The work is for the workflow builder and its supporting logic.
+   - Create stays a blank canvas, with no starter workflows or templates.
+   - No workflow is created, seeded, published, scheduled or activated in production, and the existing agency draft is left alone.
+   - Enrollment and message delivery stay off.
+3. **The rehearsal is waived.** The separate rehearsal against a copy of the complete production schema is waived for this candidate and recorded as "waived by Chris, not run".
+   - **Verification basis:** the completed synthetic migration and rollback rehearsal, and the November 28 read-only production dependency comparison.
+   - **Action items:** the Mac rehearsal and the schema bundle are removed from Chris's action items. No replacement cloud rehearsal, credentials or production access is requested.
+   - **Migrations:** the waiver does not approve applying them.
+4. **Two checks,** approved to run in an isolated test environment with the real worker and simulated sends, and to update the draft's tests and records.
+   1. **An earlier qualifying reply.** The lead replies during the period when a reply should stop the reminders for Friday at 2 PM. A second reply comes after that period and becomes the latest reply on record. The appointment moves away and back to Friday at 2 PM. The earlier reply should still suppress the reminder.
+   2. **A stop discovered during a move back.** Returning the appointment to Friday at 2 PM reveals a stop on an older run. Another worker is at the final send decision before the move-back event finishes processing. The question is whether a reminder can be handed to the simulated provider in that interval.
+
+   **What to report for each check:**
+   - the event order actually tested;
+   - the expected send count, zero, and the observed send count;
+   - "unverified" where the timing cannot be reproduced.
+
+   **If a reminder goes out,** the smallest proposed fix, its affected files and any migration or rollback impact go to Chris for approval before any product code changes.
+5. **The rollback summary is corrected** wherever it appears: three protected function fingerprints changed.
+   - `automation_finish_node` and `automation_authorize_handoff` changed behavior.
+   - `automation_admit_event` changed only in a comment.
+
+   Both rollback files were read again for this:
+   - of the 25 V2 bodies they check, exactly these three digests differ between `6f170c6` and `efb732d`;
+   - the 17 first-release bodies they restore are unchanged;
+   - `automation_admit_event` is identical once its comments are removed.
+6. **A later fix.** If an approved fix later changes a migration, its checksum is refreshed and the affected synthetic migration and rollback checks are run again.
+
+**Conflicting work.** None.
+- **Base and main:** the base, `feat/self-service-automations`, is still at `d85434f`. `main` is at `83a0ed5` (November 20), with nothing since that touches these files.
+- **Open pull requests:** cgarness/agentflow-life-insure#537 is already merged into this branch, and cgarness/agentflow-life-insure#534 is its base. No other open pull request touches Automations V2.
+
+**What the code says today** (read before testing):
+- **Check 1.** A verified reply stops a booking run at once while the run follows the appointment (`private.automation_cancel_reply`, from the first release). So an earlier reply recorded when it arrives is a recorded stop for that time.
+  - **The gap the release plan lists** is a reply recorded late, after a move has already replaced the run. It is recorded late by the reply repair path, or when the mailbox sync records an email reply later.
+  - **Why it is missed:** the move back then looks for a stop rule's end through the reply watermark, which keeps only the latest reply.
+- **Check 2.** The move back's refresh (`private.automation_refresh_appointment_runs`) records a stop rule's end that it finds only then, on a run recorded as rescheduled.
+  - **Until that pass commits,** the full stop check (`private.automation_time_stopped`) cannot see that end.
+  - **Under the handoff lock,** the cross-run guard does not read it either.
+
+**The checks.** One test automation reminds a day before and an hour before the appointment, by text, and stops on a reply and on a reached contact. T is Friday at 2 PM, a day ahead; T2 is another time. Each lead gets the day-before text for T first.
+- **Check 1, an earlier reply (leads 121 to 123):**
+  - **1a:** the first reply is recorded at once. The second reply comes after the run has ended, while the appointment is still at T. Then the appointment moves to T2 and back.
+  - **1b:** the first reply is recorded at once. The appointment moves to T2, the second reply comes during the detour, and the appointment moves back.
+  - **1c:** the first reply arrives while the run follows T but is recorded late, by the worker's reply repair (as when its recording failed and is retried). The appointment moves to T2, the repair records the first reply, the second reply comes during the detour, and the appointment moves back.
+
+  **Expected for each:** at the hour before T, no hour-before text for T, and one day-before text in all.
+- **Check 2, a stop found during a move back (leads 124 to 127).** The shared setup:
+  1. A call with the lead starts.
+  2. During the call the appointment moves to T2, and the worker processes the move: the first run is recorded as rescheduled, and a new run follows T2.
+  3. The call ends after three minutes, a reached contact during the first run.
+  4. The appointment moves back to T.
+  5. Time passes for the T2 run, which follows T to its hour-before text.
+
+  **The variants:**
+  - **2a:** the move back is not yet processed when that run makes its send check and its final authorization.
+  - **2b:** an event pass processes the move back and holds its transaction open while that run is at its final authorization. A test-only wrapper around `automation_process_events` holds it.
+  - **2c:** the same, while that run makes its send check.
+  - **2d, the control:** the event pass commits before the send check.
+
+  **Expected for each:** no hour-before text for T.
+
+**How the tests treat a send.** Where a check shows a send, the native script pins the count it observed as a known gap, prints the expected and observed counts, and passes. The fix waits for Chris's approval.
+
+**Files**
+- **New test files:**
+  - `scripts/tests/automations/appointment-stops-fixture.sql`;
+  - `scripts/tests/automations/appointment-stops-native.ts`;
+  - `scripts/tests/automations/appointment-stops-check.sql`.
+
+  The fixture's helpers are test-only (the service role, on the synthetic database), and the check drops them.
+- **Harness:**
+  - `e2e/automations-local/run.sh` runs the three files after the reminder-record demonstrations;
+  - `e2e/automations-local/README.md` gets one line.
+- **Records:**
+  - this file and `WORK_LOG.md`;
+  - `docs/plans/automations-v2/release-plan.md` and `docs/plans/automations-v2/context-snapshot.md`;
+  - `docs/plans/automations-v2/complete-schema-handoff.md`, with a note at the top;
+  - `AGENT_RULES.md` (its Automations V2 lines);
+  - the pull request description.
+- **The pilot's name** goes in the six places this branch wrote "CG Financial" for the pilot agency: `WORK_LOG.md` twice, the release plan twice, and the context snapshot and this file once each. The base's first-release records keep their wording.
+- **No product code changes:** no migration, worker, frontend, rollback or dependency-check change.
+
+**Verification**
+- **The new checks** in the isolated harness.
+- **`run.sh` builder at the final commit:** the SQL suites, the races, the browser checks and every native step, including the six sign-off demonstrations.
+- **Type checks:** `npx tsc --noEmit`, and `deno check` on the new script.
+- **Unchanged files:** no migration or rollback file changes, so their checksums stand and the rollback checks are not run again.
+
 ## November 28, 2026 — Automations V2: reminders remembered across runs for the same appointment time
 
 Chris approved this on November 28, for draft pull request cgarness/agentflow-life-insure#536 only. It is one focused change: AgentFlow remembers which texts, emails and tasks it already gave for the same appointment, automation and appointment time, across runs. It is automatic, with no new builder setting.
