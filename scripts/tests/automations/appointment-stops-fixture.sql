@@ -101,10 +101,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
       JOIN public.appointments a ON a.organization_id=e.organization_id AND a.id::text=e.subject->>'appointment_id'
       WHERE e.organization_id='aacc0000-0000-4000-8000-000000000001' AND a.contact_id=p_contact AND e.processed_at IS NULL))
 $$;
--- A verified reply from the lead whose recording failed when it arrived: the signed webhook's row was written, and the
--- automation's reply observer (private.automation_verified_sms_reply) kept it for repair with the moment it was
--- received, exactly as that observer's exception handler does. The worker's repair pass records it later
--- (automation_repair_messages, then private.automation_repair_replies), as it would after any such failure.
+-- A verified reply from the lead whose recording failed when it arrived. When the automation's reply observer
+-- (private.automation_verified_sms_reply, on the signed webhook's private.contact_number_inbound_sms row) fails, its
+-- exception handler keeps the reply for repair with the moment it was received; this writes that same repair row, and
+-- only that row. The worker's repair pass records the reply later (automation_repair_messages, then
+-- private.automation_repair_replies), as it would after any such failure.
 CREATE FUNCTION public.automation_stops_fixture_late_reply(p_contact uuid) RETURNS timestamptz
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE received timestamptz:=clock_timestamp(); destination text;

@@ -417,6 +417,9 @@ const pendingAtDecision124 = (await leadOf(124)).unprocessed_changes;
 assert.ok(pendingAtDecision124 > 0, "lead 124: the move back is not processed yet");
 await work(lease124);
 const pendingAfterDecision124 = (await leadOf(124)).unprocessed_changes;
+if (count(124, hourBefore(T)) > 0) {
+  assert.ok(pendingAfterDecision124 > 0, "lead 124: the text went out while the move back was still unprocessed");
+}
 await drain();
 const after124 = await settle(124);
 expect(after124.kept, "Contact was reached", "lead 124: the event pass then found the stop rule's end on the older run");
@@ -452,6 +455,13 @@ await drain();
 const after125 = await settle(125);
 expect(passed125?.kept ?? after125.kept, "Contact was reached",
   "lead 125: the move back's pass found the stop rule's end on the older run");
+if (count(125, hourBefore(T)) > 0) {
+  // The interleaving this case is about: the send check ran before the pass, and the final authorization waited for
+  // the pass's locks and recorded the handoff only after the pass, with the stop it found, had committed.
+  assert.ok(reached125 && passed125 && after125.authorized &&
+    new Date(after125.authorized).getTime() > new Date(passed125.committing_at).getTime(),
+    `lead 125: the text was authorized after the held pass committed: ${after125.authorized} / ${passed125?.committing_at}`);
+}
 findings.push({
   check: "2b",
   order: [...setup2, "the T2 run's hour-before text: its send check",
@@ -476,6 +486,7 @@ interceptOnce(rpcAt("automation_message_check", t2run[126]), async () => {
   pass126 = heldPass(2000, older[126]);
   heldAt126 = await pass126.held;
 });
+// The send check is sent as soon as the interceptor returns, at heldAt126.
 await work(lease126);
 const decided126 = new Date().toISOString();
 expect(pendingInterceptors(), pending126, "lead 126: the send check was reached");
@@ -483,6 +494,13 @@ const passed126 = await pass126.result;
 await drain();
 const after126 = await settle(126);
 expect(passed126.kept, "Contact was reached", "lead 126: the held pass had found the stop rule's end before it committed");
+if (count(126, hourBefore(T)) > 0) {
+  // The send check ran while the pass was still open, and the handoff was recorded only after it committed.
+  assert.ok(new Date(heldAt126).getTime() < new Date(passed126.committing_at).getTime() && after126.authorized &&
+    new Date(after126.authorized).getTime() > new Date(passed126.committing_at).getTime(),
+    `lead 126: the send check ran inside the held pass and the text was authorized after it committed: ` +
+      `${heldAt126} / ${passed126.committing_at} / ${after126.authorized}`);
+}
 findings.push({
   check: "2c",
   order: [...setup2, `at the T2 run's hour-before send check: an event pass processed the move back and was held open ` +
