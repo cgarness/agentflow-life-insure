@@ -4,3 +4,8 @@
 # Commission-grid synthetic fixture: its CRLF line endings are intentional (CRLF input must import byte-for-byte),
 # so keep the committed bytes and do not report each CR as trailing whitespace. Other whitespace checks still apply.
 /supabase/tests/fixtures/commission_grids/synthetic_reference_grid.csv -text whitespace=cr-at-eol
+# Preserve the PDF cross-reference offsets and the unified diffs' blank context lines.
+/docs/design/AgentFlow_Design_Palette.pdf binary
+/docs/plans/2026-11-24-test-teardown-timers/dialer-stats-refresh-timers.patch whitespace=-blank-at-eol
+/docs/plans/2026-11-24-test-teardown-timers/floating-dialer-search-timer.patch whitespace=-blank-at-eol
+/docs/plans/2026-11-24-test-teardown-timers/twilio-call-duration-timer.patch whitespace=-blank-at-eol

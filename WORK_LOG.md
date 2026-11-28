@@ -1,3 +1,7 @@
+## November 28, 2026 — Clear the integrated builder's documentation whitespace checks
+
+The Onboarding emails and Twilio account balance jobs on PR #534 reported the same 82 whitespace warnings. 75 came from the design PDF's internal format. The other seven were single-space context lines in three saved unified diffs. Updated `.gitattributes` to mark the PDF as binary and allow those context lines in the three patch files. All four file contents are unchanged. The exact PR-base `git diff --check` and TypeScript passed. The related release scope is recorded in `implementation_plan.md`. Production release and readback are tracked separately.
+
 ## November 28, 2026 — Fix two appointment reminder stop rules on draft PR #536
 
 A qualifying reply can reach AgentFlow before an appointment moves and be verified afterward. The reply handler now records that stop against the booking run that covered the original receive time. A later reply can advance the contact's reply history without erasing the earlier decision.

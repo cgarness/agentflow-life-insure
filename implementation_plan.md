@@ -1,3 +1,7 @@
+## November 28, 2026 — Release the integrated Automations builder to the pilot
+
+Chris approved clearing the two PR #534 whitespace checks, verifying CI on the exact resulting commit, and releasing the builder for Family First Life - Chris Garness with enrollment and message delivery off. The CI fix touches `.gitattributes`, this plan, and `WORK_LOG.md`. Preserve the bytes of the design PDF and the three saved patches, and keep ordinary source whitespace checks enabled. The rollout follows the [database-first release plan](docs/plans/automations-v2/release-plan.md), including its backup and outside-calling-hours checks. Verify the pilot and the disabled execution controls before and after deployment. No workflow or live delivery is approved.
+
 ## November 28, 2026 — Approved takeover of the two appointment stop fixes
 
 Chris approved fixing cases 1c and 2a–2c on draft PR #536, starting from `7da848d`. Capture a verified reply that arrived during the period a replaced booking run followed a time even if verified after replacement. Recheck the qualifying stop at final provider authorization when a move back overlaps another worker. Preserve current-time and tenant boundaries, retry behavior, and eligible reminders.
