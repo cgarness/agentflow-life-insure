@@ -1,3 +1,82 @@
+## November 28, 2026 — Automations V2: reminders remembered across runs for the same appointment time · draft, nothing released
+
+Chris approved this change on November 28 for [draft pull request 536](https://github.com/cgarness/agentflow-life-insure/pull/536). A merge, deployment, production migration, enrollment, schedule, live workflow or message each still needs its own approval. Production was only read.
+
+**Commit.** The code is in `efb732d` ("Automations V2: remember the reminders given for an appointment time across runs"). Everything below was tested on a clean checkout of that commit. The approved plan and its two scope notes are in `b23de61`, `2e10369` and `2751f5c`. The commit that adds these records changes documentation only.
+
+**What changed**
+- **The reminder record.** `private.automation_given_steps` is a new table in the unreleased file 7. It keeps one row for each text, email or task a booking run gave, keyed by agency, automation, appointment, appointment start and step. Row-level security is on, with no policy and no grant; every lookup is filtered by `organization_id`; rows are never deleted. It is written at the final handoff and when a task is created. There is no builder setting.
+- **What was given is not given again.** A later run at the same time skips a step already given ("Already sent for this appointment time", or "Already created" for a task), and the worker records the skip and goes on. A reminder wait whose time passed is passed when another run already gave that reminder for the time ("Already reached for this appointment time"), so the still-due 1-hour text is not lost.
+- **One retry, texts only.** A text gets at most one retry across all runs for that step and time, on a qualifying new run. It needs either a Twilio 20429 or HTTP 429 rejection at least 60 seconds earlier, or a signed failed or undelivered callback with 30001 or 30003. Nothing else is retried: not 30008, not a missing or unlisted code, not any email failure, not a timeout, pending result or missing receipt.
+  - **Window:** the retry goes out only before the next reminder is due and before the appointment starts.
+  - **Opt-out:** a confirmed opt-out skips the retry and the run goes on. That is a suppression or do-not-call entry, or the consent service's SMS_SUPPRESSED or NO_CONSENT. A consent check that cannot complete holds the step, as today.
+  - **History:** both attempts stay in history. The first failure a provider reports is kept whole. A new service-role function, `automation_record_provider_receipt`, stores the callback's status and code.
+- **A stop for that time holds it.** A person's stop, or a stop rule's end (a verified reply, a reached contact, another booking), holds that time for later runs after the appointment moves away and back. A genuinely new time starts over.
+  - The move-back carry-on keeps a stop rule's end in a new nullable column, `automation_runs.replaced_stop_reason`. That includes an end it finds only then: one hidden by a cancellation, by a move made during the call, or by a wait for the provider's answer.
+  - A cheap check under the handoff lock makes a stop committed before the final handoff win.
+- **Two workers at once.** The worker that loses a duplicate-send race asks the send check again, records the step as skipped and advances. It sends nothing and does not use the retry.
+
+**Review.**
+- **First review:** five reviewers with separate lenses reported 19 findings, 1 critical, 9 minor and 9 nits. The critical one, which a skeptic confirmed, was that the move-back carry-on rewrote a later run's stop-rule reason, so that time's reminders came back. All 19 were addressed. Each was fixed, or documented where no code change was needed; for example, the record's foreign key needs no extra index because no run is ever deleted.
+- **Rechecks:** two rechecks found older paths where a stop rule that applies only when work is leased was lost before it was recorded, and one regression of that fix: a kept end also held the time the run was moved to. Both are fixed.
+- **Tests:** each fix has a check that fails without it.
+- **Scope:** both scope changes (the column, and the carry-on's new step) were recorded in the plan before the files were edited.
+
+**Verification at `efb732d`**
+- **SQL:** all 11 suites pass. The appointment suite has 89 new checks (56 fix, 33 pin) and two informational lines. Nine existing checks were changed on purpose: leads 262, 269, 273 (two), 278 to 285 (two), 289, 294 and 295.
+- **Other suites:**
+  - the rollback suite passes, and the record's rows survive the full rollback;
+  - Deno: 55 passed, 13 of them new;
+  - race checks: the 12 existing ones, checks 13 to 18 and 18b all pass.
+- **`run.sh` builder:** passes, including the six real-worker sign-off demonstrations:
+  1. **Friday at 2 PM, moved away and back:** one 24-hour text in total and one still-due 1-hour text.
+  2. **A corrected No Show or Completed:** the same.
+  3. **Two workers:** one provider call. The loser is skipped and advances without sending or using the retry. In the retry race there is exactly one second attempt.
+  4. **Stops:** a stop committed before the final handoff wins. This covers a person's stop, a verified reply and another run's stop.
+  5. **Receipts:** late and duplicate signed receipts cannot authorize a third attempt.
+  6. **A carried-on run:** it does not rewind, and it still sends the still-due 1-hour text.
+- **Other modes:** install-stops, release, backend-first and `release-full-synthetic.sh` pass.
+  - The builder, release and backend-first modes first failed before any check. Chromium could not start because the harness's temporary directory path was too long for its socket. They passed when rerun on the same commit with the default temporary directory.
+- **Type checks:** `npx tsc --noEmit` exits 0. The root config is solution-style; the app project's existing errors are unchanged. The A2P type check passes.
+- **CI on `efb732d`:** 25 of 25 jobs pass; the Supabase Preview is skipped as usual.
+
+**Migrations**
+- **Files:** file 2 (`20261124100100_automation_v2_events.sql`) and file 7 (`20261124100600_automation_v2_runtime.sql`) are edited in place; there is no eighth file.
+- **New objects:** the record table, nine functions and `automation_runs.replaced_stop_reason`.
+- **Checked functions:** of the 25 the rollbacks check, only `automation_finish_node`, `automation_authorize_handoff` and a comment in `automation_admit_event` changed.
+- **Rollbacks:** both were regenerated. The full rollback keeps the record, its rows and the column.
+- **sha256:**
+  - file 2: `4bca95f33fb1acb0004c0ff3bd5a97b26a284ddc82820873da452bbafb93f069`
+  - file 7: `0682ea83025fe1434366bde86df4d034a02bae2b29e7dc407fa5dfca3e117da4`
+  - full rollback: `73777d6b2e20036d984cf0dde8eff904db4186ff6944f0c251a1c61bfff75459`
+  - stopped-install rollback: `45c68703a917102979d3f91475d18bf116e36670bca6d1abd9dfb04dbcaaa4ce`
+  - dependency check: `a95d811495a92f7a5b55cdb1c621eae27ae8133d43331ba721c3445c5291be8f`
+  - the other five V2 files: unchanged.
+
+**Production, read-only (both checks approved).**
+- **11:37 UTC:**
+  - ledger: 396 entries ending `20261123231917 contact_first_sms_sender`, with no `automation_v2_…` entry;
+  - no record table and no `replaced_stop_reason` column;
+  - one draft definition, and zero published versions, events, runs, steps and intents.
+- **16:04 UTC:** the updated dependency check, read twice with identical results. The server's digest of the query it received matched the committed file.
+  - All 41 functions are identical to the fixture.
+  - All 39 relations are unchanged since November 27.
+  - None of the 83 names V2 creates exists in production.
+
+**Known limitations** (listed in the release plan):
+- a carried-on or resumed run never rewinds, and a reopening on the same slot starts no new run, so neither sends a retry;
+- the next reminder after a skipped retry follows its own late rule;
+- a call still in progress through the move back is not attributed;
+- the reply watermark keeps only the latest reply;
+- the cross-run guard may hold one message once;
+- S16 961 and N4 472 are unchanged.
+
+The Google Calendar cancellation overwrite is cgarness/agentflow-life-insure#542.
+
+**Blockers.** None for the draft. A release still needs Chris's separate approvals and the complete-schema rehearsal on his bundle.
+
+**Next step.** Chris reviews draft pull request 536.
+
 ## November 24, 2026 (second approval) — Automations V2: verified complete-schema rehearsal, reopened bookings, retryable late answers, send-time appointment check · draft, nothing released
 
 Chris approved five items of isolated branch work and synthetic verification for [draft pull request 536](https://github.com/cgarness/agentflow-life-insure/pull/536). Production actions, enrollment, scheduling and delivery stay under separate approval. Production was read only.

@@ -155,6 +155,8 @@ The Google Calendar cancellation overwrite stays separate, as cgarness/agentflow
 
 **Boundaries.** No push to main, merge, deployment, production migration, release-control change, enrollment, schedule, live workflow or message. Any change of scope is recorded here before its files are edited.
 
+**Delivered.** The code is in `efb732d`, tested on a clean checkout. The verification, the two read-only production checks and the checksums are in WORK_LOG.md (November 28).
+
 ## November 24, 2026 (second approval) — Automations V2: verified complete-schema rehearsal, reopened bookings, retryable late answers, send-time appointment check
 
 Chris approved, for draft PR #536 only, five items of isolated branch work and synthetic verification. Production actions, enrollment, scheduling and delivery stay under separate approval. Production was read only. The approval named each item, so this entry records that scope and what was delivered.
