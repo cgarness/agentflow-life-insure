@@ -1,3 +1,9 @@
+## November 28, 2026 — Verified the Automations V2 worker and enabled pilot enrollment
+
+Production `workflow-resume-paused` advanced from v44 to v45 on the reviewed `f06686f3` source. All 22 files returned by Supabase matched the release bytes and the existing authentication settings were preserved. Before enrollment was enabled, authenticated request `188475` returned HTTP 200 with `success: true`, zero resumed, enrolled, claimed, repaired or failed claims, and no failed stages.
+
+**Family First Life - Chris Garness** is the only agency with enrollment enabled. Delivery remains off for every agency. The pilot has one draft and zero published versions, active workflows, activation intervals, automation events, runs, tasks, callbacks or messages. An isolated V2 worker is required before recurring pilot execution. This step made no database schema or Vercel changes. [Runtime receipt](docs/plans/automations-v2/release-plan.md#production-runtime-receipt--november-28-2026)
+
 ## November 28, 2026 — Released Automations V2 for Family First Life - Chris Garness
 
 Production now serves the refreshed builder at [Automations](https://www.fflagent.com/automations) from commit `f06686f353391d24ec0312660c2b1b7fc2882bc3`, which passed all 35 GitHub Actions jobs. The primary Vercel deployment is `dpl_6ubJbwNpws9wABrGp4VzMzuvYuXL`. The previous production deployment is `dpl_AZc2iNcS9XTY2nZ6p8hpqs3MeZ5Z`. The project’s automatic domain assignment was restored to On after the three production aliases were verified.

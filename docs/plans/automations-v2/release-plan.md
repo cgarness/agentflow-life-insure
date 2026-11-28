@@ -1,5 +1,15 @@
 # Automations V2 release and rollback plan
 
+## Production runtime receipt — November 28, 2026
+
+At 23:40 UTC, Supabase activated `workflow-resume-paused` v45 from `f06686f353391d24ec0312660c2b1b7fc2882bc3`. The existing workflow-secret check and `verify_jwt=false` setting were preserved. All 22 files Supabase returned matched the candidate byte for byte. The submitted package also contained one type-only dependency omitted from the retrieved bundle.
+
+Before pilot enrollment was enabled, authenticated pg_net request `188475` returned HTTP 200 with `success: true`. The worker reported `resumed=0`, `enrolled=0`, `claimed=0`, `repaired=0`, `failed_claims=0` and `failed_stages=[]`.
+
+Enrollment was then enabled only for **Family First Life - Chris Garness** (`a0000000-0000-0000-0000-000000000001`). Message delivery remained off for every agency. Readback found one pilot draft and zero published versions, active workflows, activation intervals, automation events, runs, tasks, callbacks or messages. The channel-policy and recipient-fact tables each had zero rows.
+
+No Automations scheduler or delivery-receipt endpoint was installed. The pilot has no automation email sender and the email receipt signing secret is absent. The shared worker can resume paused legacy workflows across agencies independently of V2 enrollment. Recurring execution for this pilot needs a V2-only worker path. This runtime change involved no Vercel deployment or database schema change.
+
 ## Production frontend receipt — November 28, 2026
 
 The primary Vercel project `agentflow` serves the approved commit `f06686f353391d24ec0312660c2b1b7fc2882bc3` from deployment `dpl_6ubJbwNpws9wABrGp4VzMzuvYuXL` on www.fflagent.com, fflagent.com, and agentflow-eta.vercel.app. All 35 CI jobs passed on that commit. The previous production deployment was `dpl_AZc2iNcS9XTY2nZ6p8hpqs3MeZ5Z`. The staged release and the live domains were checked before pilot visibility was restored. The pilot was the only visible agency at 22:31 UTC. Readback found zero agencies with enrollment or delivery enabled, one existing draft and zero versions, events, runs, automated messages, callback rows or automated task receipts. No worker, scheduler or messaging endpoint was deployed. The redundant evening task was disabled before the rollout.

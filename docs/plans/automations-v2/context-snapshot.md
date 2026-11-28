@@ -1,5 +1,7 @@
 # Automations V2 context snapshot
 
+**Runtime update, November 28, 2026.** Worker v45 passed an authenticated empty-queue check. Only Family First Life - Chris Garness has enrollment enabled. The pilot has one draft and zero active workflows. Delivery is off across all agencies. Recurring execution needs a worker dedicated to V2. [Runtime receipt](release-plan.md#production-runtime-receipt--november-28-2026).
+
 **Production update, November 28, 2026.** The V2 builder is live for **Family First Life - Chris Garness** only. Production serves commit `f06686f353391d24ec0312660c2b1b7fc2882bc3` on deployment `dpl_6ubJbwNpws9wABrGp4VzMzuvYuXL`. At 22:31 UTC, enrollment and delivery were off for all agencies. There was one existing draft, with zero published versions, runs or automated messages. The earlier entries below describe the work before release. [Release receipt](release-plan.md).
 
 **November 22–25, 2026.** Branch `claude/cool-maxwell-15hyq7`, targeting `feat/self-service-automations` (PR #534's head `d85434f635bbf2d4118781e6d254798eef699363`, with main's `83a0ed509be89274d18b229239a3112de0a5dbf6` merged in as `0e49940`). On November 24 the released contact work (`2128bb641afecae1bf45e6a3ce9b3e8b2e04b15b`, which both primary domains serve, and its release record `d4bf96e`) was merged in as `5faa6ac`; `TwilioContext.tsx` is byte-identical to it.
