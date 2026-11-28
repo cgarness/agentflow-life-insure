@@ -8,10 +8,8 @@
 // arrives here. T2 is the next day, an hour earlier. Time passes further only where a step says so (the fixture's
 // automation_stops_fixture_due).
 //
-// For each case the script prints the event order it tested, the expected number of hour-before texts for T (zero)
-// and the number the synthetic provider was asked to send. Where that number is not zero, the case is a known gap: it
-// is pinned at what happens now (PINNED below), so the harness stays green while the fix waits for approval, and a
-// change in either direction fails here.
+// Each stopped case must give the provider zero hour-before texts for T. An eligible control goes through the
+// same move-back delay, then gives the provider exactly one due text. Each case reports its actual event order.
 import assert from "node:assert/strict";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { dispatchChannel } from "../../../supabase/functions/_shared/automations/channel.ts";
@@ -33,7 +31,7 @@ function expect(actual: unknown, expected: unknown, label = "") {
   assert.deepStrictEqual(actual, expected,
     `${label}\n  found:    ${JSON.stringify(actual)}\n  expected: ${JSON.stringify(expected)}`);
 }
-const leads = [121, 122, 123, 124, 125, 126, 127];
+const leads = [121, 122, 123, 124, 125, 126, 127, 128];
 expect(calls.filter((c) => leads.map(phoneOf).includes(c.get("To") ?? "")).length, 0,
   "no provider request for these leads before the checks");
 
@@ -237,7 +235,7 @@ async function call(n: number, ended: boolean) {
 function heldPass(holdMs: number, watch: string) {
   const result = db.rpc("automation_stops_fixture_held_pass", { p_hold_ms: holdMs, p_watch: watch }).then(({ data, error }) => {
     assert.ifError(error);
-    return { ...(data as { processed: number; kept: string | null; started_at: string; committing_at: string }),
+    return { ...(data as { processed: number; kept: string | null; started_at: string; blocked_handoff_at: string | null; committing_at: string }),
       returned_at: new Date().toISOString() };
   });
   const held = (async () => {
@@ -261,12 +259,6 @@ interface Finding {
   detail: string;
 }
 const findings: Finding[] = [];
-/** Interceptors set at a final authorization that a send check's refusal kept the worker from reaching. */
-let unreached = 0;
-// What happens now, by case: the hour-before texts for T the synthetic provider was asked to send. Zero is the expected
-// count in every case; a case pinned above zero is a known gap awaiting an approved fix.
-const PINNED: Record<string, number> = { "1a": 0, "1b": 0, "1c": 1, "2a": 1, "2b": 1, "2c": 1, "2d": 0 };
-
 // ---- The day before Friday at 2 PM (T) ----
 const T = new Date(Math.ceil((Date.now() + 24 * 3600_000 + 30_000) / 1000) * 1000);
 const T2 = new Date(T.getTime() + 23 * 3600_000);
@@ -379,12 +371,13 @@ for (const [check, n] of [["1a", 121], ["1b", 122], ["1c", 123]] as const) {
 // call ends after three minutes, a conversation during the first run; the appointment moves back to T.
 const check2 = [124, 125, 126, 127];
 for (const n of check2) await call(n, false);
-for (const n of check2) await move(appointment[n], T2);
+const moved = [...check2, 128]; // The same moves without a reply or a call for the positive control.
+for (const n of moved) await move(appointment[n], T2);
 await drain();
 for (const n of check2) await call(n, true);
 const older: Record<number, string> = {};
 const t2run: Record<number, string> = {};
-for (const n of check2) {
+for (const n of moved) {
   const runs = await runsOf(n);
   expect(runs.map(show), [
     "stopped:Appointment was rescheduled [w24=elapsed, t24=accepted:Verified provider receipt, w1=wait]",
@@ -409,108 +402,101 @@ async function settle(n: number) {
     shown: runs.map(show).join(" | "),
   };
 }
-// 2a Lead 124: the move back is not yet processed (no event pass has run since) when the other worker takes the T2 run
-// along T's reminders and makes the hour-before text's send check and final authorization.
-await move(appointment[124], T);
-const lease124 = await leaseToHourBefore(t2run[124]);
-const pendingAtDecision124 = (await leadOf(124)).unprocessed_changes;
-assert.ok(pendingAtDecision124 > 0, "lead 124: the move back is not processed yet");
-await work(lease124);
-const pendingAfterDecision124 = (await leadOf(124)).unprocessed_changes;
-if (count(124, hourBefore(T)) > 0) {
-  assert.ok(pendingAfterDecision124 > 0, "lead 124: the text went out while the move back was still unprocessed");
+const stoppedStep = "skipped:Stopped by a stop rule for this appointment time";
+const handoffRefusal = "Run no longer permits a provider handoff.";
+
+/** Process the move, then explicitly retry any held hour-before step, rather than inspecting only its first attempt. */
+async function finishAfterMove(n: number) {
+  await events();
+  expect((await leadOf(n)).unprocessed_changes, 0, `lead ${n}: the appointment changes committed`);
+  const run = (await runsOf(n)).find((r) => r.id === t2run[n])!;
+  if (run.status === "held" && run.node === "t1") await leaseOnly(run.id);
+  await drain();
+  return await settle(n);
 }
-await drain();
-const after124 = await settle(124);
-expect(after124.kept, "Contact was reached", "lead 124: the event pass then found the stop rule's end on the older run");
-findings.push({
-  check: "2a",
-  order: [...setup2, `the T2 run's hour-before text: send check and final authorization, with ${pendingAfterDecision124} ` +
-    `changes of the appointment still unprocessed`, "then the event pass processed the move back and kept the older run's " +
-    `stop ("${after124.kept}")`],
-  expected: 0,
-  observed: count(124, hourBefore(T)),
-  detail: `${after124.shown}; outcome ${JSON.stringify(outcomeOf(t2run[124], "t1"))}`,
-});
-// 2b Lead 125: the other worker has passed the send check; just before its final authorization an event pass processes
-// the move back and is held open, having found the stop on the older run, until after the authorization was asked for.
-// A text its send check already refuses never reaches the final authorization; then no pass is held and the move back is
-// processed by the worker's next pass, and the case records that.
-await drain();
-await move(appointment[125], T);
-const lease125 = await leaseToHourBefore(t2run[125]);
-let pass125: ReturnType<typeof heldPass> | undefined;
-let heldAt125 = "";
-const pending125 = pendingInterceptors();
-interceptOnce(rpcAt("automation_begin_message", t2run[125]), async () => {
-  pass125 = heldPass(2000, older[125]);
-  heldAt125 = await pass125.held;
-});
-await work(lease125);
-const decided125 = new Date().toISOString();
-const reached125 = pendingInterceptors() === pending125;
-if (!reached125) unreached++;
-const passed125 = pass125 ? await pass125.result : undefined;
-await drain();
-const after125 = await settle(125);
-expect(passed125?.kept ?? after125.kept, "Contact was reached",
-  "lead 125: the move back's pass found the stop rule's end on the older run");
-if (count(125, hourBefore(T)) > 0) {
-  // The interleaving this case is about: the send check ran before the pass, and the final authorization waited for
-  // the pass's locks and recorded the handoff only after the pass, with the stop it found, had committed.
-  assert.ok(reached125 && passed125 && after125.authorized &&
-    new Date(after125.authorized).getTime() > new Date(passed125.committing_at).getTime(),
-    `lead 125: the text was authorized after the held pass committed: ${after125.authorized} / ${passed125?.committing_at}`);
+async function finalAttempt(n: number, claim: AutomationClaim) {
+  let reached = false;
+  interceptOnce(rpcAt("automation_begin_message", t2run[n]), async () => { reached = true; });
+  await work(claim);
+  assert.ok(reached, `lead ${n}: the worker actually asked for the final provider handoff`);
 }
-findings.push({
-  check: "2b",
-  order: [...setup2, "the T2 run's hour-before text: its send check",
-    reached125
-      ? `at its final authorization: an event pass processed the move back and was held open (held at ${heldAt125}, ` +
-        `kept "${passed125!.kept}" inside it, committing at ${passed125!.committing_at}); the final authorization ` +
-        `answered at ${decided125}, and the text was authorized at ${after125.authorized ?? "never"}`
-      : `its send check refused it (${JSON.stringify(outcomeOf(t2run[125], "t1"))}), so it never reached the final ` +
-        "authorization and no pass was held; the worker's next pass processed the move back"],
-  expected: 0,
-  observed: count(125, hourBefore(T)),
-  detail: `${after125.shown}; outcome ${JSON.stringify(outcomeOf(t2run[125], "t1"))}`,
-});
-// 2c Lead 126: just before the other worker's send check, an event pass processes the move back and is held open, having
-// found the stop on the older run; the send check, the request's reservation and the final authorization follow.
-await move(appointment[126], T);
-const lease126 = await leaseToHourBefore(t2run[126]);
-let pass126!: ReturnType<typeof heldPass>;
-let heldAt126 = "";
-const pending126 = pendingInterceptors();
-interceptOnce(rpcAt("automation_message_check", t2run[126]), async () => {
-  pass126 = heldPass(2000, older[126]);
-  heldAt126 = await pass126.held;
-});
-// The send check is sent as soon as the interceptor returns, at heldAt126.
-await work(lease126);
-const decided126 = new Date().toISOString();
-expect(pendingInterceptors(), pending126, "lead 126: the send check was reached");
-const passed126 = await pass126.result;
-await drain();
-const after126 = await settle(126);
-expect(passed126.kept, "Contact was reached", "lead 126: the held pass had found the stop rule's end before it committed");
-if (count(126, hourBefore(T)) > 0) {
-  // The send check ran while the pass was still open, and the handoff was recorded only after it committed.
-  assert.ok(new Date(heldAt126).getTime() < new Date(passed126.committing_at).getTime() && after126.authorized &&
-    new Date(after126.authorized).getTime() > new Date(passed126.committing_at).getTime(),
-    `lead 126: the send check ran inside the held pass and the text was authorized after it committed: ` +
-      `${heldAt126} / ${passed126.committing_at} / ${after126.authorized}`);
+
+// 2a and the eligible control. With the move still unprocessed, the handoff has to wait in either case.
+for (const n of [124, 128]) {
+  await move(appointment[n], T);
+  const claim = await leaseToHourBefore(t2run[n]);
+  assert.ok((await leadOf(n)).unprocessed_changes > 0, `lead ${n}: the move back is pending before the final decision`);
+  await finalAttempt(n, claim);
+  const waiting = await leadOf(n);
+  const held = waiting.runs.find((r) => r.id === t2run[n])!;
+  assert.ok(waiting.unprocessed_changes > 0, `lead ${n}: the move back is still pending after the final decision`);
+  expect([held.status, held.node, held.reason], ["held", "t1", handoffRefusal], `lead ${n}: a retriable hold at the hour-before step`);
+  expect(sent(n), [dayBefore(T)], `lead ${n}: no provider call for the held text`);
+  assert.ok(!held.messages.t1 && !held.record.some((g) => g.node === "t1"), `lead ${n}: the hold did not spend the reminder`);
+  const after = await finishAfterMove(n);
+  const wasStopped = n === 124;
+  expect(after.kept, wasStopped ? "Contact was reached" : null, `lead ${n}: the move-back pass retained only an actual stop`);
+  const finished = (await runsOf(n)).find((r) => r.id === t2run[n])!;
+  expect(finished.steps.t1, wasStopped ? stoppedStep : "accepted:Verified provider receipt",
+    `lead ${n}: the same held reminder was rechecked after the move`);
+  // Run another full worker pass after the retry, then count provider calls and ledger entries across all runs.
+  await drain();
+  expect(sent(n), wasStopped ? [dayBefore(T)] : [dayBefore(T), hourBefore(T)], `lead ${n}: only the due texts were dispatched`);
+  const hourRecords = (await runsOf(n)).flatMap((r) => r.record).filter((g) => g.node === "t1");
+  expect(hourRecords.map((g) => [new Date(g.starts_at).getTime(), g.attempt]), wasStopped ? [] : [[T.getTime(), 1]],
+    `lead ${n}: no duplicate, retry or phantom handoff for T`);
+  findings.push({ check: wasStopped ? "2a" : "eligible control", expected: wasStopped ? 0 : 1, observed: count(n, hourBefore(T)),
+    order: [...(wasStopped ? setup2 : ["booked for T; the day-before text went out", "moved to T2 (processed), then back to T without a stop"]),
+      "reached final authorization while the move was pending; the text was held",
+      "processed the move, re-leased the held step, and ran another worker pass"],
+    detail: after.shown });
 }
-findings.push({
-  check: "2c",
-  order: [...setup2, `at the T2 run's hour-before send check: an event pass processed the move back and was held open ` +
-    `(held at ${heldAt126}, kept "${passed126.kept}" inside it, committing at ${passed126.committing_at})`,
-    "the send check, the reservation and the final authorization followed",
-    `the worker finished at ${decided126}; the text was authorized at ${after126.authorized ?? "never"}`],
-  expected: 0,
-  observed: count(126, hourBefore(T)),
-  detail: `${after126.shown}; outcome ${JSON.stringify(outcomeOf(t2run[126], "t1"))}`,
-});
+
+// 2b/2c. In 2b start the event pass after the precheck, at final authorization. In 2c start it before the precheck.
+// The held event transaction returns a PostgreSQL lock witness for the actual provider-handoff request in 2b.
+for (const n of [125, 126]) {
+  await move(appointment[n], T);
+  const claim = await leaseToHourBefore(t2run[n]);
+  const atHandoff = n === 125;
+  const hook = atHandoff ? "automation_begin_message" : "automation_message_check";
+  let pass: ReturnType<typeof heldPass> | undefined;
+  let precheckFinishedWhileOpen = false;
+  interceptOnce(rpcAt(hook, t2run[n]), async () => {
+    pass = heldPass(2500, older[n]);
+    await pass.held;
+    const outside = await leadOf(n);
+    assert.ok(outside.unprocessed_changes > 0 && !outside.runs.find((r) => r.id === older[n])!.replaced_stop_reason,
+      `lead ${n}: event processing really is still uncommitted when the worker makes its ${hook} request`);
+  });
+  if (!atHandoff) {
+    // The runtime only asks for this reservation cleanup after an eligible precheck. Observe its completion with
+    // the event transaction still open; a timestamp captured before calling the precheck would not prove that.
+    interceptOnce(rpcAt("automation_release_refused_dispatch", t2run[n]), async () => {
+      const { data, error } = await db.rpc("automation_stops_fixture_pass_held");
+      assert.ifError(error);
+      precheckFinishedWhileOpen = data === true;
+    });
+  }
+  await work(claim);
+  assert.ok(pass, `lead ${n}: the worker reached ${hook}`);
+  const processed = await pass.result;
+  expect(processed.kept, "Contact was reached", `lead ${n}: the event worker found the older run's stop before it committed`);
+  if (atHandoff) {
+    assert.ok(processed.blocked_handoff_at, "2b: PostgreSQL saw automation_begin_message waiting on the uncommitted event pass");
+  } else {
+    assert.ok(precheckFinishedWhileOpen, "2c: the worker completed its send check while the event pass still held the transaction");
+  }
+  const after = await finishAfterMove(n);
+  expect(after.authorized, null, `lead ${n}: no hour-before provider authorization`);
+  expect((await runsOf(n)).find((r) => r.id === t2run[n])!.steps.t1, stoppedStep,
+    `lead ${n}: the worker eventually skipped the reminder for the recorded stop`);
+  findings.push({ check: atHandoff ? "2b" : "2c", expected: 0, observed: count(n, hourBefore(T)),
+    order: [...setup2, atHandoff ? "send check passed, then the move-back event pass was held open" :
+      "the move-back pass was held open; the worker completed the send check before it committed",
+      ...(processed.blocked_handoff_at ? [`the handoff request was blocked on that transaction at ${processed.blocked_handoff_at}`] : []),
+      `the event pass committed its stop at ${processed.committing_at}; the reminder was skipped`],
+    detail: after.shown });
+}
 // 2d Lead 127 (control): the event pass processes the move back and commits before the other worker's send check.
 await move(appointment[127], T);
 await events();
@@ -523,7 +509,7 @@ const after127 = await settle(127);
 findings.push({
   check: "2d",
   order: [...setup2, `the event pass processed the move back and committed (kept "${kept127}")`,
-    "then the T2 run's hour-before text: send check and final authorization"],
+    "then the T2 run's hour-before send check saw the committed stop"],
   expected: 0,
   observed: count(127, hourBefore(T)),
   detail: `${after127.shown}; outcome ${JSON.stringify(outcomeOf(t2run[127], "t1"))}`,
@@ -535,13 +521,11 @@ for (const n of check2) {
 
 // ---- Report ----
 for (const f of findings) {
-  console.log(`CHECK ${f.check}: expected ${f.expected} hour-before texts for T, observed ${f.observed}` +
-    (f.observed === f.expected ? "" : " (KNOWN GAP, pinned until an approved fix)"));
+  console.log(`CHECK ${f.check}: expected ${f.expected} hour-before texts for T, observed ${f.observed}`);
   f.order.forEach((step, i) => console.log(`  ${i + 1}. ${step}`));
   console.log(`  runs: ${f.detail}`);
+  expect(f.observed, f.expected, `hour-before provider handoffs for ${f.check}`);
 }
-expect(Object.fromEntries(findings.map((f) => [f.check, f.observed])), PINNED,
-  "the observed hour-before texts for T, case by case, are what is pinned");
-expect(pendingInterceptors(), unreached, "every interceptor was reached, or its final authorization never was");
+expect(pendingInterceptors(), 0, "every planned interleaving was reached");
 console.log("Verified the two stop checks with the real worker: " +
   findings.map((f) => `${f.check} expected ${f.expected}, observed ${f.observed}`).join("; ") + ".");

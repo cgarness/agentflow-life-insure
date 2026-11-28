@@ -829,6 +829,34 @@ begin
     end loop;
   end if;
   if private.automation_message_issue(run) is not null then return false; end if;
+  -- On a move back, the event worker may discover a qualifying stop on a previously rescheduled run.
+  -- Its transaction records the stop and marks the move processed together. After taking our locks,
+  -- read both in one snapshot: either the move is still pending (including intake repair), or its
+  -- recorded stop is visible. A processed move without a stop permits the still-due reminder.
+  if origin.event_type='appointment_booked' and exists (
+    select 1 from private.appointment_occurrences slot
+    join private.automation_events booking on booking.organization_id=slot.organization_id
+      and booking.event_type='appointment_booked' and booking.subject ? 'appointment_id'
+      and booking.subject->>'appointment_id'=slot.appointment_id::text
+    join private.automation_runs prior on prior.organization_id=booking.organization_id and prior.event_id=booking.id
+      and prior.workflow_id=run.workflow_id and prior.id<>run.id and prior.status='stopped'
+      and prior.reason='Appointment was rescheduled'
+    join private.appointment_occurrences previous on previous.organization_id=slot.organization_id
+      and previous.id=prior.reminded_for and previous.appointment_id=slot.appointment_id
+      and previous.id<>slot.id and previous.scheduled_start=slot.scheduled_start
+    join public.workflow_versions v on v.organization_id=prior.organization_id and v.workflow_id=prior.workflow_id
+      and v.id=prior.version_id
+    cross join lateral (select md5(slot.id::text||':moved')::uuid as source_id) move
+    where slot.organization_id=run.organization_id and slot.appointment_id=nullif(origin.subject->>'appointment_id','')::uuid
+      and slot.closed_at is null and (
+        prior.replaced_stop_reason in ('Verified reply received','Contact was reached','Appointment booked')
+        or (prior.contact_id is not null and 'true' in (v.graph#>>'{settings,stop_on_reply}',
+          v.graph#>>'{settings,stop_on_contact}',v.graph#>>'{settings,stop_on_booking}') and (
+          exists (select 1 from private.automation_events e where e.organization_id=slot.organization_id
+            and e.event_type='appointment_changed' and e.source_id=move.source_id and e.processed_at is null)
+          or exists (select 1 from private.automation_intake_recovery i where i.organization_id=slot.organization_id
+            and i.event_type='appointment_changed' and i.source_id=move.source_id))))
+  ) then return false; end if;
   update private.automation_intents set status='handed_off'
     where organization_id=scope.organization_id and run_id=p_run and node_id=p_node and status='prepared';
   if not found then return false; end if;

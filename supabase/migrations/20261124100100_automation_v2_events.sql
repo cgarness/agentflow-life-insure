@@ -73,6 +73,36 @@ CREATE INDEX automation_runs_by_event ON private.automation_runs(organization_id
 -- "Stop when an appointment is booked" looks up a contact's first slots.
 CREATE INDEX automation_appointment_first_slots ON private.appointment_occurrences(organization_id,contact_id) WHERE seq=1;
 
+create or replace function private.automation_cancel_reply(p_org uuid,p_contact uuid,p_contact_type text,p_at timestamptz)
+returns void language plpgsql security definer set search_path='' as $$
+begin
+  if p_at is null then return; end if;
+  perform pg_advisory_xact_lock(hashtextextended('automation-contact:'||p_org::text||p_contact_type||p_contact::text,0));
+  insert into private.automation_reply_watermarks as watermark(organization_id,contact_type,contact_id,latest_reply_at)
+    values(p_org,p_contact_type,p_contact,p_at) on conflict (organization_id,contact_type,contact_id)
+    do update set latest_reply_at=greatest(watermark.latest_reply_at,excluded.latest_reply_at);
+  update private.automation_runs r set status='stopped',reason='Verified reply received',
+    ended_at=clock_timestamp(),updated_at=clock_timestamp(),lease_token=null,leased_until=null
+  from public.workflow_versions v,private.automation_events e
+  where v.organization_id=r.organization_id and v.workflow_id=r.workflow_id and v.id=r.version_id
+    and e.organization_id=r.organization_id and e.id=r.event_id and e.occurred_at<=p_at
+    and r.organization_id=p_org and r.contact_type=p_contact_type and r.contact_id=p_contact
+    and r.status in ('queued','waiting','held','unknown') and v.graph#>>'{settings,stop_on_reply}'='true';
+
+  -- A verified reply can arrive through repair after its run was replaced. Keep its
+  -- original receive time's decision on that run before another reply advances the watermark.
+  update private.automation_runs r set replaced_stop_reason='Verified reply received',updated_at=clock_timestamp()
+    from private.automation_events e, public.workflow_versions v, private.appointment_occurrences o
+    where r.organization_id=p_org and r.contact_type=p_contact_type and r.contact_id=p_contact
+      and r.status='stopped' and r.reason='Appointment was rescheduled' and r.replaced_stop_reason is null
+      and e.organization_id=r.organization_id and e.id=r.event_id and e.event_type='appointment_booked'
+      and e.subject->>'appointment_id'=o.appointment_id::text
+      and v.organization_id=r.organization_id and v.workflow_id=r.workflow_id and v.id=r.version_id
+      and v.graph#>>'{settings,stop_on_reply}'='true'
+      and o.organization_id=r.organization_id and o.id=r.reminded_for
+      and p_at>=coalesce(r.stops_from,e.occurred_at) and p_at<least(r.ended_at,o.closed_at);
+end $$;
+
 CREATE FUNCTION private.automation_contact_type(p_org uuid,p_contact uuid)
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT kind FROM (

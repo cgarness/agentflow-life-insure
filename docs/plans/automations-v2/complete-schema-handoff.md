@@ -1,6 +1,8 @@
 # Complete-schema rehearsal: operator handoff
 
-The seven Automations V2 files and both rollbacks are rehearsed on an isolated copy of the complete current production schema by `bash e2e/automations-local/run.sh release-full ARCHIVE RECEIPTS`. This page is for the person who runs it. It needs no repository, GitHub, Vercel or Supabase change, and nothing on it is a credential or customer data.
+**Archived procedure. For the current PR #536 candidate, the complete production-schema rehearsal is waived by Chris, not run.** The verification basis is the synthetic migration and rollback rehearsal and the November 28 read-only production dependency comparison. No operator action, credentials or replacement rehearsal is requested for this candidate.
+
+If a future release calls for this procedure, `bash e2e/automations-local/run.sh release-full ARCHIVE RECEIPTS` exercises the seven migrations and both rollbacks on an isolated copy of the complete production schema.
 
 ## Who can produce the bundle
 

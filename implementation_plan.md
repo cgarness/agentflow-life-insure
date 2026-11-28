@@ -1,3 +1,9 @@
+## November 28, 2026 — Approved takeover of the two appointment stop fixes
+
+Chris approved fixing cases 1c and 2a–2c on draft PR #536, starting from `7da848d`. Capture a verified reply that arrived during the period a replaced booking run followed a time even if verified after replacement. Recheck the qualifying stop at final provider authorization when a move back overlaps another worker. Preserve current-time and tenant boundaries, retry behavior, and eligible reminders.
+
+**Intended files.** Unreleased migrations `20261124100100_automation_v2_events.sql` and `20261124100600_automation_v2_runtime.sql`, both `20261124100600` rollback scripts, `supabase/ops/automation_v2_dependency_check.sql`, `e2e/automations-local/{run.sh,install-stops.sh,README.md}`, `scripts/tests/automations/appointment-stops-{native.ts,fixture.sql,check.sql}`, and the current implementation plan, work log, rules, release plan, context snapshot and handoff. Use disposable synthetic data for before/after tests and supported rollback paths. Run TypeScript, check the changed SQL and execute the native worker scenarios. The full production-schema rehearsal is waived by Chris, not run. Do not modify production or enable workflows. The pilot is Family First Life - Chris Garness.
+
 ## November 28, 2026 (second request) — Automations V2: two stop checks with the real worker, the pilot's name, the rehearsal waived
 
 Chris asked for this on November 28, after accepting the reminder record, including the nullable `automation_runs.replaced_stop_reason` and the 60-second backoff after a confirmed Twilio rate-limit rejection. It is for draft pull request cgarness/agentflow-life-insure#536 only, which stays a draft. A merge, a production migration, a deployment, enrollment, scheduling and live delivery each still need Chris's separate approval.
@@ -88,7 +94,7 @@ Chris asked for this on November 28, after accepting the reminder record, includ
   - the pull request description.
 - **The pilot's name** goes in the six places this branch wrote "CG Financial" for the pilot agency: `WORK_LOG.md` twice, the release plan twice, and the context snapshot and this file once each. The base's first-release records keep their wording.
 - **No product code changes:** no migration, worker, frontend, rollback or dependency-check change.
-- **Scope change** (recorded before the file is added). Both checks sent a reminder (1c, and 2a to 2c), so the fixes are proposed for Chris's approval. The prototype that closed them in a scratch copy is committed for review only, as `docs/plans/automations-v2/proposed-stop-fixes.patch`. Nothing in it is applied to the branch's migrations or tests, as with the proposed patches in `docs/plans/2026-11-24-test-teardown-timers/`.
+- **Original proposal.** The baseline recorded extra reminders in 1c and 2a–2c. The scratch prototype mentioned in planning was never added to this branch. The approved implementation is recorded in the newer entry above.
 
 **Verification**
 - **The new checks** in the isolated harness.

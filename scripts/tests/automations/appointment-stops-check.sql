@@ -1,7 +1,7 @@
 -- Run after appointment-stops-native.ts. Confirms from the database what the worker recorded for the two stop checks:
 -- the texts handed to the provider for each lead, the reminder record's rows, and the stop rule's end the move back kept
--- on the older run. The counts match the native script's: no hour-before text for T where the stop held (leads 121, 122
--- and 127), and one where it did not, the known gaps pinned until an approved fix (leads 123 to 126). Then drops the
+-- on the older run. The seven stopped leads have no hour-before handoff. The eligible control has one hour-before
+-- handoff at T after the event finished, on its first attempt. Then drops the
 -- fixture's test-only functions.
 \set ON_ERROR_STOP on
 BEGIN;
@@ -47,9 +47,9 @@ BEGIN
       'lead '||n||', the earlier reply recorded as it arrived: only the day-before text for T: '||pg_temp.texts(n)||' / '
         ||pg_temp.record(n)||' / '||pg_temp.first_run(n));
   END LOOP;
-  PERFORM pg_temp.ok(pg_temp.texts(123)='t24:r1:accepted, t1:r1:accepted' AND pg_temp.record(123)='t24@T#1:r1, t1@T#1:r1'
-      AND pg_temp.first_run(123)='completed:Verified provider receipt',
-    'lead 123, the earlier reply recorded late (known gap): the first run was carried on at T and gave the hour-before text: '
+  PERFORM pg_temp.ok(pg_temp.texts(123)='t24:r1:accepted' AND pg_temp.record(123)='t24@T#1:r1'
+      AND pg_temp.first_run(123)='stopped:Appointment was rescheduled (kept: Verified reply received)',
+    'lead 123: the repaired earlier reply held T despite the later reply; only the day-before text was given: '
       ||pg_temp.texts(123)||' / '||pg_temp.record(123)||' / '||pg_temp.first_run(123));
   -- The reply watermark holds one time, the later reply's: for lead 121 after its first run ended with the earlier reply,
   -- and for leads 122 and 123 after the move to the other time started their second run.
@@ -68,21 +68,21 @@ BEGIN
   FOREACH n IN ARRAY ARRAY[124,125,126,127] LOOP
     PERFORM pg_temp.ok(pg_temp.first_run(n)='stopped:Appointment was rescheduled (kept: Contact was reached)',
       'lead '||n||': the move back kept the stop rule''s end on the older run: '||pg_temp.first_run(n));
-  END LOOP;
-  FOREACH n IN ARRAY ARRAY[124,125,126] LOOP
-    PERFORM pg_temp.ok(pg_temp.texts(n)='t24:r1:accepted, t1:r2:accepted' AND pg_temp.record(n)='t24@T#1:r1, t1@T#1:r2',
-      'lead '||n||', the final send decision before the move back committed (known gap): the hour-before text went out: '
+    PERFORM pg_temp.ok(pg_temp.texts(n)='t24:r1:accepted' AND pg_temp.record(n)='t24@T#1:r1'
+        AND (SELECT s.status||':'||s.reason FROM private.automation_steps s JOIN pg_temp.ords(n) o ON o.run_id=s.run_id
+          WHERE o.ord=2 AND s.node_id='t1')='skipped:Stopped by a stop rule for this appointment time',
+      'lead '||n||': the worker skipped the hour-before step without a provider handoff or reminder record: '
         ||pg_temp.texts(n)||' / '||pg_temp.record(n));
   END LOOP;
-  PERFORM pg_temp.ok(pg_temp.texts(127)='t24:r1:accepted' AND pg_temp.record(127)='t24@T#1:r1'
-      AND (SELECT s.reason FROM private.automation_steps s JOIN pg_temp.ords(127) o ON o.run_id=s.run_id
-        WHERE o.ord=2 AND s.node_id='t1')='Stopped by a stop rule for this appointment time',
-    'lead 127, the move back processed first: the hour-before text was skipped for the older run''s stop: '
-      ||pg_temp.texts(127)||' / '||pg_temp.record(127));
+  PERFORM pg_temp.ok(pg_temp.texts(128)='t24:r1:accepted, t1:r2:accepted'
+      AND pg_temp.record(128)='t24@T#1:r1, t1@T#1:r2'
+      AND pg_temp.first_run(128)='stopped:Appointment was rescheduled',
+    'lead 128: the pending move held its reminder, and the eligible reminder then went once: '
+      ||pg_temp.texts(128)||' / '||pg_temp.record(128));
   -- No text for any other time, and nothing for these leads outside this automation.
   PERFORM pg_temp.ok(NOT EXISTS (SELECT 1 FROM private.automation_given_steps g JOIN public.appointments a
       ON a.organization_id=g.organization_id AND a.id=g.appointment_id
-    WHERE g.organization_id=pg_temp.cid(1) AND a.contact_id IN (SELECT pg_temp.cid(x) FROM generate_series(121,127) x)
+    WHERE g.organization_id=pg_temp.cid(1) AND a.contact_id IN (SELECT pg_temp.cid(x) FROM generate_series(121,128) x)
       AND (g.workflow_id<>pg_temp.cid(70) OR g.starts_at<>a.start_time)),
     'nothing was given for another time or by another automation');
 END $$;
@@ -91,4 +91,4 @@ DROP FUNCTION public.automation_stops_fixture_due(uuid[]),public.automation_stop
   public.automation_stops_fixture_held_pass(integer,uuid),public.automation_stops_fixture_pass_held();
 COMMIT;
 NOTIFY pgrst,'reload schema';
-\echo 'Verified the two stop checks from the database: no hour-before text for T where the stop held (leads 121, 122, 127); one where it did not, the known gaps (leads 123 to 126).'
+\echo 'Verified the two stop checks from the database: seven stopped cases with no hour-before handoff for T; one eligible reminder after the move was processed.'

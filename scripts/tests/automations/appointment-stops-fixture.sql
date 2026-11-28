@@ -2,12 +2,12 @@
 -- appointment-record-check.sql on the same fresh local database, with isolated dummy credentials and the loopback-only
 -- channel transport, then appointment-stops-native.ts and appointment-stops-check.sql.
 -- One automation reminds a day before an appointment and an hour before it, by text, and stops on a verified reply and
--- on a reached contact. Leads 121 to 127 are booked, moved, replied for and called in the native script, as the CRM,
+-- on a reached contact. Leads 121 to 128 are booked, moved, replied for and called in the native script, as the CRM,
 -- the signed SMS webhook and the dialer record them:
 --   check 1 (leads 121 to 123): a reply while a reply should stop the reminders for Friday at 2 PM, a later reply that
 --   becomes the latest on record, and a move away and back;
 --   check 2 (leads 124 to 127): a stop the move back finds only then, on an older run, while another worker is at the
---   final send decision before that move back has been processed.
+--   final send decision before that move back has been processed; lead 128 follows the same moves without a stop.
 \set ON_ERROR_STOP on
 BEGIN;
 DO $$ BEGIN
@@ -48,7 +48,7 @@ BEGIN
  -- Turned on from now: bookings from here on start its runs.
  INSERT INTO public.automation_intervals(organization_id,workflow_id,version_id,starts_at)
  VALUES(pg_temp.cid(1),pg_temp.cid(70),pg_temp.cid(71),clock_timestamp());
- FOR n IN 121..127 LOOP
+ FOR n IN 121..128 LOOP
    destination:='+1202555'||lpad(n::text,4,'0');
    INSERT INTO public.leads(id,organization_id,first_name,phone,user_id)
     VALUES(pg_temp.cid(n),pg_temp.cid(1),'Stops '||n,destination,pg_temp.cid(2));
@@ -146,15 +146,30 @@ END $$;
 CREATE FUNCTION public.automation_stops_fixture_held_pass(p_hold_ms integer,p_watch uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE processed integer; started timestamptz:=clock_timestamp(); kept text;
+  deadline timestamptz; blocked_at timestamptz;
 BEGIN
   IF p_hold_ms NOT BETWEEN 100 AND 3000 THEN RAISE EXCEPTION 'Hold between 100 and 3000 ms.'; END IF;
   processed:=public.automation_process_events(25);
   PERFORM pg_advisory_xact_lock(424242,70);
-  PERFORM pg_sleep(p_hold_ms/1000.0);
+  -- The first worker still owns the run lock. Witness the other worker's actual blocked SQL request before
+  -- committing, even when no message is ultimately authorized and there is no handoff timestamp to compare.
+  deadline:=clock_timestamp()+p_hold_ms*interval '1 millisecond';
+  LOOP
+    PERFORM pg_catalog.pg_stat_clear_snapshot();
+    IF EXISTS (SELECT FROM pg_catalog.pg_stat_activity a
+      WHERE a.datname=current_database() AND a.pid<>pg_backend_pid()
+        AND pg_backend_pid()=ANY(pg_catalog.pg_blocking_pids(a.pid))
+        AND a.query LIKE '%automation_begin_message%') THEN
+      blocked_at:=clock_timestamp();
+      EXIT;
+    END IF;
+    EXIT WHEN clock_timestamp()>=deadline;
+    PERFORM pg_sleep(0.015);
+  END LOOP;
   SELECT r.replaced_stop_reason INTO kept FROM private.automation_runs r
     WHERE r.organization_id='aacc0000-0000-4000-8000-000000000001' AND r.workflow_id='aacc0000-0000-4000-8000-000000000070'
       AND r.id=p_watch;
-  RETURN jsonb_build_object('processed',processed,'kept',kept,'started_at',started,'committing_at',clock_timestamp());
+  RETURN jsonb_build_object('processed',processed,'kept',kept,'started_at',started,'blocked_handoff_at',blocked_at,'committing_at',clock_timestamp());
 END $$;
 -- Whether the held event pass has run and not yet committed.
 CREATE FUNCTION public.automation_stops_fixture_pass_held() RETURNS boolean
