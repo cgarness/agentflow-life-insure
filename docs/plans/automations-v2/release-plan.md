@@ -1,10 +1,36 @@
 # Automations V2 release and rollback plan
 
-**Draft PR #536, November 28, 2026.** The current candidate protects appointment reminders against two stops that could be missed after a move away and back. The changes are confined to the draft. Every production release step below needs Chris's separate approval.
+## Production frontend receipt — November 28, 2026
 
-## What production holds today
+The primary Vercel project `agentflow` serves the approved commit `f06686f353391d24ec0312660c2b1b7fc2882bc3` from deployment `dpl_6ubJbwNpws9wABrGp4VzMzuvYuXL` on www.fflagent.com, fflagent.com, and agentflow-eta.vercel.app. All 35 CI jobs passed on that commit. The previous production deployment was `dpl_AZc2iNcS9XTY2nZ6p8hpqs3MeZ5Z`. The staged release and the live domains were checked before pilot visibility was restored. The pilot was the only visible agency at 22:31 UTC. Readback found zero agencies with enrollment or delivery enabled, one existing draft and zero versions, events, runs, automated messages, callback rows or automated task receipts. No worker, scheduler or messaging endpoint was deployed. The redundant evening task was disabled before the rollout.
 
-Historical read-only checks from November 24–28, 2026 against Supabase `jncvvsvckxhqgqvkppmj`. The current two-fix candidate has no new production reading.
+Vercel’s project-wide automatic assignment of production domains was temporarily turned off for the deployment and verified off before staging. The verified staged deployment was promoted by ID. The original On setting was restored and confirmed in the reloaded project dashboard. The live application and its new bundle returned HTTP 200. The apex redirected to the canonical www domain. The available browser session was signed out, so a signed-in visual check of the pilot canvas is outstanding.
+
+## Production database receipt — November 28, 2026
+
+The seven Automations V2 migrations from `f06686f353391d24ec0312660c2b1b7fc2882bc3` were installed on Supabase project `jncvvsvckxhqgqvkppmj`. The 22:28 UTC check found one existing workflow definition, zero published versions, runs, events, intents or reminder records. Builder visibility, enrollment and message delivery were off across all agencies during installation. At this checkpoint the frontend rollout and restoring builder visibility for **Family First Life - Chris Garness** were still pending.
+
+**Maintenance and preflight.** Chris confirmed nobody was dialing that Saturday. At 21:55 UTC, the live check found zero inbound and outbound calls that day across all agencies, no recently active dialer sessions, and no conflicting writes or waiting locks on the checked tables. This was a temporary maintenance window inside the configured calling hours. Supabase showed a scheduled physical backup from November 28 at 10:24:38 UTC with Restore available. The preflight found 396 ledger entries, zero V2 migrations, all 18 first-release function fingerprints intact, and all 42 dependency functions matching the fixture. Of 39 relations, 35 matched the fixture. Existing indexes and triggers on calls, organizations, profiles and wins accounted for the four differences. None of the 83 names V2 creates was present.
+
+**Migration receipt.** The ledger recorded each migration as a single statement. Its bytes matched the SHA-256 for its prepared file in the [release manifest](#approved-source-checksums). The current files under `supabase/migrations/` use the recorded versions and keep those exact bytes.
+
+| Prepared filename at `f06686f` | Current filename and production ledger version |
+| --- | --- |
+| `20261124100000_automation_v2_authoring.sql` | `20261128215652_automation_v2_authoring.sql` |
+| `20261124100100_automation_v2_events.sql` | `20261128215905_automation_v2_events.sql` |
+| `20261124100200_automation_v2_tasks.sql` | `20261128215909_automation_v2_tasks.sql` |
+| `20261124100300_automation_v2_appointment_timing.sql` | `20261128215913_automation_v2_appointment_timing.sql` |
+| `20261124100400_automation_v2_inbound_callbacks.sql` | `20261128215928_automation_v2_inbound_callbacks.sql` |
+| `20261124100500_automation_v2_policy_issuance.sql` | `20261128215933_automation_v2_policy_issuance.sql` |
+| `20261124100600_automation_v2_runtime.sql` | `20261128222736_automation_v2_runtime.sql` |
+
+The original install-state probe at `f06686f` had SHA-256 `69b2d87caba4dcb6e1bff7f0c25590649c77823faa4b24c24016f3c8b5e23f58`. Updating its seven displayed version IDs for the repository filenames changed the probe's SHA-256 to `32f0534daea9dba1df8f416d0ce4dbc8cd8f095e3449e851df1bf55bf1b75b43`. It still detects installation by database objects. The rollback filenames, rollback digests and dependency-query digest retain the values in the approved manifest.
+
+**Advisor comparison.** New security findings covered RLS enabled without policies on `private.automation_sms_purposes`, `private.automation_task_receipts`, `private.automation_answer_settlements`, `private.automation_given_steps` and `public.inbound_callbacks`. The four private tables have no browser grant and the callback list uses agency-scoped functions. Ten additional authenticated-callable security-definer functions were flagged. The counts for anonymous-callable security-definer functions and for public tables with RLS disabled were unchanged, including the two pre-existing RLS-disabled tables. The performance advisor flagged the `automation_given_steps` foreign key on `run_id` and eight new indexes with no recorded scans. The health advisor returned no finding.
+
+## Historical production readings before installation
+
+The following table records the November 24–28 observations used while preparing the release.
 
 | Item | Observed |
 | --- | --- |
@@ -23,17 +49,19 @@ Historical read-only checks from November 24–28, 2026 against Supabase `jncvvs
 
 ### How the V2 versions fit the ledger
 
-The ledger records the version a migration was applied at, not the file name: the repository's `20261123170000_contact_first_sms_sender.sql` is ledger entry `20261123231917`. The seven V2 files are numbered `20261124100000` to `20261124100600`, after both the newest repository file and the ledger's tail, so they keep their order whichever version each is recorded at. After applying, rename each file to its recorded version without changing its bytes, as AGENT_RULES requires. Check for V2 by the names `automation_v2_authoring` … `automation_v2_runtime` and with `supabase/ops/automation_v2_install_state.sql`, never by file version.
+Use the ledger and filename mapping above for the deployed SQL. The install-state probe detects V2 by checking the database objects created by each migration. The ledger also records the names `automation_v2_authoring` through `automation_v2_runtime`.
 
-## What ships
+## Release contents
 
 | Part | Content |
 | --- | --- |
-| Seven migrations | `20261124100000` through `20261124100600` under `supabase/migrations/`, applied in order. |
+| Seven migrations | Listed in application order in the production database receipt above. |
 | Frontend | The exact commit Chris approves, named in the approval request. |
 | Worker package | `supabase/functions/_shared/automations/` as used by `workflow-resume-paused`. Only needed when execution is turned on. It asks `automation_message_check` before it reserves a text's provider request, and `automation_release_refused_dispatch` first, so a text an earlier lease had refused before its handoff can be reserved again. An SMS attempt that ends without a handoff cancels its own unsent reservation (`sms_cancel_prepared_dispatch`) in any texting mode. It finishes a step the check answers `skip:` as skipped and goes on, sends a text the check answers `retry:` once, and asks the check again after a refused handoff (the reminder record, under Decisions for Chris). |
 
-SHA-256 checksums of the files in the current draft. The two stop fixes changed migration files 2 and 7, both rollbacks and the dependency query.
+### Approved source checksums
+
+This historical manifest identifies the files used for the database release at `f06686f`. Use the production receipt above to map the seven prepared filenames to their current directory entries and find the updated install-state probe digest. [Approved source tree](https://github.com/cgarness/agentflow-life-insure/tree/f06686f353391d24ec0312660c2b1b7fc2882bc3)
 
 | File | SHA-256 |
 | --- | --- |

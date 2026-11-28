@@ -23,7 +23,7 @@ base=${1:?base database required}
 out=${AUTOMATION_UI_EVIDENCE:-/tmp/automation-ui-evidence}
 mkdir -p "$out"
 pg=(docker exec -i -e PGPASSWORD "$db")
-files=(supabase/migrations/2026112410{00,01,02,03,04,05,06}00_automation_v2_*.sql)
+files=(supabase/migrations/*_automation_v2_{authoring,events,tasks,appointment_timing,inbound_callbacks,policy_issuance,runtime}.sql)
 [[ ${#files[@]} == 7 ]] && for file in "${files[@]}"; do [[ -f $file ]]; done
 dest=$(docker exec "$db" mktemp -d /tmp/automation-install.XXXXXX)
 docker exec "$db" mkdir -p "$dest/migrations/rollback" "$dest/tests" "$dest/ops"

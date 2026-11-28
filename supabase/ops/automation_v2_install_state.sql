@@ -8,13 +8,13 @@
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '5s';
 WITH files(n, version, name, present) AS (VALUES
-  (1, '20261124100000', 'automation_v2_authoring', to_regprocedure('public.automation_sms_requirements(uuid)') IS NOT NULL),
-  (2, '20261124100100', 'automation_v2_events', to_regprocedure('private.automation_stop_check(private.automation_runs)') IS NOT NULL),
-  (3, '20261124100200', 'automation_v2_tasks', to_regclass('private.automation_task_receipts') IS NOT NULL),
-  (4, '20261124100300', 'automation_v2_appointment_timing', to_regprocedure('private.automation_capture_appointment_slot()') IS NOT NULL),
-  (5, '20261124100400', 'automation_v2_inbound_callbacks', to_regclass('public.inbound_callbacks') IS NOT NULL),
-  (6, '20261124100500', 'automation_v2_policy_issuance', to_regclass('public.policy_issuance_confirmations') IS NOT NULL),
-  (7, '20261124100600', 'automation_v2_runtime', to_regprocedure('public.automation_create_task(uuid,uuid,text,text,text)') IS NOT NULL)
+  (1, '20261128215652', 'automation_v2_authoring', to_regprocedure('public.automation_sms_requirements(uuid)') IS NOT NULL),
+  (2, '20261128215905', 'automation_v2_events', to_regprocedure('private.automation_stop_check(private.automation_runs)') IS NOT NULL),
+  (3, '20261128215909', 'automation_v2_tasks', to_regclass('private.automation_task_receipts') IS NOT NULL),
+  (4, '20261128215913', 'automation_v2_appointment_timing', to_regprocedure('private.automation_capture_appointment_slot()') IS NOT NULL),
+  (5, '20261128215928', 'automation_v2_inbound_callbacks', to_regclass('public.inbound_callbacks') IS NOT NULL),
+  (6, '20261128215933', 'automation_v2_policy_issuance', to_regclass('public.policy_issuance_confirmations') IS NOT NULL),
+  (7, '20261128222736', 'automation_v2_runtime', to_regprocedure('public.automation_create_task(uuid,uuid,text,text,text)') IS NOT NULL)
 ), marker(state) AS (SELECT CASE
     WHEN to_regprocedure('private.automation_v2_rollback_guard()') IS NOT NULL THEN 'rolled_back'
     WHEN to_regprocedure('private.automation_v2_backed_out()') IS NOT NULL THEN 'backed_out' END)

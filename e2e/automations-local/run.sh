@@ -158,7 +158,7 @@ faithful_base() {
   docker restart "$db" >/dev/null
   ready
 }
-v2_files=(supabase/migrations/2026112410{00,01,02,03,04,05,06}00_automation_v2_*.sql)
+v2_files=(supabase/migrations/*_automation_v2_{authoring,events,tasks,appointment_timing,inbound_callbacks,policy_issuance,runtime}.sql)
 if [[ $mode == install-stops ]]; then
   # Production's order up to today, then the seven V2 files stopped after each one, resumed and backed out.
   bash e2e/automations-local/upgrade.sh pilot
