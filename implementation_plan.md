@@ -88,6 +88,7 @@ Chris asked for this on November 28, after accepting the reminder record, includ
   - the pull request description.
 - **The pilot's name** goes in the six places this branch wrote "CG Financial" for the pilot agency: `WORK_LOG.md` twice, the release plan twice, and the context snapshot and this file once each. The base's first-release records keep their wording.
 - **No product code changes:** no migration, worker, frontend, rollback or dependency-check change.
+- **Scope change** (recorded before the file is added). Both checks sent a reminder (1c, and 2a to 2c), so the fixes are proposed for Chris's approval. The prototype that closed them in a scratch copy is committed for review only, as `docs/plans/automations-v2/proposed-stop-fixes.patch`. Nothing in it is applied to the branch's migrations or tests, as with the proposed patches in `docs/plans/2026-11-24-test-teardown-timers/`.
 
 **Verification**
 - **The new checks** in the isolated harness.
@@ -252,14 +253,14 @@ The Google Calendar cancellation overwrite stays separate, as cgarness/agentflow
 
 **Boundaries.** No push to main, merge, deployment, production migration, release-control change, enrollment, schedule, live workflow or message. Any change of scope is recorded here before its files are edited.
 
-**Delivered.** The code is in `efb732d`, tested on a clean checkout. The verification, the two read-only production checks and the checksums are in WORK_LOG.md (November 28).
+**Delivered.** The code is in `efb732d`, tested on a clean checkout. The verification, the two read-only production checks and the checksums are in WORK_LOG.md (November 28). Three protected function fingerprints changed: `automation_finish_node` and `automation_authorize_handoff` changed behavior, and `automation_admit_event` changed only in a comment; the 17 first-release bodies the rollbacks restore are unchanged.
 
 ## November 24, 2026 (second approval) — Automations V2: verified complete-schema rehearsal, reopened bookings, retryable late answers, send-time appointment check
 
 Chris approved, for draft PR #536 only, five items of isolated branch work and synthetic verification. Production actions, enrollment, scheduling and delivery stay under separate approval. Production was read only. The approval named each item, so this entry records that scope and what was delivered.
 
 1. **Pilot scope and separate tracking.**
-   - Issuance confirmation, the callback list and the phone contact pan stay on the builder flag. A read this round shows CG Financial (`a0000000-0000-0000-0000-000000000001`) is production's only agency with it on.
+   - Issuance confirmation, the callback list and the phone contact pan stay on the builder flag. A read this round shows Family First Life - Chris Garness (`a0000000-0000-0000-0000-000000000001`) is production's only agency with it on.
    - The release preflight now stops when that changes.
    - The 768 to 1023 px clipping is cgarness/agentflow-life-insure#538.
    - The three teardown timers are cgarness/agentflow-life-insure#539, #540 and #541. Their reproduction and proposed patches are committed in `docs/plans/2026-11-24-test-teardown-timers/` (`6653b09`); none is applied.
