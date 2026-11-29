@@ -89,6 +89,12 @@ async function resolveQuery(table: string, filters: Row, single: boolean, args: 
       friendly_name: "Denver, CO", is_default: true,
     }], error: null };
   }
+  if (table === "rpc:get_contact_communication_channels") {
+    if (args.p_org !== FIXTURE.org || args.p_contact !== FIXTURE.contact || args.p_type !== "lead") {
+      return { data: null, error: { message: "Synthetic contact out of scope" } };
+    }
+    return { data: { email: null, sms: null, call: null }, error: null };
+  }
   if (table === "rpc:contact_number_options") {
     if (args.p_contact !== FIXTURE.contact || args.p_type !== "lead") {
       return { data: null, error: { message: "affinity_scope: synthetic contact out of scope" } };

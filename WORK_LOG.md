@@ -1,3 +1,11 @@
+## November 28, 2026 — Resumed the Automations build and repaired PR #543 verification
+
+Four checks failed on `a420059`. The Dashboard and Sheets browser fixtures now return the communications agreement for their signed-in synthetic user and agency. The SMS responsiveness fixture returns the scoped contact's channel decision. The Gmail mailbox pattern uses the existing printable-ASCII guard and retains the same separator rules. Changed-file ESLint and root TypeScript passed. Old and new validators agreed on 262,154 inputs.
+
+Chromium passed 80 Dashboard assertions and four KPI comparisons to the PR base, 114 Sheets assertions in the two mapping flows, and all six SMS number-preview controls. A signed-in Chromium test on real local PostgREST and PostgreSQL passed twice on fresh databases. Contacts and Automations blocked protected reads before acceptance. After one acceptance the agent created a draft, added a new-lead trigger, saved it, and reopened it. The database recorded one acceptance and zero published versions, runs, task receipts or messages. The three communications SQL suites, seven HTTP integration groups, and 31 worker and receipt tests passed on the local fixture or with simulated providers as applicable.
+
+**Files and release scope.** See the newest entry in `implementation_plan.md` for the files and [the release packet](docs/plans/2026-11-28-communications-agreement/release.md) for hosted prerequisites. Production readback showed one pilot draft, zero published versions or runs, and delivery disabled in every agency. The pilot minute job and its scoped worker still require installation. This draft correction made no production changes.
+
 ## November 28, 2026 — One communications agreement per user and agency
 
 **Status.** Built on the Automations branch at `d7e4944` for review. This work used disposable PostgreSQL, PostgREST, Chromium and simulated email/SMS providers. Production inspection was read-only.

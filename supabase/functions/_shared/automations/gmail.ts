@@ -15,7 +15,7 @@ interface Credentials {
   env(name: string): string | undefined;
 }
 
-const addr = /^[^\s@,;:<>"()\\\[\]\x00-\x1f\x7f]+@[^\s@,;:<>"()\\\[\]\x00-\x1f\x7f]+$/;
+const addr = /^[^@,;:<>"()\\[\]]+@[^@,;:<>"()\\[\]]+$/;
 export function validMailbox(value: string): boolean {
   return typeof value === "string" && /^[\x21-\x7e]+$/.test(value) && addr.test(value);
 }

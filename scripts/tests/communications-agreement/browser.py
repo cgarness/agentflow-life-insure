@@ -28,6 +28,9 @@ def sql(statement):
 
 sql(f"""
     INSERT INTO public.organizations(id,name,slug) VALUES ('{organization}','Browser fixture','{organization}');
+    UPDATE private.automation_session_cutover SET visibility_cutover_at=installed_at WHERE visibility_cutover_at IS NULL;
+    INSERT INTO private.automation_release_controls(organization_id,builder_visible,enrollment_enabled,dispatch_enabled)
+      VALUES ('{organization}',true,false,false);
     INSERT INTO auth.users(id,email) VALUES ('{actor}','{actor}@example.invalid');
     INSERT INTO public.profiles(id,organization_id,email,role,status,onboarding_complete)
       VALUES ('{actor}','{organization}','{actor}@example.invalid','Admin','Active',true)
@@ -89,11 +92,17 @@ with sync_playwright() as playwright:
     context.route("**/*", serve)
     try:
         page = context.new_page()
-        page.goto("http://127.0.0.1:8888/contacts", wait_until="domcontentloaded")
+        origin = "http://127.0.0.1:8888"
+        draft_name = "New lead follow-up"
+        page.goto(origin + "/contacts", wait_until="domcontentloaded")
         heading = page.get_by_role("heading", name="Communications agreement")
         checkbox = page.get_by_role("checkbox")
         submit = page.get_by_role("button", name="Continue")
         expect(heading).to_be_visible(timeout=15000)
+        page.goto(origin + "/automations", wait_until="domcontentloaded")
+        expect(heading).to_be_visible(timeout=15000)
+        create = page.get_by_role("button", name="Create automation", exact=True)
+        expect(create).to_have_count(0)
         expect(checkbox).to_have_count(1)
         expect(checkbox).not_to_be_checked()
         expect(submit).to_be_disabled()
@@ -101,6 +110,25 @@ with sync_playwright() as playwright:
         checkbox.check()
         expect(submit).to_be_enabled()
         submit.click()
+        expect(create).to_be_visible(timeout=15000)
+        create.click()
+        name = page.get_by_label("Automation name", exact=True)
+        name.fill(draft_name)
+        page.get_by_role("button", name="Choose trigger", exact=True).click()
+        page.get_by_role("dialog", name="Choose trigger").get_by_role("button", name="New lead created").click()
+        page.get_by_role("button", name="Save draft", exact=True).click()
+        expect(page.get_by_text("Draft saved.", exact=True)).to_be_visible(timeout=15000)
+        page.goto(origin + "/automations", wait_until="domcontentloaded")
+        page.get_by_role("button", name=draft_name, exact=True).click()
+        expect(name).to_have_value(draft_name)
+        assert "rpc/save_automation_draft" in requests
+        assert sql(f"""SELECT count(*) FROM public.workflows WHERE organization_id='{organization}'
+            AND created_by='{actor}' AND status='draft' AND automation_version_id IS NULL
+            AND automation_graph->'nodes' @> '[{{"type":"lead_created"}}]'::jsonb""") == "1"
+        for table in ("public.workflow_versions", "private.automation_runs",
+                      "private.automation_task_receipts", "private.automation_messages"):
+            assert sql(f"SELECT count(*) FROM {table} WHERE organization_id='{organization}'") == "0", table
+        page.goto(origin + "/contacts", wait_until="domcontentloaded")
         contacts = page.get_by_role("heading", name="Contacts", exact=True).first
         expect(contacts).to_be_visible(timeout=15000)
         page.wait_for_load_state("networkidle")
@@ -110,7 +138,8 @@ with sync_playwright() as playwright:
         expect(heading).to_have_count(0)
         assert sql(f"""SELECT count(*) FROM private.communications_agreement_acceptances
             WHERE actor_id='{actor}' AND organization_id='{organization}'""") == "1"
-        print("PASS Chromium deep link, unchecked agreement, protected reads, unlock and persisted receipt")
+        print("PASS gated Contacts and Automations, one acceptance, saved and reopened an unpublished draft, "
+              "zero published versions, runs, tasks or messages")
     finally:
         context.unroute_all(behavior="ignoreErrors")
         browser.close()

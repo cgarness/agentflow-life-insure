@@ -1,3 +1,13 @@
+## November 28, 2026 — Continue the approved communications build on draft PR #543
+
+At `a420059`, Dashboard and Google Sheets browser fixtures do not return the signed-in user's communications agreement. The isolated SMS browser lacks the selected lead's channel decision, and the Gmail mailbox pattern triggers three lint errors. The real access and send checks must continue to fail closed.
+
+**Intended files.** `scripts/tests/dashboard-ui/verify.mjs`, `scripts/tests/google-sheets-ui/verify.mjs`, `scripts/tests/communications-agreement/accepted-status.mjs`, `scripts/tests/sms-responsiveness/stubs/supabase.ts`, `supabase/functions/_shared/automations/gmail.ts`, this plan and `WORK_LOG.md`.
+
+**Integrated release checks.** Extend `scripts/tests/communications-agreement/browser.py` and its `README.md` to verify that accepting on /automations unlocks creation, saving and reopening of a draft on real loopback PostgREST and PostgreSQL with zero workflow delivery. Reconcile the pending scheduler migration and live Edge source differences in `docs/plans/2026-11-28-communications-agreement/release.md`. Preserve hosted features when preparing the cutover.
+
+**Verification.** Run changed-file ESLint, compare old and new mailbox decisions, run Gmail and agreement tests, the affected browser suites, root TypeScript and diff checks. Recheck GitHub Actions on the resulting draft commit. Check the hosted pilot and upcoming migration prerequisites read-only. Production cutover requires separate exact approval.
+
 ## November 28, 2026 — Communications agreement and contact controls (isolated build)
 
 Implement the approved revision of Chris’s communications plan on a feature branch stacked on #534 at d7e4944. Each real user accepts the versioned agreement before CRM access. Leads from all sources require zero additional confirmations. Default channel availability respects actual destination restrictions and the provider’s mandatory authorizations. Preserve independent recipient events, agency-level DNC on phone and SMS, STOP, email unsubscribe and secure public webhook processing.

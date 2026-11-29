@@ -34,7 +34,7 @@ The HTTP suite checks the persisted agreement and access gate, manual and bulk l
 
 ## Chromium deep-link check
 
-Keep the local PostgREST process running with the variables above. With Python Playwright and Chromium installed, build the real Vite client for the fixture origin and run the browser check. This starts from a synthetic signed-in session. The agreement and CRM requests go to the real local database. Google sign-in, carrier deliveries and hosted Edge deployments are outside this check.
+Keep the local PostgREST process running with the variables above. With Python Playwright and Chromium installed, build the real Vite client for the fixture origin and run the browser check. A synthetic signed-in agent opens Contacts and Automations before accepting the agreement. After accepting, the agent creates a draft, adds a new-lead trigger, saves it and reopens it from the Automations list. PostgreSQL verifies the draft and confirms the agency has zero published versions, runs, task receipts or messages. The agent can also return to Contacts and reload it with the same agreement receipt. Google sign-in, carrier deliveries and hosted Edge deployments are outside this check.
 
 ```bash
 export COMMUNICATIONS_TEST_BUILD_DIR="$(mktemp -d)"

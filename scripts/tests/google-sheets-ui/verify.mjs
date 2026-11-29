@@ -6,6 +6,7 @@
 // PLAYWRIGHT_MODULE / CHROMIUM_PATH override the module and browser locations.
 // GS_MAPPING_V2=1 verifies the mapping v2 editor instead (start Vite with VITE_GOOGLE_SHEETS_MAPPING_V2=true too; the fake
 // server then reports catalog_version 2). Without it the legacy run is exactly as before.
+import { acceptedAgreementStatus } from "../communications-agreement/accepted-status.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const BASE = process.env.GS_BASE_URL ?? "http://127.0.0.1:5179";
@@ -257,6 +258,7 @@ for (const vp of [{ name: "desktop", width: 1440, height: 900 }, { name: "mobile
     if (p.startsWith("/auth/v1/user")) return json(user);
     if (p.startsWith("/auth/v1/token")) return json({ access_token: JWT, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: exp, user });
     if (p.startsWith("/auth/v1/")) return json({});
+    if (p === "/rest/v1/rpc/get_my_communications_agreement") return json(acceptedAgreementStatus(USER, ORG));
     if (p === "/functions/v1/google-sheets-api") {
       const body = req.postDataJSON();
       const res = await apiResponse(body);
