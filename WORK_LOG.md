@@ -1,3 +1,11 @@
+## November 28, 2026 — Prepare the agency-scoped Automations schedule
+
+The new worker accepts a time-limited signed request for Family First Life - Chris Garness. Its event admission, claims and repair calls operate on that agency. Legacy paused executions continue to use the existing worker. The operator SQL creates a single once-per-minute job that checks enrollment and outstanding requests before enqueueing a tick.
+
+**Files.** The organization worker directory, shared runtime and runtime tests, Supabase function configuration, `20261129000100_automation_organization_sweep.sql`, its two-agency SQL test, the scheduler operation and the current implementation plan.
+
+**Verification.** The two-agency regression passed on native PostgreSQL 17.6 with the 117 application migrations in the release fixture. The fixture used offline substitutes for platform services. All 15 worker checks passed. An actual PostgreSQL-generated signature was accepted by the Deno handler. The scheduler fixture suppressed duplicate requests and stopped issuing them when enrollment was off. The root TypeScript command passed. This entry records the candidate. Production deployment and subsequent messaging work are recorded separately.
+
 ## November 28, 2026 — Verified the Automations V2 worker and enabled pilot enrollment
 
 Production `workflow-resume-paused` advanced from v44 to v45 on the reviewed `f06686f3` source. All 22 files returned by Supabase matched the release bytes and the existing authentication settings were preserved. Before enrollment was enabled, authenticated request `188475` returned HTTP 200 with `success: true`, zero resumed, enrolled, claimed, repaired or failed claims, and no failed stages.

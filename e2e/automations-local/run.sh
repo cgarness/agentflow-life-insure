@@ -327,7 +327,8 @@ if [[ $mode == release || $mode == release-full ]]; then
 fi
 bash e2e/automations-local/legacy-upgrade.sh
 bash e2e/automations-local/upgrade.sh feature
-for file in supabase/tests/automation_{sessions,authoring,runtime,messages,backlog,legacy_dispatch}.sql \
+for file in supabase/migrations/*_automation_organization_sweep.sql \
+    supabase/tests/automation_{organization_sweep,sessions,authoring,runtime,messages,backlog,legacy_dispatch}.sql \
     supabase/tests/automation_v2_{authoring,tasks,appointments,inbound,policies}.sql; do
   docker exec -i -e PGPASSWORD "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file"
 done

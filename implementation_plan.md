@@ -1,3 +1,13 @@
+## November 28, 2026 — Enable live workflow execution for Family First Life - Chris Garness
+
+Chris approved live testing in his agency and asked for the normal agent experience. The builder and enrollment control are already live for this agency. Leave its draft unpublished. Check the existing workflow inventory before enabling the runtime and verify the real counts of active workflows, runs, tasks, callbacks and messages afterward.
+
+1. Run a single once-per-minute tick for the pilot using the existing internal credential. Scope event admission, claims and repairs to the pilot so other agencies and the legacy worker retain their own behavior.
+2. Exercise tasks, waits and callbacks on a disposable production-shaped database. Validate the empty production worker's response and actual scheduled responses after activation.
+3. Deploy the reviewed provider receipt handler and verify the existing sending integrations for SMS and email. Record what agents can actually use in production along with any remaining provider configuration.
+
+**Files for the schedule.** `supabase/migrations/20261129000100_automation_organization_sweep.sql`, `supabase/tests/automation_organization_sweep.sql`, `supabase/functions/_shared/automations/runtime.ts` and `runtime_test.ts`, `supabase/functions/automation-organization-worker/index.ts`, `handler.ts` and `deno.json`, `supabase/config.toml`, `supabase/ops/automation_organization_scheduler.sql`, and `e2e/automations-local/run.sh`. Operational records use `implementation_plan.md`, `WORK_LOG.md`, `docs/plans/automations-v2/release-plan.md` and `docs/plans/automations-v2/context-snapshot.md`.
+
 ## November 28, 2026 — Release the integrated Automations builder to the pilot
 
 Chris approved clearing the two PR #534 whitespace checks, verifying CI on the exact resulting commit, and releasing the builder for Family First Life - Chris Garness with enrollment and message delivery off. The CI fix touches `.gitattributes`, this plan, and `WORK_LOG.md`. Preserve the bytes of the design PDF and the three saved patches, and keep ordinary source whitespace checks enabled. The rollout follows the [database-first release plan](docs/plans/automations-v2/release-plan.md), including its backup and outside-calling-hours checks. Verify the pilot and the disabled execution controls before and after deployment. No workflow or live delivery is approved.

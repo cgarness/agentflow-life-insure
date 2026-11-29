@@ -112,11 +112,13 @@ export async function runAutomationClaim(db: SupabaseClient, claim: AutomationCl
 }
 
 // An interrupted batch leaves only expiring leases. Transport uncertainty is reconciled by the channel ledger.
-export async function sweepAutomationWork(db: SupabaseClient, handler: ChannelHandler) {
+export async function sweepAutomationWork(db: SupabaseClient, handler: ChannelHandler, organizationId?: string) {
   const failedStages: string[] = [];
   async function batch<T>(rpc: string, limit: number, fallback: T): Promise<T> {
     try {
-      const { data, error } = await db.rpc(rpc, { p_limit: limit });
+      const { data, error } = organizationId === undefined
+        ? await db.rpc(rpc, { p_limit: limit })
+        : await db.rpc(rpc + "_for_org", { p_limit: limit, p_organization_id: organizationId });
       if (error) throw error;
       return (data ?? fallback) as T;
     } catch {
@@ -127,7 +129,7 @@ export async function sweepAutomationWork(db: SupabaseClient, handler: ChannelHa
 
   const enrolled = await batch<number | null>("automation_process_events", 10, null);
   // Continue immediately due successors within this invocation. Oldest due work still wins
-  // each lease, including work for other agencies. The next scheduled tick drains any remainder.
+  // each lease within the requested scope. The next scheduled tick drains any remainder.
   const deadline = Date.now() + 20_000;
   let claimed = 0;
   let failedClaims = 0;
@@ -137,7 +139,12 @@ export async function sweepAutomationWork(db: SupabaseClient, handler: ChannelHa
     if (pending.length === 0) break;
     claimed += pending.length;
     maxDueLagMs = Math.max(maxDueLagMs, ...pending.map(claim => claim.due_lag_ms ?? 0));
-    const outcomes = await Promise.allSettled(pending.map(claim => runAutomationClaim(db, claim, handler)));
+    const outcomes = await Promise.allSettled(pending.map(async claim => {
+      if (organizationId !== undefined && claim.organization_id !== organizationId) {
+        throw Error("Claim outside requested organization");
+      }
+      await runAutomationClaim(db, claim, handler);
+    }));
     failedClaims += outcomes.filter(result => result.status === "rejected").length;
   }
   const repaired = await batch<number | null>("automation_repair_messages", 20, null);

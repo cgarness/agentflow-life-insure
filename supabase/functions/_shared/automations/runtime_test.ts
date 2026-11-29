@@ -227,3 +227,57 @@ Deno.test("a message the final send check skips is finished as skipped with its 
     expect(calls[0].args.p_reason, "Already sent for this appointment time");
   }
 });
+
+Deno.test("the scoped sweep filters every queue before running any step", async () => {
+  const organization = "a0000000-0000-0000-0000-000000000001";
+  const rpcs: string[] = [];
+  let page = 0;
+  const db = { async rpc(name: string, args: Record<string, unknown>) {
+    rpcs.push(name);
+    expect(args.p_organization_id, organization);
+    if (name === "automation_claim_work_for_org" && page++ === 0) {
+      return {data: [claim("send_sms")], error: null}; // Unexpected foreign claim must never enter the channel.
+    }
+    return {data: name === "automation_claim_work_for_org" ? [] : 0, error: null};
+  } };
+  const result = await sweepAutomationWork(db as unknown as Parameters<typeof sweepAutomationWork>[0], unused, organization);
+  expect(rpcs.join(","), "automation_process_events_for_org,automation_claim_work_for_org,automation_claim_work_for_org,automation_repair_messages_for_org");
+  expect(result.failed_claims, 1);
+  expect(result.failed_stages.length, 0);
+});
+
+Deno.test("only a fresh authenticated request for the pilot starts an organization sweep", async () => {
+  const { handleOrganizationTick, pilotOrganizationId } = await import("../../automation-organization-worker/handler.ts");
+  const secret = "fixture-workflow-secret";
+  const now = 1_800_000_000_000;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+  let swept = 0;
+  const sweep = async (organization: string) => {
+    expect(organization, pilotOrganizationId);
+    swept++;
+    return { enrolled: 0, claimed: 0, repaired: 0, max_due_lag_ms: 0, failed_claims: 0, failed_stages: [] };
+  };
+  async function request(age: number, signedOrg = pilotOrganizationId, bodyOrg = pilotOrganizationId, audience = "automation-organization-worker") {
+    const epoch = String(now / 1000 - age);
+    const signature = await crypto.subtle.sign("HMAC", key, encoder.encode([audience, signedOrg, epoch].join("\n")));
+    return new Request("https://example.invalid/automation-organization-worker", {
+      method: "POST", body: JSON.stringify({ organization_id: bodyOrg }),
+      headers: { "X-Automation-Timestamp": epoch,
+        "X-Automation-Signature": Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("") },
+    });
+  }
+  expect((await handleOrganizationTick(new Request("https://example.invalid"), secret, sweep, now)).status, 405);
+  expect((await handleOrganizationTick(new Request("https://example.invalid", {method: "POST"}), secret, sweep, now)).status, 401);
+  expect((await handleOrganizationTick(await request(0), "another-secret", sweep, now)).status, 401);
+  expect((await handleOrganizationTick(await request(91), secret, sweep, now)).status, 401);
+  expect((await handleOrganizationTick(await request(-11), secret, sweep, now)).status, 401);
+  expect((await handleOrganizationTick(await request(0, "foreign-org"), secret, sweep, now)).status, 401);
+  expect((await handleOrganizationTick(await request(0, pilotOrganizationId, "foreign-org"), secret, sweep, now)).status, 403);
+  expect((await handleOrganizationTick(await request(0, pilotOrganizationId, pilotOrganizationId, "legacy"), secret, sweep, now)).status, 401);
+  expect(swept, 0);
+  const result = await handleOrganizationTick(await request(1), secret, sweep, now);
+  expect(result.status, 200);
+  expect((await result.json()).organization_id, pilotOrganizationId);
+  expect(swept, 1);
+});
