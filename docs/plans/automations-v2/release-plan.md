@@ -1,5 +1,12 @@
 # Automations V2 release and rollback plan
 
+## Signed production receipts and connected-inbox frontend candidate
+
+`automation-provider-receipt` v1 is live. ID `6f267282-f206-4b88-b293-6a489c977d28`. Each of its 13 files matched the reviewed production candidate. The service uses provider-specific signature checks. Request 188579 (GET) returned 405. Request 188580 (unsigned Resend callback, signing unavailable) returned 503. Neither request could create a delivery. Two pilot Google connections had Gmail read and send scopes and recent syncs when checked at 16:30 Pacific.
+
+The candidate's message step and review use the agent's connected inbox. A local native acceptance run through Deno, PostgREST and PostgreSQL created one pilot contact task. Replaying that signed tick created zero. The second synthetic agency's event stayed pending and no messages were created. This verifies isolated execution and replay in the fixture. Delivery to an actual lead was not tested.
+
+
 ## Production runtime receipt — November 28, 2026
 
 At 23:40 UTC, Supabase activated `workflow-resume-paused` v45 from `f06686f353391d24ec0312660c2b1b7fc2882bc3`. The existing workflow-secret check and `verify_jwt=false` setting were preserved. All 22 files Supabase returned matched the candidate byte for byte. The submitted package also contained one type-only dependency omitted from the retrieved bundle.

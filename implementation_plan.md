@@ -6,6 +6,14 @@ Chris approved live testing in his agency and asked for the normal agent experie
 2. Exercise tasks, waits and callbacks on a disposable production-shaped database. Validate the empty production worker's response and actual scheduled responses after activation.
 3. Deploy the reviewed provider receipt handler and verify the existing sending integrations for SMS and email. Record what agents can actually use in production along with any remaining provider configuration.
 
+**CRM messaging.** Reuse the existing SMS protections, contact information, agency sending settings and connected Gmail account for workflow messages. Verify consent and opt-outs, dispatch history and inbound replies with `supabase/migrations/20261129003200_automation_crm_messaging.sql`, its matching `supabase/migrations/rollback/20261129003200_automation_crm_messaging.rollback.sql` and `supabase/tests/automation_crm_messaging.sql`.
+
+**Gmail transport.** Send through `supabase/functions/_shared/automations/channel.ts` and `gmail.ts` and verify native outcomes in `gmail_test.ts` and the shared `channel_test.ts`.
+
+**Normal email authoring.** Reuse the existing connected Gmail sender selection and draft editor. Update sender selection and the review summary in `src/components/workflows/inspector/fields/SenderField.tsx`, `src/components/workflows/review/ReviewSteps.tsx` and `src/components/workflows/lib/emailSenderLabel.ts` for a connected inbox. Verify with `src/components/workflows/__tests__/connectedEmailAuthoring.test.tsx` and, if needed, update any existing expectation in `src/components/workflows/__tests__/releaseStatus.test.tsx`.
+
+**Inbound Gmail.** Fix reply capture and the initial cursor race in `supabase/functions/email-sync-incremental/index.ts` and cover actual processing in `src/lib/__tests__/gmailIncrementalCheckpoint.test.ts`. Preserve the deployed dependencies and existing authentication setting.
+
 **Files for the schedule.** `supabase/migrations/20261129000100_automation_organization_sweep.sql`, `supabase/tests/automation_organization_sweep.sql`, `supabase/functions/_shared/automations/runtime.ts` and `runtime_test.ts`, `supabase/functions/automation-organization-worker/index.ts`, `handler.ts` and `deno.json`, `supabase/config.toml`, `supabase/ops/automation_organization_scheduler.sql`, and `e2e/automations-local/run.sh`. Operational records use `implementation_plan.md`, `WORK_LOG.md`, `docs/plans/automations-v2/release-plan.md` and `docs/plans/automations-v2/context-snapshot.md`.
 
 ## November 28, 2026 — Release the integrated Automations builder to the pilot

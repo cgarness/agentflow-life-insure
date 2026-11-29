@@ -1,5 +1,7 @@
 # Automations V2 context snapshot
 
+**Signed receipts, November 28, 2026.** Provider receipt endpoint v1 is live. The connected Gmail sender labels are prepared for a frontend release with their corresponding backend. The pilot-only scheduler candidate passed a real Deno/PostgREST/PostgreSQL task run, including a repeat tick and a second agency. [Verification](release-plan.md#signed-production-receipts-and-connected-inbox-frontend-candidate)
+
 **Runtime update, November 28, 2026.** Worker v45 passed an authenticated empty-queue check. Only Family First Life - Chris Garness has enrollment enabled. The pilot has one draft and zero active workflows. Delivery is off across all agencies. Recurring execution needs a worker dedicated to V2. [Runtime receipt](release-plan.md#production-runtime-receipt--november-28-2026).
 
 **Production update, November 28, 2026.** The V2 builder is live for **Family First Life - Chris Garness** only. Production serves commit `f06686f353391d24ec0312660c2b1b7fc2882bc3` on deployment `dpl_6ubJbwNpws9wABrGp4VzMzuvYuXL`. At 22:31 UTC, enrollment and delivery were off for all agencies. There was one existing draft, with zero published versions, runs or automated messages. The earlier entries below describe the work before release. [Release receipt](release-plan.md).

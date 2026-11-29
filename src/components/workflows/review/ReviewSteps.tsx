@@ -3,6 +3,7 @@ import type { SmsRequirement } from "@/lib/automation-api";
 import type { EmailSender } from "@/lib/automation-channels";
 import { triggerContactKinds, type SummaryNames } from "../../../../supabase/functions/_shared/automations/blockRegistry";
 import { graphBlock, stepSummary, stepTitle } from "../../../../supabase/functions/_shared/automations/graph";
+import { emailSenderLabel } from "../lib/emailSenderLabel";
 import type { OrderedStep } from "../lib/draftGraph";
 
 interface Props {
@@ -49,7 +50,7 @@ export default function ReviewSteps({steps, names, senders, requirements, trigge
         {summary && <p className="text-muted-foreground">{summary}</p>}
         {block?.editor === "email" && <>
           <p className="text-muted-foreground">
-            {sender ? "From " + sender.from_email + " · Reply to " + sender.reply_to : "An eligible sender and reply address are required."}
+            {sender ? "From " + emailSenderLabel(sender) : "Choose an available email sender."}
           </p>
           <p><span className="text-muted-foreground">Subject: </span>{text(node.config.subject)}</p>
         </>}

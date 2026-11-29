@@ -1,3 +1,11 @@
+## November 28, 2026 — Connected email sender labels and signed workflow receipts
+
+Prepared clearer workflow email selection using the agent's connected inbox. The message step and review show one address when From and Reply-To match. The empty picker links to email settings. The four frontend files are `SenderField.tsx`, `ReviewSteps.tsx`, the shared `emailSenderLabel.ts` formatter and `connectedEmailAuthoring.test.tsx`. The remaining production frontend files match the released `f06686f` tree. The backend sender option and actual email transport must be in place before frontend promotion.
+
+Production now has `automation-provider-receipt` v1, function ID `6f267282-f206-4b88-b293-6a489c977d28`. Its 13 deployed source files matched the reviewed package. An unsupported GET returned 405 and an unsigned Resend callback with signing unconfigured returned 503. Neither request sent a message. The handler verifies Twilio signatures for SMS status updates. The callback deployment and the UI candidate did not activate a workflow.
+
+A separate local integration test used the actual Deno worker and HTTP calls through PostgREST 13.0.4 to PostgreSQL 17.6. One eligible lead generated one task in the intended agency. A second agency's matching event stayed pending. Replaying the request created zero new tasks. The test used only synthetic leads and credentials. Related release details are in the [runtime release plan](docs/plans/automations-v2/release-plan.md).
+
 ## November 28, 2026 — Prepare the agency-scoped Automations schedule
 
 The new worker accepts a time-limited signed request for Family First Life - Chris Garness. Its event admission, claims and repair calls operate on that agency. Legacy paused executions continue to use the existing worker. The operator SQL creates a single once-per-minute job that checks enrollment and outstanding requests before enqueueing a tick.
