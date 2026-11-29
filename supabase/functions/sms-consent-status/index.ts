@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { cors, database, json } from "../_shared/a2p/auth.ts";
 import { account, registration } from "../_shared/a2p/store.ts";
@@ -137,4 +138,4 @@ export async function handle(req: Request) {
     return json({ error: x.message, code: x.code }, x.status);
   }
 }
-if (import.meta.main) Deno.serve(handle);
+if (import.meta.main) Deno.serve(withCommunicationsAgreement(handle));

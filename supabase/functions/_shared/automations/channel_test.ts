@@ -22,16 +22,19 @@ const fakeEnv = (name: string) => name === "SUPABASE_URL" ? "https://isolated.in
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw Error(message);
 }
+const emailRoute = { transport: "resend", connection_id: "connection-a", owner_id: "owner-a", id: "sender-a",
+  from_email: "verified@example.invalid", reply_to: "monitored@example.invalid" };
 function database(onCall: (name: string, args: Record<string, unknown>) => void, fail?: string) {
   return {
     rpc: async (name: string, args: Record<string, unknown>) => {
       onCall(name, args);
       if (name === fail) return { data: null, error: { message: "fixture hold" } };
       if (name === "automation_message_check") return { data: null, error: null };
+      if (name === "automation_email_route") return { data: emailRoute, error: null };
       return {
         error: null,
         data: {
-          id: messageId,
+          ...emailRoute, sender_id: emailRoute.id, id: messageId,
           from_email: "verified@example.invalid",
           reply_to: "monitored@example.invalid",
           unsubscribe_token: receiptId,
@@ -60,9 +63,9 @@ Deno.test("email uses edited content, scoped sender, stable intent and one evide
     env: fakeEnv,
     fetch: async (_url, init) => {
       sends++;
-      assert(names.join() === "automation_message_check,automation_begin_message", "provider reached before admission");
+      assert(names.join() === "automation_message_check,automation_email_route,automation_begin_message", "provider reached before admission");
       const body = JSON.parse(String(init?.body));
-      assert(body.subject === "Hello Alex" && body.text === "Edited copy", "authored content changed");
+      assert(body.subject === "Hello Alex" && body.text === "Edited copy\n\nUnsubscribe: " + body.headers["List-Unsubscribe"].slice(1, -1), "authored content changed");
       assert(
         body.from === "verified@example.invalid" && body.reply_to === "monitored@example.invalid",
         "sender changed",
@@ -76,7 +79,7 @@ Deno.test("email uses edited content, scoped sender, stable intent and one evide
     },
   });
   assert(
-    result.status === "accepted" && sends === 1 && names.length === 3,
+    result.status === "accepted" && sends === 1 && names.length === 4,
     "did not persist accepted receipt",
   );
 });
@@ -243,7 +246,8 @@ Deno.test("appointment wording uses the recipient's verified time zone and holds
         return { data: "America/Los_Angeles", error: null };
       }
       if (name === "automation_message_check") return { data: null, error: null };
-      return { error: null, data: { id: messageId, from_email: "verified@example.invalid", reply_to: "monitored@example.invalid", unsubscribe_token: receiptId } };
+      if (name === "automation_email_route") return { data: emailRoute, error: null };
+      return { error: null, data: { ...emailRoute, id: messageId, sender_id: emailRoute.id, unsubscribe_token: receiptId } };
     },
   };
   const sent = await dispatchChannel(zoned, scheduled, appointmentNode, contact, {
@@ -251,11 +255,11 @@ Deno.test("appointment wording uses the recipient's verified time zone and holds
     fetch: async (_url, init) => {
       sends++;
       const body = JSON.parse(String(init?.body));
-      assert(body.subject === "Saturday, December 5 at 12:00 PM PST" && body.text === "See you then, Alex", body.subject);
+      assert(body.subject === "Saturday, December 5 at 12:00 PM PST" && body.text.startsWith("See you then, Alex\n\nUnsubscribe: "), body.subject);
       return Response.json({ id: receiptId });
     },
   });
-  assert(sent.status === "accepted" && sends === 1 && names[0] === "automation_message_timezone", "rendered in the verified zone");
+  assert(sent.status === "accepted" && sends === 1 && names[0] === "automation_message_check" && names[1] === "automation_message_timezone", "rendered in the verified zone");
 
   const unverified = { rpc: async () => ({ data: null, error: null }) };
   const held = await dispatchChannel(unverified, scheduled, appointmentNode, contact, { env: fakeEnv, fetch: noTransport });
@@ -389,10 +393,11 @@ function emailPath(checks: unknown[], beginFails: boolean) {
     rpc: async (name: string) => {
       calls.push(name);
       if (name === "automation_message_check") return { data: answers.length > 1 ? answers.shift() : answers[0], error: null };
+      if (name === "automation_email_route") return { data: emailRoute, error: null };
       if (name === "automation_begin_message" && beginFails) {
         return { data: null, error: { message: "Run no longer permits a provider handoff." } };
       }
-      return { error: null, data: { id: messageId, from_email: "verified@example.invalid", reply_to: "monitored@example.invalid", unsubscribe_token: receiptId } };
+      return { error: null, data: { ...emailRoute, sender_id: emailRoute.id, id: messageId, unsubscribe_token: receiptId } };
     },
     from: () => { throw Error("no table read expected for email"); },
   };
@@ -443,10 +448,10 @@ Deno.test("a retry the consent service refuses for good at its first check is sk
       consent + ": the step's request key is still released, with nothing to cancel: " + text.calls.join());
     assert(!text.calls.includes("automation_begin_message") && text.posts() === 0, consent + ": nothing handed off");
     assert(text.calls.includes("consent"), consent + ": refused by the consent service: " + text.calls.join());
-    // A first attempt refused the same way holds, as before.
+    // A confirmed opt-out skips any attempt. Missing route evidence still holds a first attempt.
     const first = smsPath([null], consent);
     const held = await sendText(first);
-    assert(held.status === "held" && held.reason === (consent === "suppressed"
+    assert(held.status === (consent === "suppressed" ? "skipped" : "held") && held.reason === (consent === "suppressed"
         ? "This recipient has opted out of agency texts."
         : "This recipient has not granted informational SMS permission."),
       consent + " first: " + JSON.stringify(held));
@@ -479,10 +484,10 @@ Deno.test("a retry the consent service refuses for good after its request was re
     assert(reservedThenCancelled(text.calls), refusal + ": reserved, refused, then cancelled: " + text.calls.join());
     assert(!text.calls.includes("automation_begin_message") && text.posts() === 0, refusal + ": nothing handed off");
     assert(count(text.calls, "automation_message_check") === 1, refusal + ": skipped without asking again: " + text.calls.join());
-    // A first attempt refused the same way holds, as before.
+    // A confirmed opt-out skips any attempt. Missing route evidence still holds a first attempt.
     const first = smsPath([null], ["allowed", refusal]);
     const held = await sendText(first);
-    assert(held.status === "held" && held.reason === (refusal === "suppressed"
+    assert(held.status === (refusal === "suppressed" ? "skipped" : "held") && held.reason === (refusal === "suppressed"
         ? "This recipient has opted out of agency texts."
         : "This recipient has not granted informational SMS permission."),
       refusal + " first: " + JSON.stringify(held));
@@ -522,7 +527,7 @@ Deno.test("an email whose handoff is refused is skipped when the check now says 
   const lost = emailPath([null, "skip:Already sent for this appointment time"], true);
   const skipped = await dispatchChannel(lost.db, claim, node, contact, { env: fakeEnv, fetch: lost.transport });
   assert(skipped.status === "skipped" && skipped.reason === "Already sent for this appointment time", JSON.stringify(skipped));
-  assert(lost.calls.join() === "automation_message_check,automation_begin_message,automation_message_check" && lost.sends() === 0,
+  assert(lost.calls.join() === "automation_message_check,automation_email_route,automation_begin_message,automation_message_check" && lost.sends() === 0,
     "refused, asked again: " + lost.calls.join());
   const refused = emailPath([null, null], true);
   const held = await dispatchChannel(refused.db, claim, node, contact, { env: fakeEnv, fetch: refused.transport });

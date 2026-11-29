@@ -316,7 +316,7 @@ Deno.serve(async (req) => {
     const authToken = scopedToken ?? Deno.env.get("TWILIO_AUTH_TOKEN");
     if (!authToken || !await validateTwilioSignature(req, authToken, params)) return new Response(EMPTY_TWIML, {status:403,headers:twimlHeaders});
     // Critical durable opt-out occurs before contact lookup/history and must be retryable on failure.
-    if (scopedToken) await recordInboundStop(supabase, organizationId, params);
+    await recordInboundStop(supabase, organizationId, params);
 
     // ── Extract fields ──
     const fromNumber = params["From"] ?? "";

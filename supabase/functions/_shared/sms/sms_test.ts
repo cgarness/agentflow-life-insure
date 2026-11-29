@@ -599,3 +599,13 @@ Deno.test("converted lead and a sender reassigned to personal cannot dispatch", 
     globalThis.fetch = original;
   }
 });
+
+Deno.test("verified legacy agency STOP uses its account credential, preserves SMS suppression and rejects mismatched accounts", async () => {
+  const f = fixture();
+  f.rows.sms_agency_policies = [];
+  const callback = { Body: "STOP", From: input.to, AccountSid: sid("AC"), MessageSid: sid("SM") };
+  assert.equal(await inboundCredential(f.db, org, callback), "synthetic-token");
+  await recordInboundStop(f.db, org, callback);
+  assert.ok(f.blocked());
+  await assert.rejects(() => inboundCredential(f.db, org, { ...callback, AccountSid: "AC" + "2".repeat(32) }));
+});

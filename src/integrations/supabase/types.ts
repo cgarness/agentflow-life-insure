@@ -5992,9 +5992,16 @@ export type Database = {
       confirm_policy_issuance: { Args: { p_request_id: string; p_policy_id: string; p_issued_on: string }; Returns: Json }
       get_policy_issuance: { Args: { p_client_id: string }; Returns: Json }
       policy_issuance_available: { Args: Record<PropertyKey, never>; Returns: boolean }
+      get_my_communications_agreement: { Args: Record<PropertyKey, never>; Returns: Json }
+      accept_communications_agreement: {
+        Args: { p_version: string; p_expected_actor: string; p_expected_organization: string }
+        Returns: Json
+      }
       automation_session_context: { Args: Record<PropertyKey, never>; Returns: Json }
       automation_session_transition: { Args: { p_expected_revision: number; p_target_id: string | null }; Returns: Json }
       contact_number_modes: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_contact_communication_channels: { Args: { p_org: string; p_contact: string; p_type: string }; Returns: Json }
+      record_contact_communication_opt_out: { Args: { p_org: string; p_contact: string; p_type: string; p_channel: string }; Returns: undefined }
       preview_contact_numbers: { Args: { p_contact: string; p_type: string; p_campaign?: string | null }; Returns: Json }
       contact_number_options: { Args: { p_contact: string; p_type: string }; Returns: Json }
       change_contact_number: { Args: { p_contact: string; p_type: string; p_channel: string; p_number: string | null; p_generation: number; p_reason: string }; Returns: Json }

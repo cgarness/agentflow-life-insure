@@ -1,8 +1,9 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { affinityGuard, isGuarded } from "../_shared/sms/affinity.ts";
 import { describeSender } from "../_shared/sms/readiness.ts";
 import { dispatch } from "../_shared/sms/dispatch.ts";
 import type { FirstContactSender } from "../_shared/sms/dispatch.ts";
-import { policy } from "../_shared/sms/consent.ts";
+import { policy, suppress } from "../_shared/sms/consent.ts";
 import { contactScope } from "../_shared/sms/scope.ts";
 import { manualSender } from "../_shared/sms/manual.ts";
 import { SmsError, UUID } from "../_shared/sms/wire.ts";
@@ -83,7 +84,7 @@ function formatTwilioFailure(data: TwilioErrorBody): string {
   return base;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -251,6 +252,15 @@ Deno.serve(async (req) => {
     params.set("Body", bodyText);
     if (registered) params.set("MessagingServiceSid", registered.messagingServiceSid);
 
+    if (contactId || contactType) {
+      const contact = await contactScope(caller, organizationId, contactId, contactType ?? "lead");
+      if (!samePhone(contact.phone ?? "", to)) throw new SmsError("CONTACT_CHANGED", "Contact phone changed. Reload before sending.", 403);
+    }
+    const permission = await supabase.rpc("authorize_manual_sms_destination", {
+      p_org: organizationId, p_actor: user.id, p_phone: to,
+    });
+    if (permission.error) throw new SmsError("SMS_STATE", "Could not verify contact preferences.", 503);
+    if (permission.data !== true) throw new SmsError("SMS_SUPPRESSED", "Texting is unavailable for this recipient.", 403);
     const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
     const twilioRes = await fetch(twilioUrl, {
       method: "POST",
@@ -266,6 +276,9 @@ Deno.serve(async (req) => {
       .catch(() => ({}));
 
     if (!twilioRes.ok) {
+      if (Number(twilioPayload.code) === 21610) {
+        await suppress(supabase, organizationId, to, "provider_block", `twilio:21610:${to}`);
+      }
       const msg = formatTwilioFailure(twilioPayload);
       console.error(`${FN} Twilio error ${twilioRes.status}:`, JSON.stringify(twilioPayload));
       return jsonResponse({ success: false, error: msg }, 400);
@@ -342,4 +355,4 @@ Deno.serve(async (req) => {
       500,
     );
   }
-});
+}));

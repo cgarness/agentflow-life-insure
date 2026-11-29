@@ -30,10 +30,12 @@ function makeQuery(table: string) {
 }
 
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { from: (table: string) => makeQuery(table) },
+  supabase: { from: (table: string) => makeQuery(table),
+    rpc: async () => ({ data: h.channelFlags, error: null }) },
 }));
 
 const h = vi.hoisted(() => ({
+  channelFlags: { email: null, sms: null as string | null, call: null as string | null },
   historyRefresh: vi.fn(),
   errorToasts: [] as string[],
   activityAdds: [] as Array<Record<string, unknown>>,
@@ -116,6 +118,7 @@ const capture = (e: Event) => received.push((e as CustomEvent).detail as QuickCa
 
 beforeEach(() => {
   h.historyRefresh.mockClear();
+  h.channelFlags = { email: null, sms: null, call: null };
   received = [];
   h.errorToasts = [];
   h.activityAdds = [];
@@ -139,10 +142,22 @@ async function renderAndCall(contact: Record<string, unknown>, type: "lead" | "c
       onDelete={vi.fn(async () => {})}
     />,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /^call$/i }));
+  const call = await screen.findByRole("button", { name: /^call$/i });
+  await waitFor(() => expect(call).not.toBeDisabled());
+  fireEvent.click(call);
 }
 
 describe("F. canonical Contacts quick-calls are unchanged", () => {
+  it("disables the real contact call action when the agency previously recorded DNC", async () => {
+    h.channelFlags = { email: null, sms: "dnc", call: "dnc" };
+    render(<FullScreenContactView contact={CANONICAL_LEAD} type="lead" onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} />);
+    const call = await screen.findByRole("button", { name: /^call$/i });
+    await waitFor(() => expect(call).toHaveAttribute("title", "This number is on the agency Do Not Call list."));
+    expect(call).toBeDisabled();
+    fireEvent.click(call);
+    expect(received).toHaveLength(0);
+  });
+
   it("dispatches the correct name, id, phone and type for a canonical lead", async () => {
     await renderAndCall(CANONICAL_LEAD);
 

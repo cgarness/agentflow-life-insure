@@ -8,6 +8,7 @@
 // JWT validated in-code (verify_jwt = false to support ES256 tokens —
 // AGENT_RULES.md §Telephony / Security).
 
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const FN = "[retry-twilio-provisioning]";
@@ -36,7 +37,7 @@ function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -153,4 +154,4 @@ Deno.serve(async (req) => {
     status: provisionResp.status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-});
+}));

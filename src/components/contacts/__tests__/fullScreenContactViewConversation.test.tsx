@@ -51,7 +51,9 @@ vi.mock("@/integrations/supabase/client", () => ({
       return api;
     },
     removeChannel: () => {},
-    rpc: (fn: string, args: {p_filter?:string; p_cursor?:string}) => ({abortSignal: async () => {
+    rpc: (fn: string, args: {p_filter?:string; p_cursor?:string}) => fn === "get_contact_communication_channels"
+      ? Promise.resolve({ data: { email: null, sms: null, call: null }, error: null })
+      : ({abortSignal: async () => {
       h.rpcCalls.push(fn);
       if (h.emailsError) return { data: null, error: {message:"Unavailable"} };
       if (fn === 'get_contact_activity_page') return {data:{items:[],hasMore:false,nextCursor:null},error:null};
@@ -511,7 +513,7 @@ describe("manual SMS composer", () => {
     expect(screen.queryByLabelText("Text purpose")).toBeNull();
     expect(screen.queryByText(/Informational:|Marketing:|Choose a text purpose/)).toBeNull();
     fireEvent.change(screen.getByPlaceholderText("Type SMS message…"), { target: { value: "Manual message" } });
-    expect(screen.getByTitle("Send SMS")).toBeEnabled();
+    await waitFor(() => expect(screen.getByTitle("Send SMS")).toBeEnabled());
     fireEvent.click(screen.getByTitle("Send SMS"));
 
     // On screen and cleared from the composer before the request has even started.
@@ -538,6 +540,7 @@ describe("manual SMS composer", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderView();
     fireEvent.change(screen.getByPlaceholderText("Type SMS message…"), { target: { value: "Keep this draft" } });
+    await waitFor(() => expect(screen.getByTitle("Send SMS")).toBeEnabled());
     fireEvent.click(screen.getByTitle("Send SMS"));
     await waitFor(() => expect(h.errorToasts).toHaveLength(1));
     expect(screen.getByPlaceholderText("Type SMS message…")).toHaveValue("Keep this draft");
@@ -553,6 +556,7 @@ describe("manual SMS composer", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderView();
     fireEvent.change(screen.getByPlaceholderText("Type SMS message…"), { target: { value: "Opted out text" } });
+    await waitFor(() => expect(screen.getByTitle("Send SMS")).toBeEnabled());
     fireEvent.click(screen.getByTitle("Send SMS"));
     await waitFor(() => expect(screen.getByTestId("pending-sms-status")).toHaveTextContent("Not confirmed"));
     expect(screen.getByPlaceholderText("Type SMS message…")).toHaveValue("");
@@ -647,6 +651,7 @@ describe("pending manual SMS on the contact record", () => {
   it("a converted contact's refusal is proven: the draft comes back", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => respond(409, { success: false, code: "CONTACT_CONVERTED", error: "This lead became a client." })));
     renderView();
+    await waitFor(() => expect(screen.queryByText("Checking contact preferences…")).toBeNull());
     sendSms("Before conversion");
     await waitFor(() => expect(h.errorToasts).toEqual(["This lead became a client."]));
     expect(smsInput()).toHaveValue("Before conversion");
@@ -700,6 +705,7 @@ describe("pending manual SMS on the contact record", () => {
     );
     const [recordInput, threadInput] = screen.getAllByPlaceholderText("Type SMS message…");
     fireEvent.change(recordInput, { target: { value: "From the record" } });
+    await waitFor(() => expect(screen.getAllByTitle("Send SMS")[0]).toBeEnabled());
     fireEvent.click(screen.getAllByTitle("Send SMS")[0]);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
 

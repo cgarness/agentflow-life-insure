@@ -71,6 +71,7 @@ function query(table: string) {
 }
 async function rpc(name: string, args: Row): Promise<RpcResult> {
   h.rpc.push({ name, args: clone(args) });
+  if (name === "get_contact_communication_channels") return { data: { email: null, sms: null, call: null }, error: null };
   if (name === "preview_contact_numbers") return h.previewReply ? h.previewReply(args) : { data: clone(h.saved), error: null };
   if (name === "contact_number_options") return { data: clone(h.options), error: null };
   if (name === "change_contact_number") {

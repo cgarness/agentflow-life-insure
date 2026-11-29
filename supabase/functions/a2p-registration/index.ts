@@ -1,10 +1,11 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { admin, credentials, database, failure, json, readBody, verifyPlatformProfile } from "../_shared/a2p/auth.ts";
 import { account, checked, registration } from "../_shared/a2p/store.ts";
 import { A2pError, configReady } from "../_shared/a2p/types.ts";
 import { TwilioA2p } from "../_shared/a2p/provider.ts";
 import { attachNumber, openRegistration, saveDraft } from "../_shared/a2p/registration.ts";
 import { syncRegistration } from "../_shared/a2p/sync.ts";
-Deno.serve(async (req: Request) => {
+Deno.serve(withCommunicationsAgreement(async (req: Request) => {
   if (req.method === "OPTIONS") return json({});
   try {
     if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -103,4 +104,4 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return failure(e);
   }
-});
+}));

@@ -54,6 +54,8 @@ import { formatStateToAbbreviation } from "@/utils/stateUtils";
 import { emailSupabaseApi, type UserEmailConnection } from "@/lib/supabase-email";
 import { dispositionsSupabaseApi } from "@/lib/supabase-dispositions";
 import { normalizeDispositionValue } from "@/lib/supabase-contacts";
+import { useContactCommunicationChannels } from "@/hooks/useContactCommunicationChannels";
+import { ContactOptOutControl } from "@/components/contacts/ContactOptOutControl";
 import { MessageComposePanel } from "@/components/messaging/MessageComposePanel";
 import { PendingSmsStatus } from "@/components/messaging/PendingSmsStatus";
 import {
@@ -291,6 +293,8 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
       ? { organizationId: profile.organization_id, actorId: user.id, viewerId: profile.id, contactType: type, contactId: contact.id }
       : null
   ), [contact?.id, user?.id, profile?.id, profile?.organization_id, isImpersonating, type]);
+  const channels = useContactCommunicationChannels(isImpersonating ? undefined : user?.id, organizationId, type, contact?.id, contact?.phone, contact?.email);
+  const composeBlocked = channels[composeTab === "SMS" ? "sms" : "email"];
   const contactNumbers = useContactNumberAffinity(contact?.id, type, undefined, contact?.phone);
   const contactFrom = useContactFromNumber({ model: contactNumbers, phone: contact?.phone,
     canAssign: canEditContact, legacyNumber: fromNumber });
@@ -630,6 +634,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
       return;
     }
 
+    void channels.refresh();
     setLocalStatus(newStatus);
     setEditForm((f: any) => ({ ...f, status: newStatus }));
     history.refresh();
@@ -778,7 +783,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
   };
 
   const handleSendMessage = async () => {
-    if (!composeText.trim() || isImpersonating) return;
+    if (!composeText.trim() || isImpersonating || composeBlocked) return;
     if (composeTab === "SMS") return submitSms();
     if (messageSendingRef.current) return;
     messageSendingRef.current = true;
@@ -957,7 +962,8 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
               <TooltipTrigger asChild>
                 <Button 
                   className="h-10 px-4 flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-md hover:shadow-lg transition-all font-semibold"
-                  disabled={!contactFrom.canCall}
+                  disabled={!contactFrom.canCall || !!channels.call}
+                  title={channels.call ?? undefined}
                   onClick={() => {
                     // Canonical dispatcher + canonical name resolution. The old inline
                     // CustomEvent interpolated `contact.firstName`/`lastName` directly, so a
@@ -978,7 +984,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
                   <Phone className="w-4 h-4 fill-current" /> Call
                 </Button>
               </TooltipTrigger>
-              <TooltipContent className="z-[200]" side="bottom" sideOffset={8}>Start call via dialer</TooltipContent>
+              <TooltipContent className="z-[200]" side="bottom" sideOffset={8}>{channels.call ?? "Start call via dialer"}</TooltipContent>
             </Tooltip>
 
             <Tooltip delayDuration={0}>
@@ -1043,6 +1049,9 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
           </div>
           
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {!editMode && !isImpersonating && canEditContact && (
+              <ContactOptOutControl key={fieldScope} {...channels} />
+            )}
             {editMode && hasUnsavedChanges && (
               <div className="flex items-center gap-2 bg-yellow-500/10 border border-yellow-500/30 rounded-lg px-3 py-2 text-xs text-yellow-600 dark:text-yellow-400">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> <span>You have unsaved changes.</span>
@@ -1204,6 +1213,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
               onSubjectChange={setEmailSubject}
               onOpenTemplates={handleOpenComposeTemplates}
               onSendMessage={handleSendMessage}
+              blockedReason={isImpersonating ? null : composeBlocked}
               sendDisabled={
                 isImpersonating || !composeText.trim() ||
                 (composeTab === "SMS" && (smsInFlight || !contact.phone || !contactFrom.canText)) ||

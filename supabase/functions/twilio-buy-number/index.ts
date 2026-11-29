@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import {
   authorize,
   type NumberDependencies,
@@ -30,4 +31,4 @@ export function createNumberPurchaseHandler(
   };
 }
 
-if (import.meta.main) Deno.serve(createNumberPurchaseHandler());
+if (import.meta.main) Deno.serve(withCommunicationsAgreement(createNumberPurchaseHandler()));

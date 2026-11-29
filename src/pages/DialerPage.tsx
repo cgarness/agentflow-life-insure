@@ -43,6 +43,7 @@ import { getCallStatus, type TwilioCall } from "@/lib/twilio-voice";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOrganization } from "@/hooks/useOrganization";
 import { checkDNC } from "@/utils/dncCheck";
+import { useContactCommunicationChannels } from "@/hooks/useContactCommunicationChannels";
 import { callBlockReason, resolveManualDialDecision, runGatedCall, type DialIntent } from "@/pages/dialerCallGate";
 import { logActivity } from "@/lib/activityLogger";
 import { formatPhoneNumber } from "@/utils/phoneUtils";
@@ -462,6 +463,10 @@ export default function DialerPage() {
   const navigation = useDialerNavigation<any>(navigationScope);
   const { leadQueue, setLeadQueue, currentLead, currentLeadIndex, setCurrentLeadIndex,
     commitQueue, begin: beginTransition, capture: captureVisit, isBusy, getSelection, isAdvancing } = navigation;
+  const contactChannels = useContactCommunicationChannels(
+    isImpersonating ? undefined : user?.id, organizationId ?? undefined, "lead", currentLead?.lead_id,
+    currentLead?.phone, currentLead?.email,
+  );
   const scopeRef = useRef(navigationScope); scopeRef.current = navigationScope;
   const queueLoadRef = useRef(0);
   const lockLoadRef = useRef<{ scope: object; promise: Promise<boolean | null> } | null>(null);
@@ -605,6 +610,13 @@ export default function DialerPage() {
   const [smsTab, setSmsTab] = useState<"sms" | "email">("sms");
   const [messageText, setMessageText] = useState("");
   const [subjectText, setSubjectText] = useState("");
+  const emailPending = useRef(false);
+  const composerVisit = useRef(0);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  useEffect(() => {
+    setSubjectText("");
+    setMessageText("");
+  }, [dispositionVisitKey]);
   const [emailConnections, setEmailConnections] = useState<UserEmailConnection[]>([]);
   const [selectedEmailConnectionId, setSelectedEmailConnectionId] = useState("");
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
@@ -784,7 +796,7 @@ export default function DialerPage() {
       try {
         const rows = await emailSupabaseApi.getMyConnections();
         if (cancelled) return;
-        const connected = rows.filter((c) => c.status === "connected");
+        const connected = rows.filter((c) => c.status === "connected" && c.provider === "google");
         setEmailConnections(connected);
         setSelectedEmailConnectionId(connected[0]?.id ?? "");
       } catch {
@@ -2450,7 +2462,8 @@ export default function DialerPage() {
     hasDraft: savedDraftRef.current !== draftFingerprint && !!(selectedDisp || noteText.trim() || callbackDate || callbackTime || aptTitle || aptDate || aptNotes),
     ready: twilioStatus === "ready", hasLead: !!currentLead && !!selectedCampaign,
     eligibilityError: lockMode && confirmedLockLeadId !== currentLead?.id
-      ? "Lead lock is not confirmed. Refresh the queue before calling." : null,
+      ? "Lead lock is not confirmed. Refresh the queue before calling."
+      : currentLead?.lead_id ? contactChannels.call : null,
     busy: isBusy() || loadingLeads, readinessError: twilioErrorMessage,
   });
   const callBlockedReason = callBlockReason(callGateInput("manual"));
@@ -3920,13 +3933,46 @@ export default function DialerPage() {
 
   const handleOpenTemplates = () => setShowTemplatesModal(true);
 
-  function handleSendMessage() {
-    toast.info(`${smsTab.toUpperCase()} sending coming soon`);
-    setMessageText("");
-    setSubjectText("");
+  const emailBlock = isImpersonating ? "Read-only while viewing as another user."
+    : !currentLead?.lead_id ? "Open the saved contact before sending email."
+    : contactChannels.email || (!selectedEmailConnectionId ? "Connect an email inbox in Settings." : null);
+
+  async function handleSendMessage() {
+    if (smsTab !== "email" || emailBlock || emailPending.current || !messageText.trim()) return;
+    const isCurrentVisit = captureVisit();
+    const tabVisit = composerVisit.current;
+    const contactId = currentLead.lead_id;
+    const campaignLeadId = currentLead.id;
+    emailPending.current = true;
+    setSendingEmail(true);
+    try {
+      const receipt = await emailSupabaseApi.sendContactEmail({
+        contact_id: contactId,
+        contact_type: "lead",
+        to_email: currentLead.email,
+        subject: subjectText.trim() || "Following up",
+        body_text: messageText.trim(),
+        connection_id: selectedEmailConnectionId,
+      });
+      if (!isCurrentVisit()) return;
+      if (!receipt.success) throw new Error(receipt.error || "Email could not be sent.");
+      if (tabVisit === composerVisit.current) {
+        setMessageText(value => value === messageText ? "" : value);
+        setSubjectText(value => value === subjectText ? "" : value);
+      }
+      toast.success("Email sent");
+      void fetchHistory(contactId, { campaignLeadId });
+    } catch (error) {
+      if (isCurrentVisit()) toast.error(error instanceof Error ? error.message : "Email could not be sent.");
+    } finally {
+      emailPending.current = false;
+      setSendingEmail(false);
+    }
   }
 
   function handleSmsTabChange(tab: "sms" | "email") {
+    if (tab === smsTab) return;
+    composerVisit.current++;
     setSmsTab(tab);
     setMessageText("");
     setSubjectText("");
@@ -4377,10 +4423,12 @@ export default function DialerPage() {
           selectedCallerNumber={selectedCallerNumber}
           availableNumbers={availableNumbers}
           currentUserId={user?.id ?? null}
-          smsComposer={<DialerSmsComposer key={currentLead?.lead_id || currentLead?.id || "none"} contactId={currentLead?.lead_id || undefined} phone={currentLead?.phone} name={[currentLead?.first_name,currentLead?.last_name].filter(Boolean).join(" ")} text={messageText} onChange={setMessageText} onTemplates={handleOpenTemplates} onRefresh={()=>{if(currentLead?.lead_id)void fetchHistory(currentLead.lead_id,{campaignLeadId:currentLead.id});}} savedIds={history.filter(h=>h.type==="sms").map(h=>h.id)} />}
+          smsComposer={<DialerSmsComposer key={currentLead?.lead_id || currentLead?.id || "none"} contactId={currentLead?.lead_id || undefined} phone={currentLead?.phone} blockReason={contactChannels.sms} onChannelChange={handleSmsTabChange} name={[currentLead?.first_name,currentLead?.last_name].filter(Boolean).join(" ")} text={messageText} onChange={setMessageText} onTemplates={handleOpenTemplates} onRefresh={()=>{if(currentLead?.lead_id)void fetchHistory(currentLead.lead_id,{campaignLeadId:currentLead.id});}} savedIds={history.filter(h=>h.type==="sms").map(h=>h.id)} />}
           onSmsTabChange={handleSmsTabChange}
           onOpenTemplates={handleOpenTemplates}
           onSendMessage={handleSendMessage}
+          emailBlock={emailBlock}
+          sendingEmail={sendingEmail}
           onMessageChange={(text) => setMessageText(text)}
           onSubjectChange={(text) => setSubjectText(text)}
           onCallerNumberChange={setSelectedCallerNumber}

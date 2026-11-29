@@ -130,7 +130,9 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: (table: string) => builder(table),
-      rpc: () => builder("rpc"),
+      rpc: (name: string) => name === "get_contact_communication_channels"
+        ? Promise.resolve({ data: { email: null, sms: null, call: null }, error: null })
+        : builder("rpc"),
       channel: () => ({ on() { return this; }, subscribe() { return this; } }),
       removeChannel: () => {},
       auth: {

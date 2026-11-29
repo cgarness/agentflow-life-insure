@@ -1,6 +1,6 @@
 /**
  * Source audit (same pattern as `profileSetupWizardRemoval.test.ts`): `App.tsx` mounts the
- * pending-SMS authority bridge exactly once, inside `AuthProvider` and outside the router, so
+ * pending-SMS authority bridge exactly once, inside `AuthProvider` and above the CRM page outlet, so
  * sign-out, a user change and View As clear pending SMS even when no SMS surface is mounted.
  * The bridge's behaviour is covered in `src/lib/sms-send/__tests__`.
  */
@@ -17,14 +17,12 @@ describe("App mounts the pending-SMS authority bridge", () => {
   });
 
   it("renders it exactly once", () => {
-    expect(APP.match(/<PendingSmsAuthorityBridge\s*\/>/g) ?? []).toHaveLength(1);
+    expect(APP.match(/<PendingSmsAuthorityBridge releaseOnUnmount\s*\/>/g) ?? []).toHaveLength(1);
   });
 
-  it("renders it inside AuthProvider and outside the router", () => {
-    const bridge = at("<PendingSmsAuthorityBridge");
-    expect(at("<AuthProvider>")).toBeGreaterThan(-1);
-    expect(bridge).toBeGreaterThan(at("<AuthProvider>"));
-    expect(bridge).toBeLessThan(at("</AuthProvider>"));
-    expect(bridge).toBeLessThan(at("<BrowserRouter>"));
+  it("binds the store once within approved CRM providers, above all of their routed pages", () => {
+    const providers = APP.slice(at("function CrmProviders"), at("function GroupInviteRoute"));
+    expect(providers).toMatch(/<SidebarProvider>\s*<PendingSmsAuthorityBridge releaseOnUnmount \/>\s*<AppErrorBoundaryWrapper><Outlet \/>/);
+    expect(APP).toMatch(/<CommunicationsAgreementGate>\s*\{grant => \(\s*<AuthProvider [^>]*crmActorId=\{grant.actor_id\} signOutSession=\{logout\}>\s*<CrmProviders/);
   });
 });

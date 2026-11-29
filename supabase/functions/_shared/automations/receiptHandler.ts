@@ -17,7 +17,7 @@ export async function handleReceipt(req: Request, db: Db, secret: string | undef
   if (token && !UUID.test(token)) return new Response(null, { status: 400 });
   if (token && req.method === "GET") {
     return new Response(
-      '<form method="post"><button>Unsubscribe from agency automation emails</button></form>',
+      '<form method="post"><button>Unsubscribe from agency emails</button></form>',
       {
         headers: { ...safeHeaders, "Content-Type": "text/html; charset=utf-8" },
       },
@@ -118,6 +118,20 @@ export async function handleReceipt(req: Request, db: Db, secret: string | undef
   if (!data.from || data.to?.length !== 1 || (tag && !UUID.test(tag))) {
     return new Response(null, { status: 400 });
   }
+  const suppression = type === "email.bounced" ? "bounce"
+    : type === "email.complained" ? "complaint"
+    : type === "email.suppressed" ? "suppression" : null;
+  const legacyToken = Array.isArray(data.tags)
+    ? data.tags.find((tag) => tag.name === "legacy_workflow_email")?.value
+    : data.tags?.legacy_workflow_email;
+  if (legacyToken) {
+    if (tag || !UUID.test(legacyToken)) return new Response(null, { status: 400 });
+    if (!suppression) return new Response(null, { status: 204 });
+    const result = await db.rpc("legacy_workflow_email_suppression", {
+      p_token: legacyToken, p_destination: data.to[0].trim().toLowerCase(), p_reason: suppression,
+    });
+    return new Response(null, { status: result.error ? 503 : result.data === true ? 204 : 403 });
+  }
   const from = data.from.match(/<([^<>]+)>$/)?.[1] ?? data.from.trim();
   const scope = await db.rpc("automation_email_receipt_scope", {
     p_message: tag ?? null,
@@ -134,13 +148,7 @@ export async function handleReceipt(req: Request, db: Db, secret: string | undef
     p_provider: data.email_id,
     p_state: states[type],
     p_at: event.created_at,
-    p_suppression: type === "email.bounced"
-      ? "bounce"
-      : type === "email.complained"
-      ? "complaint"
-      : type === "email.suppressed"
-      ? "suppression"
-      : null,
+    p_suppression: suppression,
   });
   return new Response(null, { status: error ? 503 : 204 });
 }

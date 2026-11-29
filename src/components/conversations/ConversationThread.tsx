@@ -18,6 +18,7 @@ import { format } from "date-fns";
 interface ConversationThreadProps {
   numberControl?: React.ReactNode;
   smsReady?: boolean;
+  channelBlocks?: { sms: string | null; email: string | null };
   contactId: string;
   contactName: string;
   contactType: string;
@@ -96,6 +97,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   contactId,
   numberControl,
   smsReady = true,
+  channelBlocks,
   contactName,
   contactType,
   templateMergeInput = { contact: null },
@@ -331,7 +333,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   }, []);
 
   const handleSend = async () => {
-    if (!messageText.trim() || readOnly) return;
+    if (!messageText.trim() || readOnly || channelBlocks?.[channel]) return;
     if (channel === "sms") {
       // Synchronous: the pending bubble renders from this same click, before anything is awaited.
       if (!onSubmitSms || smsInFlight || !smsReady) return;
@@ -596,6 +598,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
           </div>
         ) : (
           <MessageComposePanel
+            blockedReason={channelBlocks?.[channel]}
             sendDisabled={!messageText.trim() || (channel === "sms" && (!onSubmitSms || smsInFlight || !smsReady))}
             channel={channel}
             onChannelChange={setChannel}

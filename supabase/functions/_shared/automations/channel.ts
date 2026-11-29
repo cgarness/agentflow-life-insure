@@ -3,6 +3,7 @@ import { dispatch } from "../sms/dispatch.ts";
 import { policy } from "../sms/consent.ts";
 import { contactScope, selectedSender } from "../sms/scope.ts";
 import { phone, SmsError, UUID } from "../sms/wire.ts";
+import { type EmailRoute, gmailMessage, googleAccess, validMailbox } from "./gmail.ts";
 import { fieldValues, renderFields, usesAppointmentField } from "./fields.ts";
 
 interface Claim {
@@ -38,6 +39,10 @@ interface Handoff {
   from_email: string;
   reply_to: string;
   unsubscribe_token: string;
+  transport?: EmailRoute["transport"] | "twilio";
+  connection_id?: string;
+  owner_id?: string;
+  sender_id?: string;
 }
 interface Dependencies {
   fetch: typeof fetch;
@@ -65,27 +70,6 @@ export async function dispatchChannel(
   if (channel === "sms" && purpose !== "informational" && purpose !== "marketing") {
     return { status: "held", reason: "SMS purpose could not be established. Republish this automation." };
   }
-  let timezone: string | null = null;
-  if (usesAppointmentField(rawBody) || usesAppointmentField(rawSubject)) {
-    // Appointment wording is written in the recipient's verified time zone, the same evidence the send window uses.
-    const recipient = channel === "email" ? String(contact.email ?? "").trim().toLowerCase() : String(contact.phone ?? "");
-    const { data, error } = await db.rpc("automation_message_timezone", {
-      p_run: claim.run_id, p_channel: channel, p_recipient: recipient,
-    });
-    if (error || typeof data !== "string" || !data) {
-      return { status: "held", reason: "Current recipient eligibility or verified timezone is missing." };
-    }
-    timezone = data;
-  }
-  const values = fieldValues({ contact, appointment_start: claim.context?.appointment_start, timezone });
-  const renderedBody = renderFields(rawBody, values);
-  const renderedSubject = renderFields(rawSubject, values);
-  const missing = [...new Set([...renderedSubject.missing, ...renderedBody.missing])];
-  if (missing.length) return { status: "held", reason: missing.join(" and ") + " could not be filled in for this appointment." };
-  const body = renderedBody.text;
-  const subject = renderedSubject.text;
-  const origin = dependencies.env("SUPABASE_URL")?.replace(/\/+$/, "");
-  if (!origin || !body.trim()) return { status: "held", reason: "Message configuration is incomplete." };
   // Asked before a provider request is reserved: an appointment moved or cancelled since the lease holds the
   // message without spending that request. The handoff checks the same again under lock. A step the reminder record
   // shows was already given for this appointment time (or a stop holds) is skipped, and the run goes on.
@@ -102,6 +86,27 @@ export async function dispatchChannel(
     }
     retry = true;
   }
+  let timezone: string | null = null;
+  if (usesAppointmentField(rawBody) || usesAppointmentField(rawSubject)) {
+    // Appointment wording is written in the recipient's verified time zone, the same evidence the send window uses.
+    const recipient = channel === "email" ? String(contact.email ?? "").trim().toLowerCase() : String(contact.phone ?? "");
+    const { data, error } = await db.rpc("automation_message_timezone", {
+      p_run: claim.run_id, p_channel: channel, p_recipient: recipient,
+    });
+    if (error || typeof data !== "string" || !data) {
+      return { status: "held", reason: "Verified timezone for the appointment message is unavailable." };
+    }
+    timezone = data;
+  }
+  const values = fieldValues({ contact, appointment_start: claim.context?.appointment_start, timezone });
+  const renderedBody = renderFields(rawBody, values);
+  const renderedSubject = renderFields(rawSubject, values);
+  const missing = [...new Set([...renderedSubject.missing, ...renderedBody.missing])];
+  if (missing.length) return { status: "held", reason: missing.join(" and ") + " could not be filled in for this appointment." };
+  const body = renderedBody.text;
+  const subject = renderedSubject.text;
+  const origin = dependencies.env("SUPABASE_URL")?.replace(/\/+$/, "");
+  if (!origin || !body.trim()) return { status: "held", reason: "Message configuration is incomplete." };
   let handedOff = false;
   let messageId: string | undefined;
 
@@ -176,18 +181,54 @@ export async function dispatchChannel(
       if (!result) return { status: "held", reason: "Agency texting policy changed." };
       return messageId ? await accepted(result.provider_message_id) : { status: "accepted" };
     }
-    const key = dependencies.env("RESEND_API_KEY");
-    const signedFeed = dependencies.env("AUTOMATION_RESEND_WEBHOOK_SECRET");
-    if (!key || !signedFeed) {
+    const to = String(contact.email ?? "").trim().toLowerCase();
+    if (!validMailbox(to) || !subject.trim() || /[\r\n]/.test(subject)) {
+      return { status: "held", reason: "A valid email destination and single-line subject are required." };
+    }
+    const routeResult = await db.rpc("automation_email_route", {
+      p_run: claim.run_id, p_token: claim.lease_token, p_node: claim.node_id,
+    });
+    const route: EmailRoute | null = routeResult.data;
+    if (routeResult.error || !route || !["google", "resend"].includes(route.transport) ||
+      !route.connection_id || !route.owner_id || route.id !== config.sender_id ||
+      !validMailbox(route.from_email) || !validMailbox(route.reply_to)) {
+      return { status: "held", reason: "The email sender selected for this workflow is unavailable." };
+    }
+    const key = route.transport === "resend" ? dependencies.env("RESEND_API_KEY") : undefined;
+    if (route.transport === "resend" && (!key || !dependencies.env("AUTOMATION_RESEND_WEBHOOK_SECRET"))) {
       return { status: "held", reason: "Verified email transport and receipt feed are required." };
     }
-    const to = String(contact.email ?? "").trim().toLowerCase();
-    if (!to || !subject.trim()) {
-      return { status: "held", reason: "Email destination and subject are required." };
-    }
+    const googleToken = route.transport === "google"
+      ? await googleAccess(db, claim.organization_id, route, dependencies)
+      : undefined;
     const sender = await begin(to);
+    if (sender.transport !== route.transport || sender.sender_id !== route.id ||
+      sender.owner_id !== route.owner_id || sender.connection_id !== route.connection_id ||
+      sender.from_email !== route.from_email || sender.reply_to !== route.reply_to ||
+      !UUID.test(sender.id) || !UUID.test(sender.unsubscribe_token)) {
+      throw Error("The mailbox changed while authorizing the message. Review its history.");
+    }
     const unsubscribe =
       `${origin}/functions/v1/automation-provider-receipt?unsubscribe=${sender.unsubscribe_token}`;
+    if (route.transport === "google") {
+      const response = await dependencies.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        method: "POST", redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        headers: { Authorization: `Bearer ${googleToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ raw: gmailMessage(sender.id, route, to, subject, body, unsubscribe) }),
+      });
+      if (!response.ok) {
+        return {
+          status: response.status >= 500 || [408, 409, 429].includes(response.status) ? "unknown" : "failed",
+          reason: `Google returned HTTP ${response.status}.`,
+        };
+      }
+      const gmail = await response.json();
+      if (typeof gmail.id !== "string" || !/^[a-zA-Z0-9_-]{1,256}$/.test(gmail.id)) {
+        throw Error("Google did not confirm a message ID. Review its history.");
+      }
+      return await accepted(`gmail:${route.connection_id}:${gmail.id}`);
+    }
     const response = await dependencies.fetch("https://api.resend.com/emails", {
       method: "POST",
       signal: AbortSignal.timeout(10000),
@@ -201,7 +242,7 @@ export async function dispatchChannel(
         reply_to: sender.reply_to,
         to: [to],
         subject,
-        text: body,
+        text: body + "\n\nUnsubscribe: " + unsubscribe,
         headers: {
           "Message-ID": `<${sender.id}@${sender.from_email.split("@")[1]}>`,
           "List-Unsubscribe": `<${unsubscribe}>`,
@@ -239,6 +280,12 @@ export async function dispatchChannel(
       // A retry the consent service refuses for good (an opt-out, or no permission) is not sent, and the run goes on.
       if (retry && error instanceof SmsError && OPTED_OUT.has(error.code)) {
         return { status: "skipped", reason: "Not retried: the lead can no longer receive this message" };
+      }
+      if (error instanceof SmsError && error.code === "SMS_SUPPRESSED") {
+        return { status: "skipped", reason: error.message };
+      }
+      if (error instanceof Error && error.message.startsWith(SKIP)) {
+        return { status: "skipped", reason: error.message.slice(SKIP.length) };
       }
       // Refused before its handoff: asked again, a step another run gave meanwhile (the handoff the race was lost to),
       // a stop committed meanwhile or a confirmed opt-out is skipped. Anything else holds, as before.

@@ -87,6 +87,13 @@ function makeQuery(table: string) {
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => makeQuery(table),
+    rpc: (name: string) => {
+      if (name === "get_contact_communication_channels") return Promise.resolve({ data: { email: null, sms: null, call: null }, error: null });
+      if (name === "get_contact_conversation_page" || name === "get_contact_activity_page") {
+        return { abortSignal: async () => ({ data: { items: [], hasMore: false, nextCursor: null }, error: null }) };
+      }
+      throw new Error(`Unexpected RPC: ${name}`);
+    },
     auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) },
   },
 }));
@@ -172,6 +179,7 @@ async function deepLinkAndCall(contactType: "lead" | "client" | "recruit", row: 
   render(<ContactDeepLinkPage contactType={contactType} />);
 
   const callButton = await screen.findByRole("button", { name: /^call$/i });
+  await waitFor(() => expect(callButton).toBeEnabled());
   fireEvent.click(callButton);
 }
 

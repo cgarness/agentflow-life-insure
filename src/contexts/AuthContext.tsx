@@ -81,7 +81,8 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 export const useAuth = () => useContext(AuthContext);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+// null is the public/session-only shell. A supplied actor binds CRM bootstrap to its approved identity.
+export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: string | null; signOutSession?: () => Promise<void> }> = ({ children, crmActorId, signOutSession }) => {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [impersonatedUser, setImpersonatedUser] = useState<Profile | null>(null);
@@ -160,7 +161,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [],
   );
   const [session, setSession] = useState<Session | null>(null);
-  const automation = useAutomationSession(session?.user.id ?? null, session?.access_token, profile?.is_super_admin === true);
+  const actor = session?.user.id ?? null;
+  const crmActor = crmActorId === undefined || actor === crmActorId ? actor : null;
+  const automation = useAutomationSession(crmActor, crmActor ? session?.access_token : undefined, profile?.is_super_admin === true);
   const [isLoading, setIsLoading] = useState(true);
   const [isBuildingOrganization, setIsBuildingOrganization] = useState(false);
 
@@ -208,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [applyRealProfile]);
 
   const fetchProfile = useCallback(async (userId: string) => {
+    if (crmActorId !== undefined && crmActorId !== userId) return;
     const applyRow = (row: Record<string, unknown>) => {
       if (row.status === "Inactive") {
         console.warn("User account is inactive. Logging out.");
@@ -269,7 +273,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (data) applyRow(data as Record<string, unknown>);
-  }, [applyRealProfile]);
+  }, [applyRealProfile, crmActorId]);
 
   useEffect(() => {
     // Read the stored POINTER only — never an impersonation.
@@ -281,7 +285,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // becomes an impersonation in the effect below, after the REAL database-backed profile has
     // loaded and proven `is_super_admin`, after the pointer has proven it was parked by THIS
     // operator, and after the target has been re-fetched from the server.
-    setPendingImpersonation(readStoredImpersonationTarget());
+    if (crmActorId !== null) setPendingImpersonation(readStoredImpersonationTarget());
 
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
@@ -346,7 +350,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => subscription.unsubscribe();
-  }, [fetchProfile, adoptSessionIdentity]);
+  }, [fetchProfile, adoptSessionIdentity, crmActorId]);
 
   // Re-read the target through the normal tenant-scoped profile lookup after a server mode change.
   useEffect(() => {
@@ -625,7 +629,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     // Inbound Calling v2 (§6.2): one keepalive write closes this tab's phone registration while the
     // access token is still valid; other tabs unregister on SIGNED_OUT and any straggler expires in 3 min.
-    flushPhonePresenceOnLogout();
+    if (!signOutSession) flushPhonePresenceOnLogout();
     sessionUserIdRef.current = null;
     // Supersede every in-flight activation and restore, and invalidate any bootstrap `getSession()`
     // still in flight so its (pre-logout) answer cannot resurrect the session that just ended.
@@ -638,9 +642,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingImpersonation(null);
     clearStoredImpersonation();
 
+    // Revoke the outer session synchronously too, even if the remote sign-out fails.
+    if (signOutSession) return signOutSession();
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
-  }, [applyRealProfile]);
+  }, [applyRealProfile, signOutSession]);
 
   const resetPassword = useCallback(async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {

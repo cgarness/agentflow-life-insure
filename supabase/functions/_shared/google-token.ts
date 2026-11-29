@@ -18,9 +18,11 @@ export async function refreshGoogleAccessToken(params: {
   refreshToken: string;
   clientId: string;
   clientSecret: string;
-}): Promise<GoogleRefreshResult> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  signal?: AbortSignal;
+}, fetcher: typeof fetch = fetch): Promise<GoogleRefreshResult> {
+  const response = await fetcher("https://oauth2.googleapis.com/token", {
     method: "POST",
+    signal: params.signal,
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: params.clientId,

@@ -1,3 +1,4 @@
+import { useContactCommunicationChannels } from "@/hooks/useContactCommunicationChannels";
 import { useContactNumberAffinity } from "@/hooks/useContactNumberAffinity";
 import { ContactNumberControl } from "@/components/contacts/ContactNumberControl";
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -129,6 +130,8 @@ const ConversationsPage = () => {
     };
   }, [selectedContact, isImpersonating, user?.id, profile?.id, profile?.organization_id]);
 
+  const channels = useContactCommunicationChannels(smsScope?.actorId, smsScope?.organizationId,
+    selectedContact?.contact_type, selectedContact?.contact_id, selectedContact?.contact_phone, selectedContact?.contact_email);
   const contactNumbers = useContactNumberAffinity(selectedContact?.contact_id, selectedContact?.contact_type);
 
   // ---- Deep link validation ----------------------------------------------------------------
@@ -338,6 +341,7 @@ const ConversationsPage = () => {
             smsReady={contactNumbers.canText}
             onSubmitSms={handleSubmitSms}
             smsScope={smsScope}
+            channelBlocks={channels}
             sending={sending}
             readOnly={isImpersonating}
           />

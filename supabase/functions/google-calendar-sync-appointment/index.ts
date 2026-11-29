@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { decodeToken, encodeToken, refreshGoogleAccessToken } from "../_shared/google-token.ts";
 
@@ -44,7 +45,7 @@ const buildGoogleEventPayload = (payload: SyncPayload) => {
   };
 };
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -281,4 +282,4 @@ Deno.serve(async (req) => {
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Internal server error" }, 500);
   }
-});
+}));

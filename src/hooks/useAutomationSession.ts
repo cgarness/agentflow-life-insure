@@ -10,7 +10,7 @@ type ServerSession = z.infer<typeof sessionSchema>;
 const changeKey = "agentflow.automation.session-change";
 
 // The unverified claim is only a cache key. The database authenticates the caller and checks auth.sessions.
-function sessionKey(token: string | undefined) {
+export function sessionKey(token: string | undefined) {
   if (!token) return undefined;
   try {
     const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));

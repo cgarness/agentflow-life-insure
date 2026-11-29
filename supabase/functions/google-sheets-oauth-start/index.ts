@@ -5,6 +5,7 @@
 // and an AES-256-GCM-encrypted PKCE verifier. Scopes: openid email drive.file; no incremental scopes.
 // The client sends only its origin, which must be in GOOGLE_SHEETS_ALLOWED_RETURN_ORIGINS.
 // =============================================================================
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { realDeps } from "./deps.ts";
 import { readConfig, oauthConfigured } from "../_shared/googleSheets/config.ts";
 import { encryptString, pkceChallenge, randomToken, sha256Hex } from "../_shared/googleSheets/crypto.ts";
@@ -53,4 +54,7 @@ export async function handle(req: Request, deps?: StartDeps): Promise<Response> 
   }
 }
 
-if (import.meta.main) Deno.serve((req) => handle(req));
+if (import.meta.main) {
+  Deno.serve(withCommunicationsAgreement(handle, (req) =>
+    corsHeaders(req.headers.get("Origin"), readConfig().allowedOrigins)));
+}

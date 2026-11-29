@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 
@@ -43,7 +44,7 @@ function normalizeUsState(raw: string | null | undefined): string | null | undef
   return raw; // unrecognized untouched (don't invent)
 }
 
-serve(async (req: Request) => {
+serve(withCommunicationsAgreement(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -376,4 +377,4 @@ serve(async (req: Request) => {
       { status: 400, headers }
     );
   }
-});
+}));

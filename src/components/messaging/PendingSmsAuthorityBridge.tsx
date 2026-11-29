@@ -10,7 +10,7 @@ import { pendingSmsStore } from "@/lib/sms-send/pendingSmsStore";
  * The auth subscription runs the store's cleanup synchronously with Supabase's event, before React
  * re-renders; the layout effect then binds the identity AuthContext resolved. Renders nothing.
  */
-export function PendingSmsAuthorityBridge() {
+export function PendingSmsAuthorityBridge({ releaseOnUnmount = false }: { releaseOnUnmount?: boolean }) {
   const { user, realProfile, profile, isImpersonating } = useAuth();
   const impersonating = isImpersonating === true;
   const realUserId = user?.id ?? null;
@@ -21,6 +21,11 @@ export function PendingSmsAuthorityBridge() {
   useLayoutEffect(() => {
     pendingSmsStore.bindAuthority({ realUserId, organizationId, impersonating });
   }, [realUserId, organizationId, impersonating]);
+
+  // Leaving the approved CRM tree also removes the store's authority.
+  useLayoutEffect(() => () => {
+    if (releaseOnUnmount) pendingSmsStore.bindAuthority({ realUserId: null, organizationId: null, impersonating: false });
+  }, [releaseOnUnmount]);
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((event, session) => {

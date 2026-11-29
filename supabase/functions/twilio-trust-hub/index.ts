@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadSubaccountCreds } from "../_shared/twilioSubaccountCreds.ts";
 
@@ -184,7 +185,7 @@ function isAlreadyAssigned(msg: string): boolean {
   return m.includes("already been assigned") || m.includes("already assigned") || m.includes("duplicate");
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -680,4 +681,4 @@ Deno.serve(async (req) => {
   }
 
   return jsonResponse({ error: `Unknown action: ${action || "(empty)"}` }, 400);
-});
+}));

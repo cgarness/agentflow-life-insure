@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { z } from "https://deno.land/x/zod@v3.23.8/mod.ts";
 import {
   aiTestingCorsHeaders,
@@ -19,7 +20,7 @@ const ENDABLE_STATUSES = new Set([
   "in-progress",
 ]);
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: aiTestingCorsHeaders });
   if (req.method !== "POST") return aiTestingJson({ success: false, error: "Method not allowed" }, 405);
 
@@ -101,4 +102,4 @@ Deno.serve(async (req) => {
   console.log(`${FN} ended session=${body.sessionId} callSid=${callSid || "(none)"} status=${finalStatus}`);
 
   return aiTestingJson({ success: true, sessionId: body.sessionId, status: finalStatus });
-});
+}));

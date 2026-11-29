@@ -1252,3 +1252,41 @@ describe("revocation happens when the TRUSTED REAL PROFILE refreshes, not by ser
     expect(screen.getByTestId("effective-id").textContent).toBe(TARGET);
   });
 });
+
+describe("communications agreement session bootstrap", () => {
+  it.each([null, SUPER_B])("starts no profile reads in a shell authorized for %s", async crmActorId => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    function SessionProbe() {
+      const { user, realProfile } = useAuth();
+      return <p>{user?.id} / {realProfile?.id ?? "no profile"}</p>;
+    }
+    render(<AuthProvider crmActorId={crmActorId}><SessionProbe /></AuthProvider>);
+    expect(await screen.findByText(`${SUPER_A} / no profile`)).toBeVisible();
+    expect(dbState.queries).toHaveLength(0);
+  });
+
+  it("revokes both the agreement session and the inner CRM authority while one failing sign-out is still pending", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    dbState.holdSignOut = true;
+    dbState.signOutError = "offline";
+    function SessionShell() {
+      const { user, logout } = useAuth();
+      return <>
+        <span data-testid="session-owner">{user?.id ?? "none"}</span>
+        <AuthProvider crmActorId={SUPER_A} signOutSession={logout}><Probe /></AuthProvider>
+      </>;
+    }
+    render(<AuthProvider crmActorId={null}><SessionShell /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId("real-id")).toHaveTextContent(SUPER_A));
+    expect(screen.getByTestId("session-owner")).toHaveTextContent(SUPER_A);
+    let outcome: Promise<unknown>;
+    await act(async () => { outcome = lastLogout!().catch(e => e); });
+    expect(screen.getByTestId("real-id")).toHaveTextContent("none");
+    expect(screen.getByTestId("session-owner")).toHaveTextContent("none");
+    expect(dbState.signOutCalls).toBe(1);
+    await act(async () => { dbState.releaseSignOut!(); await outcome; });
+    expect(screen.getByTestId("session-owner")).toHaveTextContent("none");
+  });
+});

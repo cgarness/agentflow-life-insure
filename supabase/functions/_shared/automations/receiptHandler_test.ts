@@ -210,3 +210,20 @@ Deno.test("an unsigned or tampered Twilio callback is refused before any databas
     assert.equal(writes.length, 0);
   });
 });
+
+Deno.test("legacy Resend suppression requires a signed event, its recipient and the issued token", async () => {
+  const event = JSON.parse(body);
+  event.data.tags = [{ name: "legacy_workflow_email", value: id }];
+  const raw = JSON.stringify(event);
+  const writes: unknown[] = [];
+  const db = { rpc: (name: string, args: unknown) => {
+    assert.equal(name, "legacy_workflow_email_suppression");
+    writes.push(args);
+    return { data: true, error: null };
+  } };
+  assert.equal((await handleReceipt(post(raw), db, secret)).status, 403);
+  assert.equal((await handleReceipt(post(raw, await signed(raw)), db, secret)).status, 204);
+  assert.deepEqual(writes, [{ p_token: id, p_destination: "recipient@example.invalid", p_reason: "bounce" }]);
+  const foreign = { rpc: () => ({ data: false, error: null }) };
+  assert.equal((await handleReceipt(post(raw, await signed(raw)), foreign, secret)).status, 403);
+});

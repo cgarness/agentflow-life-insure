@@ -25,6 +25,8 @@ interface HistoryItem {
 
 interface ConversationHistoryProps {
   smsComposer?: React.ReactNode;
+  emailBlock?: string | null;
+  sendingEmail?: boolean;
   history: HistoryItem[];
   loadingHistory: boolean;
   formatDateTime: (date: Date) => string;
@@ -66,6 +68,8 @@ function renderHistoryIcon(type: string) {
 export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
   history,
   smsComposer,
+  emailBlock,
+  sendingEmail,
   loadingHistory,
   formatDateTime,
   smsTab,
@@ -324,6 +328,9 @@ export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
         onSubjectChange={onSubjectChange}
         onOpenTemplates={onOpenTemplates}
         onSendMessage={onSendMessage}
+        blockedReason={emailBlock}
+        sendDisabled={!!emailBlock || !messageText.trim() || sendingEmail}
+        sendLoading={sendingEmail}
       />}
     </div>
   );
