@@ -1,3 +1,9 @@
+## November 28, 2026 — Reconcile the communications release with the production migration history
+
+Record the six production database versions against the reviewed SQL from `cd02cefdf3c781487a6ef069bb282bd6713ecc50`. Rename the six forward files in `supabase/migrations/` for `automation_organization_sweep`, `automation_crm_messaging`, `communications_agreement`, `manual_contact_channels`, `communications_automation_channels` and `manual_email_unsubscribe`. Preserve their exact SQL and the reviewed rollback filenames. Update this plan, the forward-install paths in `scripts/tests/communications-agreement/README.md`, and the database receipt in `docs/plans/2026-11-28-communications-agreement/release.md`. Record the release outcome in `WORK_LOG.md` after verification.
+
+Compare the six renamed files with the frozen Git objects, check each version and migration name is unique, verify the documented paths and rollback references, and run the repository TypeScript and whitespace checks.
+
 ## November 28, 2026 — Continue the approved communications build on draft PR #543
 
 At `a420059`, Dashboard and Google Sheets browser fixtures do not return the signed-in user's communications agreement. The isolated SMS browser lacks the selected lead's channel decision, and the Gmail mailbox pattern triggers three lint errors. The real access and send checks must continue to fail closed.

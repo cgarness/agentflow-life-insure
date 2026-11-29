@@ -1,3 +1,11 @@
+## November 28, 2026 — Released the communications agreement and pilot Automations worker
+
+**Production.** AgentFlow serves `cd02cefdf3c781487a6ef069bb282bd6713ecc50` on the three production domains. All six migrations matched their Git bytes in the production ledger. All 44 deployed Edge packages and six retained packages were independently verified. The public terms rendered and signed-out Automations visits reached sign-in. All 15 existing DNC destinations blocked calls and texts.
+
+**Pilot.** The new worker passed its signed empty check. The once-per-minute job then produced two independently confirmed HTTP 200 responses for Family First Life - Chris Garness. The 9:32 p.m. Pacific readback showed one draft, zero published versions, runs or automated messages, and delivery off for all agencies. A signed-in user can review and accept the agreement on next access. No real user acceptance or real-recipient delivery was performed during release verification.
+
+**Files and verification.** Reconciled six forward migration filenames to the production ledger without changing their SQL, preserved all five rollback files, and updated the communications fixture README, implementation plan, and [release receipt](docs/plans/2026-11-28-communications-agreement/release.md). The receipt lists the deployments, function bundle hashes, migration timestamps, advisor differences, and hosted scheduler checks. Production and rollback deployment IDs are retained there. Ship future migration changes from a lineage that contains these filename reconciliations.
+
 ## November 28, 2026 — Resumed the Automations build and repaired PR #543 verification
 
 Four checks failed on `a420059`. The Dashboard and Sheets browser fixtures now return the communications agreement for their signed-in synthetic user and agency. The SMS responsiveness fixture returns the scoped contact's channel decision. The Gmail mailbox pattern uses the existing printable-ASCII guard and retains the same separator rules. Changed-file ESLint and root TypeScript passed. Old and new validators agreed on 262,154 inputs.
