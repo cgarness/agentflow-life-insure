@@ -1,3 +1,5 @@
+// Existing behavior under an explicitly off-mode affinity dependency; enforcement is covered by native/Edge/browser suites.
+vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ data: { voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
 /**
  * Conversations — instant manual SMS (2026-10-14), driven through the REAL page, thread, store and
  * sender with a fake transport. Realtime handlers are registered but never fired, as in production
@@ -71,6 +73,10 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: builder,
+      rpc: async (name: string) => {
+        if (name === "get_contact_communication_channels") return { data: { email: null, sms: null, call: null }, error: null };
+        throw new Error(`Unexpected RPC: ${name}`);
+      },
       channel: () => {
         const api = {
           on: (_e: string, _cfg: unknown, cb: () => void) => {
@@ -130,7 +136,7 @@ const saved = (body: string) => ({
 });
 const RECEIPT = { success: true, message_id: SAVED, provider_message_id: "SM1", status: "queued" };
 
-const page = () => (<><PendingSmsAuthorityBridge /><Conversations /></>);
+const page = (showConversations = true) => (<><PendingSmsAuthorityBridge />{showConversations && <Conversations />}</>);
 const composer = () => document.querySelector('textarea[placeholder="Type SMS message…"]') as HTMLTextAreaElement;
 const sendButton = () => screen.getByRole("button", { name: /^send$/i });
 const bubbles = () => screen.queryAllByTestId("pending-sms");
@@ -315,11 +321,13 @@ describe("identity and lifecycle", () => {
     const view = await open();
     send("Keep me");
     await settle();
-    view.unmount();
+    // Navigate away from Conversations while the session-wide authority bridge stays mounted.
+    view.rerender(page(false));
     s.savedRow = saved("Keep me");
     await act(async () => { s.posts[0].answer(200, RECEIPT); await new Promise((r) => setTimeout(r, 0)); });
     s.threads[CONTACT_A] = [];
-    await open();
+    view.rerender(page());
+    fireEvent.click(await screen.findByText("Alpha"));
     expect(await screen.findByText("Keep me")).toBeInTheDocument();
     expect(bubbles(), "shown as the saved row, not a pending one").toHaveLength(0);
   });

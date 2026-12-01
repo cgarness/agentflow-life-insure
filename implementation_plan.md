@@ -1,3 +1,761 @@
+## November 28, 2026 — Reconcile the communications release with the production migration history
+
+Record the six production database versions against the reviewed SQL from `cd02cefdf3c781487a6ef069bb282bd6713ecc50`. Rename the six forward files in `supabase/migrations/` for `automation_organization_sweep`, `automation_crm_messaging`, `communications_agreement`, `manual_contact_channels`, `communications_automation_channels` and `manual_email_unsubscribe`. Preserve their exact SQL and the reviewed rollback filenames. Update this plan, the forward-install paths in `scripts/tests/communications-agreement/README.md`, and the database receipt in `docs/plans/2026-11-28-communications-agreement/release.md`. Record the release outcome in `WORK_LOG.md` after verification.
+
+Compare the six renamed files with the frozen Git objects, check each version and migration name is unique, verify the documented paths and rollback references, and run the repository TypeScript and whitespace checks.
+
+## November 28, 2026 — Continue the approved communications build on draft PR #543
+
+At `a420059`, Dashboard and Google Sheets browser fixtures do not return the signed-in user's communications agreement. The isolated SMS browser lacks the selected lead's channel decision, and the Gmail mailbox pattern triggers three lint errors. The real access and send checks must continue to fail closed.
+
+**Intended files.** `scripts/tests/dashboard-ui/verify.mjs`, `scripts/tests/google-sheets-ui/verify.mjs`, `scripts/tests/communications-agreement/accepted-status.mjs`, `scripts/tests/sms-responsiveness/stubs/supabase.ts`, `supabase/functions/_shared/automations/gmail.ts`, this plan and `WORK_LOG.md`.
+
+**Integrated release checks.** Extend `scripts/tests/communications-agreement/browser.py` and its `README.md` to verify that accepting on /automations unlocks creation, saving and reopening of a draft on real loopback PostgREST and PostgreSQL with zero workflow delivery. Reconcile the pending scheduler migration and live Edge source differences in `docs/plans/2026-11-28-communications-agreement/release.md`. Preserve hosted features when preparing the cutover.
+
+**Verification.** Run changed-file ESLint, compare old and new mailbox decisions, run Gmail and agreement tests, the affected browser suites, root TypeScript and diff checks. Recheck GitHub Actions on the resulting draft commit. Check the hosted pilot and upcoming migration prerequisites read-only. Production cutover requires separate exact approval.
+
+## November 28, 2026 — Communications agreement and contact controls (isolated build)
+
+Implement the approved revision of Chris’s communications plan on a feature branch stacked on #534 at d7e4944. Each real user accepts the versioned agreement before CRM access. Leads from all sources require zero additional confirmations. Default channel availability respects actual destination restrictions and the provider’s mandatory authorizations. Preserve independent recipient events, agency-level DNC on phone and SMS, STOP, email unsubscribe and secure public webhook processing.
+
+**Areas and intended files before editing**
+
+- Access and terms: `src/App.tsx`, `src/components/auth/CommunicationsAgreementGate.tsx`, `src/lib/communicationsAgreement.ts`, the public communications terms route/content, `src/components/auth/__tests__/communicationsAgreementGate.test.tsx` and the existing messaging bridge mount test. The gate must precede CRM provider effects and protect old sessions, real users and direct API calls.
+- Database: `supabase/migrations/20261129010000_communications_agreement.sql`, `20261129010200_manual_contact_channels.sql`, `20261129011000_communications_automation_channels.sql`, matching rollback files and focused tests. Preserve current authentication, active organization restrictions, optional rows, RLS and existing pre-request behavior. Server derives the actor, organization, agreement version and time.
+- User-operated channels: `supabase/functions/email-send-contact-message/index.ts`, `supabase/functions/twilio-sms/index.ts`, existing outbound admission and SMS dispatch SQL; `src/hooks/useContactCommunicationChannels.ts`, `src/components/contacts/FullScreenContactView.tsx`, `src/components/conversations/ConversationThread.tsx`, `src/components/messaging/MessageComposePanel.tsx` and `src/pages/Conversations.tsx` as needed. Preserve Voice.js single-leg calling and telemetry.
+- Automation: `supabase/functions/_shared/automations/channel.ts`, its focused tests, legacy workflow sender and shared SMS dispatch where needed. Evaluate a real accountable user and agency, opt-outs and provider eligibility at handoff. Classify a known opt-out as a skipped contact action; distinguish temporarily unavailable verification. No fabricated consent records or new per-import flows.
+- Dialer: `src/pages/DialerPage.tsx`, `src/components/dialer/ConversationHistory.tsx` and `DialerSmsComposer.tsx` share one selected-contact check. Connect the existing dialer email composer to the standard authenticated inbox sender and retain the final call authorization and telemetry.
+- Legacy email: `supabase/functions/workflow-executor/communications.ts`, the existing signed receipt handler and focused tests cover unsubscribe, bounce and complaint.
+- Authenticated CRM Edge: inventory common authenticated helpers and independent user-facing service-role callers before patching. Keep signed inbound/provider events and public pre-access operations functional.
+- Verification: disposable PostgreSQL/PostgREST and synthetic provider suites, focused UI and Edge tests, regression tests on the normal contact and import entry points, root TypeScript and production build. Record results, limitations, migrations and rollback, release scope, and a newest-first work log/context snapshot. A draft PR is in scope. Production changes require exact release approval.
+
+**Build and verification.** The branch implements the account agreement, contact and import behavior, manual and workflow delivery checks, one-click unsubscribe, connected Google inbox route and the scoped Edge access guards above. The release packet gives the exact migration sequence, affected function names, rollback and rehearsal checks in [docs/plans/2026-11-28-communications-agreement/release.md](docs/plans/2026-11-28-communications-agreement/release.md). Each package and its read-only verification is recorded in the newest work log entry. No hosted mutation ran during the build.
+
+## November 28, 2026 — Enable live workflow execution for Family First Life - Chris Garness
+
+Chris approved live testing in his agency and asked for the normal agent experience. The builder and enrollment control are already live for this agency. Leave its draft unpublished. Check the existing workflow inventory before enabling the runtime and verify the real counts of active workflows, runs, tasks, callbacks and messages afterward.
+
+1. Run a single once-per-minute tick for the pilot using the existing internal credential. Scope event admission, claims and repairs to the pilot so other agencies and the legacy worker retain their own behavior.
+2. Exercise tasks, waits and callbacks on a disposable production-shaped database. Validate the empty production worker's response and actual scheduled responses after activation.
+3. Deploy the reviewed provider receipt handler and verify the existing sending integrations for SMS and email. Record what agents can actually use in production along with any remaining provider configuration.
+
+**CRM messaging.** Reuse the existing SMS protections, contact information, agency sending settings and connected Gmail account for workflow messages. Verify consent and opt-outs, dispatch history and inbound replies with `supabase/migrations/20261129003200_automation_crm_messaging.sql`, its matching `supabase/migrations/rollback/20261129003200_automation_crm_messaging.rollback.sql` and `supabase/tests/automation_crm_messaging.sql`.
+
+**Gmail transport.** Send through `supabase/functions/_shared/automations/channel.ts` and `gmail.ts` and verify native outcomes in `gmail_test.ts` and the shared `channel_test.ts`.
+
+**Normal email authoring.** Reuse the existing connected Gmail sender selection and draft editor. Update sender selection and the review summary in `src/components/workflows/inspector/fields/SenderField.tsx`, `src/components/workflows/review/ReviewSteps.tsx` and `src/components/workflows/lib/emailSenderLabel.ts` for a connected inbox. Verify with `src/components/workflows/__tests__/connectedEmailAuthoring.test.tsx` and, if needed, update any existing expectation in `src/components/workflows/__tests__/releaseStatus.test.tsx`.
+
+**Inbound Gmail.** Fix reply capture and the initial cursor race in `supabase/functions/email-sync-incremental/index.ts` and cover actual processing in `src/lib/__tests__/gmailIncrementalCheckpoint.test.ts`. Preserve the deployed dependencies and existing authentication setting.
+
+**Files for the schedule.** `supabase/migrations/20261129000100_automation_organization_sweep.sql`, `supabase/tests/automation_organization_sweep.sql`, `supabase/functions/_shared/automations/runtime.ts` and `runtime_test.ts`, `supabase/functions/automation-organization-worker/index.ts`, `handler.ts` and `deno.json`, `supabase/config.toml`, `supabase/ops/automation_organization_scheduler.sql`, and `e2e/automations-local/run.sh`. Operational records use `implementation_plan.md`, `WORK_LOG.md`, `docs/plans/automations-v2/release-plan.md` and `docs/plans/automations-v2/context-snapshot.md`.
+
+## November 28, 2026 — Release the integrated Automations builder to the pilot
+
+Chris approved clearing the two PR #534 whitespace checks, verifying CI on the exact resulting commit, and releasing the builder for Family First Life - Chris Garness with enrollment and message delivery off. The CI fix touches `.gitattributes`, this plan, and `WORK_LOG.md`. Preserve the bytes of the design PDF and the three saved patches, and keep ordinary source whitespace checks enabled. The rollout follows the [database-first release plan](docs/plans/automations-v2/release-plan.md), including its backup and outside-calling-hours checks. Verify the pilot and the disabled execution controls before and after deployment. No workflow or live delivery is approved.
+
+## November 28, 2026 — Approved takeover of the two appointment stop fixes
+
+Chris approved fixing cases 1c and 2a–2c on draft PR #536, starting from `7da848d`. Capture a verified reply that arrived during the period a replaced booking run followed a time even if verified after replacement. Recheck the qualifying stop at final provider authorization when a move back overlaps another worker. Preserve current-time and tenant boundaries, retry behavior, and eligible reminders.
+
+**Intended files.** Unreleased migrations `20261124100100_automation_v2_events.sql` and `20261124100600_automation_v2_runtime.sql`, both `20261124100600` rollback scripts, `supabase/ops/automation_v2_dependency_check.sql`, `e2e/automations-local/{run.sh,install-stops.sh,README.md}`, `scripts/tests/automations/appointment-stops-{native.ts,fixture.sql,check.sql}`, and the current implementation plan, work log, rules, release plan, context snapshot and handoff. Use disposable synthetic data for before/after tests and supported rollback paths. Run TypeScript, check the changed SQL and execute the native worker scenarios. The full production-schema rehearsal is waived by Chris, not run. Do not modify production or enable workflows. The pilot is Family First Life - Chris Garness.
+
+## November 28, 2026 (second request) — Automations V2: two stop checks with the real worker, the pilot's name, the rehearsal waived
+
+Chris asked for this on November 28, after accepting the reminder record, including the nullable `automation_runs.replaced_stop_reason` and the 60-second backoff after a confirmed Twilio rate-limit rejection. It is for draft pull request cgarness/agentflow-life-insure#536 only, which stays a draft. A merge, a production migration, a deployment, enrollment, scheduling and live delivery each still need Chris's separate approval.
+
+**Base.** `claude/cool-maxwell-15hyq7` at `1571c26`. The code last changed at `efb732d`.
+
+**Chris's instructions**
+1. **The pilot agency's name.** The pilot agency is "Family First Life - Chris Garness" (`a0000000-0000-0000-0000-000000000001`), and the pilot already points to it. The current pilot documentation, the pull request description and the final handoff use that exact name. This is a wording correction only: the production organization record and the pilot settings stay as they are.
+2. **Scope.** The work is for the workflow builder and its supporting logic.
+   - Create stays a blank canvas, with no starter workflows or templates.
+   - No workflow is created, seeded, published, scheduled or activated in production, and the existing agency draft is left alone.
+   - Enrollment and message delivery stay off.
+3. **The rehearsal is waived.** The separate rehearsal against a copy of the complete production schema is waived for this candidate and recorded as "waived by Chris, not run".
+   - **Verification basis:** the completed synthetic migration and rollback rehearsal, and the November 28 read-only production dependency comparison.
+   - **Action items:** the Mac rehearsal and the schema bundle are removed from Chris's action items. No replacement cloud rehearsal, credentials or production access is requested.
+   - **Migrations:** the waiver does not approve applying them.
+4. **Two checks,** approved to run in an isolated test environment with the real worker and simulated sends, and to update the draft's tests and records.
+   1. **An earlier qualifying reply.** The lead replies during the period when a reply should stop the reminders for Friday at 2 PM. A second reply comes after that period and becomes the latest reply on record. The appointment moves away and back to Friday at 2 PM. The earlier reply should still suppress the reminder.
+   2. **A stop discovered during a move back.** Returning the appointment to Friday at 2 PM reveals a stop on an older run. Another worker is at the final send decision before the move-back event finishes processing. The question is whether a reminder can be handed to the simulated provider in that interval.
+
+   **What to report for each check:**
+   - the event order actually tested;
+   - the expected send count, zero, and the observed send count;
+   - "unverified" where the timing cannot be reproduced.
+
+   **If a reminder goes out,** the smallest proposed fix, its affected files and any migration or rollback impact go to Chris for approval before any product code changes.
+5. **The rollback summary is corrected** wherever it appears: three protected function fingerprints changed.
+   - `automation_finish_node` and `automation_authorize_handoff` changed behavior.
+   - `automation_admit_event` changed only in a comment.
+
+   Both rollback files were read again for this:
+   - of the 25 V2 bodies they check, exactly these three digests differ between `6f170c6` and `efb732d`;
+   - the 17 first-release bodies they restore are unchanged;
+   - `automation_admit_event` is identical once its comments are removed.
+6. **A later fix.** If an approved fix later changes a migration, its checksum is refreshed and the affected synthetic migration and rollback checks are run again.
+
+**Conflicting work.** None.
+- **Base and main:** the base, `feat/self-service-automations`, is still at `d85434f`. `main` is at `83a0ed5` (November 20), with nothing since that touches these files.
+- **Open pull requests:** cgarness/agentflow-life-insure#537 is already merged into this branch, and cgarness/agentflow-life-insure#534 is its base. No other open pull request touches Automations V2.
+
+**What the code says today** (read before testing):
+- **Check 1.** A verified reply stops a booking run at once while the run follows the appointment (`private.automation_cancel_reply`, from the first release). So an earlier reply recorded when it arrives is a recorded stop for that time.
+  - **The gap the release plan lists** is a reply recorded late, after a move has already replaced the run. It is recorded late by the reply repair path, or when the mailbox sync records an email reply later.
+  - **Why it is missed:** the move back then looks for a stop rule's end through the reply watermark, which keeps only the latest reply.
+- **Check 2.** The move back's refresh (`private.automation_refresh_appointment_runs`) records a stop rule's end that it finds only then, on a run recorded as rescheduled.
+  - **Until that pass commits,** the full stop check (`private.automation_time_stopped`) cannot see that end.
+  - **Under the handoff lock,** the cross-run guard does not read it either.
+
+**The checks.** One test automation reminds a day before and an hour before the appointment, by text, and stops on a reply and on a reached contact. T is Friday at 2 PM, a day ahead; T2 is another time. Each lead gets the day-before text for T first.
+- **Check 1, an earlier reply (leads 121 to 123):**
+  - **1a:** the first reply is recorded at once. The second reply comes after the run has ended, while the appointment is still at T. Then the appointment moves to T2 and back.
+  - **1b:** the first reply is recorded at once. The appointment moves to T2, the second reply comes during the detour, and the appointment moves back.
+  - **1c:** the first reply arrives while the run follows T but is recorded late, by the worker's reply repair (as when its recording failed and is retried). The appointment moves to T2, the repair records the first reply, the second reply comes during the detour, and the appointment moves back.
+
+  **Expected for each:** at the hour before T, no hour-before text for T, and one day-before text in all.
+- **Check 2, a stop found during a move back (leads 124 to 127).** The shared setup:
+  1. A call with the lead starts.
+  2. During the call the appointment moves to T2, and the worker processes the move: the first run is recorded as rescheduled, and a new run follows T2.
+  3. The call ends after three minutes, a reached contact during the first run.
+  4. The appointment moves back to T.
+  5. Time passes for the T2 run, which follows T to its hour-before text.
+
+  **The variants:**
+  - **2a:** the move back is not yet processed when that run makes its send check and its final authorization.
+  - **2b:** an event pass processes the move back and holds its transaction open while that run is at its final authorization. A test-only wrapper around `automation_process_events` holds it.
+  - **2c:** the same, while that run makes its send check.
+  - **2d, the control:** the event pass commits before the send check.
+
+  **Expected for each:** no hour-before text for T.
+
+**How the tests treat a send.** Where a check shows a send, the native script pins the count it observed as a known gap, prints the expected and observed counts, and passes. The fix waits for Chris's approval.
+
+**Files**
+- **New test files:**
+  - `scripts/tests/automations/appointment-stops-fixture.sql`;
+  - `scripts/tests/automations/appointment-stops-native.ts`;
+  - `scripts/tests/automations/appointment-stops-check.sql`.
+
+  The fixture's helpers are test-only (the service role, on the synthetic database), and the check drops them.
+- **Harness:**
+  - `e2e/automations-local/run.sh` runs the three files after the reminder-record demonstrations;
+  - `e2e/automations-local/README.md` gets one line.
+- **Records:**
+  - this file and `WORK_LOG.md`;
+  - `docs/plans/automations-v2/release-plan.md` and `docs/plans/automations-v2/context-snapshot.md`;
+  - `docs/plans/automations-v2/complete-schema-handoff.md`, with a note at the top;
+  - `AGENT_RULES.md` (its Automations V2 lines);
+  - the pull request description.
+- **The pilot's name** goes in the six places this branch wrote "CG Financial" for the pilot agency: `WORK_LOG.md` twice, the release plan twice, and the context snapshot and this file once each. The base's first-release records keep their wording.
+- **No product code changes:** no migration, worker, frontend, rollback or dependency-check change.
+- **Original proposal.** The baseline recorded extra reminders in 1c and 2a–2c. The scratch prototype mentioned in planning was never added to this branch. The approved implementation is recorded in the newer entry above.
+
+**Verification**
+- **The new checks** in the isolated harness.
+- **`run.sh` builder at the final commit:** the SQL suites, the races, the browser checks and every native step, including the six sign-off demonstrations.
+- **Type checks:** `npx tsc --noEmit`, and `deno check` on the new script.
+- **Unchanged files:** no migration or rollback file changes, so their checksums stand and the rollback checks are not run again.
+
+## November 28, 2026 — Automations V2: reminders remembered across runs for the same appointment time
+
+Chris approved this on November 28, for draft pull request cgarness/agentflow-life-insure#536 only. It is one focused change: AgentFlow remembers which texts, emails and tasks it already gave for the same appointment, automation and appointment time, across runs. It is automatic, with no new builder setting.
+
+The pull request stays a draft. A merge, deployment, production migration, enrollment, schedule, live workflow or message each still needs its own approval. Production is only read, by the two read-only checks below.
+
+The Google Calendar cancellation overwrite stays separate, as cgarness/agentflow-life-insure#542. That issue includes the sync's save that also moves the appointment and resumes the reminders.
+
+**Base.** `claude/cool-maxwell-15hyq7` at `6f170c6`. Automations V2 is unreleased: production has no `automation_v2_…` migration and, when last read, no automation events or runs.
+
+**Chris's decisions**
+
+1. **Stops for the same time.** A workflow stop rule or an agent's manual stop for Friday at 2 PM still holds if the same appointment moves away and back to Friday at 2 PM. The stop rules are a verified reply, a reached contact and another booking. A genuinely new appointment time follows the existing rules.
+2. **One retry, SMS only.** There is at most one retry across all runs for that reminder and time. A retry is allowed only after one of these:
+   - a confirmed Twilio request rejection of 20429 or HTTP 429, after a backoff of at least one minute from the rejection;
+   - a verified failed or undelivered callback with 30001 or 30003.
+
+   Nothing else is retried automatically: not 30008, not a missing code and not any unlisted code. The actual provider result is kept in history. A timeout, a pending result or a missing receipt never causes a second send.
+3. **Retry window.** The window closes at the earlier of two times: when the next applicable reminder is due, or when the appointment starts. If the next reminder is already due, the older retry is skipped and the run goes on to the current reminder.
+4. **Opt-out before a retry.** A confirmed SMS opt-out skips the retry:
+   - a local suppression or do-not-call entry for the number;
+   - the consent service's "opted out" or "no permission" answer.
+
+   Later tasks continue, and an email continues if it is independently eligible. If consent cannot be verified for the moment, the step is held, as today.
+5. **Carried-on runs.** For the pilot, a resumed run does not rewind to retry an earlier failed text, and a still-due later reminder stays reachable. The retry is described as "at most once on a qualifying new run".
+6. **Production reads.** After local verification, two read-only production checks are approved:
+   - that there are still no V2 migrations or runs;
+   - the updated dependency check.
+
+   Production migrations, deployments, enrollment, scheduling and live delivery remain separate approvals.
+7. **Defaults.**
+   - A reminder is its step id, which is stable across published versions.
+   - Tasks are recorded once per appointment time and never retried.
+   - Both SMS attempts are kept in history.
+   - The builder is unchanged.
+
+**What changes**
+
+1. **A record of what was given.** A new private table, `private.automation_given_steps`, keeps one row for each text, email or task that a booking run gave. Its key is the agency, automation, appointment, appointment start time, step and attempt.
+   - **Access:** row-level security is on, with no policy and no grant. Only the automation's own database functions read or write the table, and every lookup uses the `organization_id` of the run or message.
+   - **Keeping rows:** rows are never deleted, and the full rollback keeps them.
+   - **Writing rows:** a row is written when a message is handed to its provider (`automation_authorize_handoff`) and when a task is created (`automation_create_task`).
+2. **Skip what was already given.** After every existing check, the final send check (`private.automation_message_issue`) skips a step already given for the current start time. The worker records the step as skipped, with its reason, and goes on.
+   - **Reasons:** "Already sent for this appointment time" and, for tasks, "Already created for this appointment time".
+   - **Unknown outcome:** a message whose delivery outcome is unknown counts as given.
+3. **Reach the next reminder.** Under the default late rule ("Skip the remaining steps"), a new run whose 24-hour reminder time has passed ends there today, so the 1-hour reminder is lost.
+   - **Passing the wait:** when another run of the automation already gave that reminder for the same start time, the run now passes the wait ("Already reached for this appointment time") and goes on.
+   - **Never-given steps:** any step of that reminder that was never given is skipped as late.
+   - **Moves in place:** this also applies to a run that follows a move in place.
+4. **One retry across all runs.** A text whose delivery failed as in decision 2 gets one more attempt. It is sent at most once, by a qualifying new run that reaches that step for the same start time.
+   - **Callback codes:** a new service-role function, `automation_record_provider_receipt`, stores the callback's status and error code, which are dropped today.
+   - **Existing checks:** consent, suppression, sending hours and daily limits still apply.
+   - **History:** both attempts keep their own run, step, message and dispatch history.
+   - **Reasons shown:**
+     - "Not sent again: delivery failed for this appointment time and cannot be retried";
+     - "Not sent again: already retried once for this appointment time";
+     - "Not retried: the next reminder for this appointment time is already due";
+     - "Not retried: the lead can no longer receive this message".
+5. **Stops for that time still hold.** A stop for an appointment time also holds that time for later runs, including after an ordinary move away and back. This covers a person's stop and a stop rule that ended a run at that start time.
+   - **Reasons:** those steps are skipped as "Stopped by a person for this appointment time" or "Stopped by a stop rule for this appointment time".
+   - **Where it is checked:** the full check runs before the handoff lock. A cheap check under the lock holds any message when another booking run of the automation for the appointment was stopped after this lease began, so a stop committed before the final handoff always wins.
+6. **Two workers at once.** The worker that loses a duplicate-send race asks the send check again, records the step as skipped and advances. It sends nothing and does not use the retry.
+7. **Held time.** A completed or failed run no longer holds a start time where a text is owed its retry and the retry window is open. The other held-time rules are unchanged.
+
+**Acceptance case.** The lead got the 24-hour text for Friday at 2 PM. Then either the appointment moves away and back to Friday at 2 PM, or an agent corrects a mistaken No Show or Completed. If the 1-hour text is still due and the automation is eligible, it goes out once, and the 24-hour text stays suppressed. A person's stop, or an applicable stop rule, for that time still holds. A genuinely new time gets every reminder, as today.
+
+**Sign-off demonstrations**, with the real worker:
+- **Friday at 2 PM:** through a move away and back, and through a corrected No Show or Completed. Each gives one 24-hour text in total and one still-due 1-hour text.
+- **Two workers:** the worker that loses the duplicate-send race advances past the step without sending or using the retry.
+- **Stops:** a stop committed before the final handoff wins.
+- **Receipts:** a late or duplicate receipt cannot authorize a third attempt.
+- **Carried-on runs:** a resumed run still reaches a still-due later reminder.
+
+**Known limitations kept**
+- **Carried-on runs:** a reopening that carries a stopped run on, or a corrected outcome that releases a held run, continues that run from where it was. It sends no retry of an earlier reminder.
+- **Earlier limitations:** two runs that the seven-day hold ended at one time still block each other (S16 961), and runs are still compared per automation across republished versions (N4 472).
+- **Builder wording:** "Skip the remaining steps" is unchanged. The new pass-through is documented in AGENT_RULES.md and the release plan.
+
+**Migrations and rollback**
+- **Two unreleased files are edited in place.** There is no eighth file, because the install and rollback tooling expects exactly seven:
+  - `20261124100600_automation_v2_runtime.sql`: the table, its helper functions, the receipt function, `automation_authorize_handoff` and `automation_finish_node` (both checked by the rollbacks), `automation_message_issue`, `automation_message_check` and `automation_create_task`;
+  - `20261124100100_automation_v2_events.sql`: the held-time rule for a retry, the refresh's follow-in-place step, and comments, including the comment inside `automation_admit_event` (its logic is unchanged).
+- **One first-release table gains one column.** `private.automation_runs`, which V2 already extends in file 2, gains the nullable `replaced_stop_reason` (see the scope change below). No other first-release table is altered.
+- **Both rollback files are regenerated.**
+  - Only the changed functions' V2 digests move. The seventeen first-release bodies they restore stay byte for byte.
+  - The stopped-install back-out is unchanged in logic, because the table is created only in file 7. install-stops is run again.
+- **The dependency check changes.** `supabase/ops/automation_v2_dependency_check.sql` lists the new names and the existing objects the change now uses, so its checksum and stored production reading change.
+
+**Scope change after the independent review (November 28, recorded before the fix).**
+- **What the review found:** the move-back carry-on, an existing step in `private.automation_refresh_appointment_runs`, loses a stop rule's end in two ways.
+  - It rewrites the reason of a later booking run that a stop rule ended to 'Appointment was moved back'.
+  - It ends a later live run that a stop rule applied only when work is leased would have ended (a reached contact, another booking) without recording that stop.
+  - Either way, after the appointment came back to that run's time, its reminders went out again, against decision 1.
+- **The fix:**
+  - `private.automation_runs` gains one nullable column, `replaced_stop_reason`, in V2's existing `ALTER TABLE` in `20261124100100_automation_v2_events.sql`;
+  - the move-back carry-on applies a later live run's stop rules before it replaces the run, and keeps a replaced stop rule's reason in that column;
+  - `private.automation_time_stopped` reads it.
+- **Effect on rollbacks:** no checked function changes for this. The rollback keeps the column, as it keeps every V2 column.
+- **A second recheck found three older paths:** a stop rule that applies only when work is leased (a reached contact, another booking) was never recorded against the run that followed the time:
+  - a cancellation was recorded first;
+  - the run was replaced at a move before the call's length was written;
+  - the run was waiting for its provider's answer when the appointment moved.
+
+  At the move back, the carry-on now looks for such a stop. That is one dated between that run's stop basis and its end, by the automation's own stop settings. When it finds one, it keeps the stop's reason in the same column and does not carry the run on, so the time stays stopped. There are no new objects and no checked function changes.
+  - **Known limitation:** a call still in progress through the move back is not attributed.
+- **The other review fixes stay inside the approved scope:**
+  - a late-step marker counts only for the time it was written at;
+  - the first reported failure wins as a whole;
+  - a reopening can retry a text another run passed as given before its failure arrived;
+  - the late-step check moves before the handoff lock;
+  - a plain message when a receipt holds the first attempt;
+  - tests and comments.
+
+**Existing runs.** No backfill.
+- **Production:** no V2 migration and no V2 runs, so no database ever has V2 without the record.
+- **Test and rehearsal databases:** rebuilt from the edited files.
+- **First-release runs in flight at upgrade:** these are lead and campaign runs, not booking runs, so the record ignores them.
+- **A run with no record rows:** treated as having given nothing, the same as a new time.
+
+**Files**
+- **Migrations:** the two files above.
+- **Rollbacks, regenerated:** `supabase/migrations/rollback/20261124100600_automation_v2.rollback.sql` and `supabase/migrations/rollback/20261124100600_automation_v2_stopped_install.rollback.sql`.
+- **Worker:** `supabase/functions/_shared/automations/channel.ts` and `receiptHandler.ts`.
+- **Tests:**
+  - `channel_test.ts`, `receiptHandler_test.ts` and `runtime_test.ts` in the same folder;
+  - `supabase/tests/automation_v2_appointments.sql` and `supabase/tests/automation_v2_rollback.sql`;
+  - `e2e/automations-local/concurrency_v2.py`;
+  - the real-worker demonstration in `scripts/tests/automations/appointment-record-fixture.sql`, `appointment-record-native.ts` and `appointment-record-check.sql`, run by `e2e/automations-local/run.sh`.
+- **Ops:** `supabase/ops/automation_v2_dependency_check.sql` and its stored production reading.
+- **Docs:**
+  - `AGENT_RULES.md`;
+  - `docs/plans/automations-v2/release-plan.md`, including a correction: a text accepted and then reported undelivered fails its run only when the report arrives before the acceptance is recorded;
+  - `docs/plans/automations-v2/context-snapshot.md`;
+  - this file and `WORK_LOG.md`.
+- **Frontend:** no file changes, so there is no form or styling work.
+
+**Verification**
+- **Type check and unit tests:** `npx tsc --noEmit`, and the Deno tests in `supabase/functions/_shared/automations/`.
+- **Rollbacks:** regenerate both. Their diff must show only the changed digests.
+- **Suites:** `bash e2e/automations-local/run.sh`, which runs every automation SQL suite, the rollback rehearsal, both race scripts and the native demonstrations. Then `install-stops`, `backend-first`, `release` and `release-full-synthetic.sh`.
+- **New appointment checks:**
+  - the acceptance case under both late rules: an ordinary move back, a move while cancelled followed by a reopening, and a corrected No Show or Completed;
+  - a new time, and both kinds of stop;
+  - a partly given reminder;
+  - retries after 30003, 30001 and 20429 (with its backoff), a closed retry window, and a retry that itself fails;
+  - 30008, permanent and missing error codes, and email failures;
+  - repeated reopenings, duplicate and late receipts, and a failure followed by a delivery;
+  - timeouts and unknown outcomes;
+  - a confirmed opt-out, a temporary consent failure, and a lead who opts back in;
+  - tasks, a carried-on run, and two agencies kept apart.
+- **New race checks:** two handoffs of one reminder at once, a retry while a receipt holds the first message, two task creations for one step, and a stop committed just before the final handoff.
+- **Rollback suite:** the record's rows survive the full rollback.
+- **Suite pins:** only the listed pins may change on purpose: leads 262, 269, 273, 278 to 285, 289, 294 and 295, plus any that pin a repeat after a stop. The code change is first run against the unchanged suite to confirm that only those pins fail.
+- **Checksums:** the SHA-256 of each changed migration, both rollbacks and the dependency check, recorded in the release plan.
+
+**Boundaries.** No push to main, merge, deployment, production migration, release-control change, enrollment, schedule, live workflow or message. Any change of scope is recorded here before its files are edited.
+
+**Delivered.** The code is in `efb732d`, tested on a clean checkout. The verification, the two read-only production checks and the checksums are in WORK_LOG.md (November 28). Three protected function fingerprints changed: `automation_finish_node` and `automation_authorize_handoff` changed behavior, and `automation_admit_event` changed only in a comment; the 17 first-release bodies the rollbacks restore are unchanged.
+
+## November 24, 2026 (second approval) — Automations V2: verified complete-schema rehearsal, reopened bookings, retryable late answers, send-time appointment check
+
+Chris approved, for draft PR #536 only, five items of isolated branch work and synthetic verification. Production actions, enrollment, scheduling and delivery stay under separate approval. Production was read only. The approval named each item, so this entry records that scope and what was delivered.
+
+1. **Pilot scope and separate tracking.**
+   - Issuance confirmation, the callback list and the phone contact pan stay on the builder flag. A read this round shows Family First Life - Chris Garness (`a0000000-0000-0000-0000-000000000001`) is production's only agency with it on.
+   - The release preflight now stops when that changes.
+   - The 768 to 1023 px clipping is cgarness/agentflow-life-insure#538.
+   - The three teardown timers are cgarness/agentflow-life-insure#539, #540 and #541. Their reproduction and proposed patches are committed in `docs/plans/2026-11-24-test-teardown-timers/` (`6653b09`); none is applied.
+2. **release-full verifies the real target.** `run.sh release-full ARCHIVE RECEIPTS`:
+   - It takes receipts read through another channel within two hours of the dump. It refuses receipts that sit in, or copy, the bundle, the old format, and stale or mismatched readings.
+   - The schema fingerprint is format 3. It defines 50 families; a reading lists those that hold objects (36 on production when read on November 26 at 03:04 UTC). They include managed schemas, catalog-object and parameter privileges, security labels, sequence ownership, partition keys, replica identity, casts created after initdb, disabled internal triggers, every object created in the system schemas after initdb, in `pg_toast` apart from its TOAST tables and the indexes on them, and any other schema named `pg_…` itself, by name and owner (`catalog_objects`), what initdb created there (`builtins`, by name: all of it but the collations initdb imports from the locales and the version of the built-in ICU collation, comments, initial privileges, the statistics settings of system columns and server settings), grants on `pg_toast`, and the session it was read under (`bytea_output` pinned). Each definition is recorded field by field (a JSON array), so a missing field never lets the next take its place.
+   - A restored copy must match exactly in every family but the seven holding parsed expressions (columns, constraints, indexes, views, triggers, policies, rules), which may match on PostgreSQL's precedence-aware printing instead, because a restore flattens nested AND and OR chains.
+   - Every receipt (schema, canonical and Auth) names its connection and must come through the Management API's (`mgmt-api`; `agentflow-receipt-channel` in the synthetic rehearsal). Three kinds of receipt are refused: one that names the bundle's connection or any connection other than `mgmt-api` (a default `psql` login included); a schema or canonical receipt taken at the moment of the bundle's matching reading; and a copy of a bundle file (reformatted included). The connection name is what the reading reports.
+   - The installation base and every interrupted-install and rollback-rehearsal copy are faithful template copies (`faithful-copy.sh`), each checked against the receipt or its source before anything is applied. The cluster runs without the pg_cron and pg_net workers only while the primary database itself is copied.
+   - The full rollback also runs on real V2 work on a verified copy.
+   - The canonical reading gained per-kind digests. On a restored copy it compares counts and the kinds a restore stores identically exactly.
+   - New scripts: `make-schema-bundle.sh` (operator), `capture-receipts.sh` (Management API receipts), `release-full-synthetic.sh` (stand-in source, eighteen refusals, full run) and `edit-archive.py` (the bundles edited after their readings: four archives, with a regrouped policy, a condition moved to WITH CHECK, a cast between built-in types and a `pg_catalog` function added and a table's foreign-key triggers disabled, and built-ins changed; and two extension ownership readings, one with pgcrypto's owner changed and one with its shared dependency left out). The operator scripts refuse bash older than 4.4 and use no GNU coreutils.
+   - The operator handoff is `docs/plans/automations-v2/complete-schema-handoff.md`. Only Chris can make the bundle; he holds the database password.
+3. **A booking first processed while cancelled.**
+   - `automation_admit_event` paces a run from the latest reopening after the booking.
+   - `automation_refresh_appointment_runs` admits the booking once, on each automation that followed the appointment (`private.automation_following_since`), when it stands again at a time still to come. Admission refuses while a run follows the appointment; a run that finished for an earlier time does not block. It takes the interval on at the slot's booking, else at the reopening, else the one that followed the appointment (deferred while paused).
+   - A booking taken up because its appointment was reopened (`private.automation_stood_again`: a save after it, or the save that opened its slot, left the appointment open when it was cancelled after the save that last left it open, from Cancelled or from a status it was changed to since) counts its stop rules from `private.automation_stops_from`, stored on the run as `automation_runs.stops_from` and used by `automation_stop_check`: the latest booking the automation followed while the appointment stood (an ordinary move counts from itself), else the following start, never later than the booking. An ordinary move keeps counting from its own booking (a decision for Chris).
+   - A restarted run keeps admission's pace from the recorded reopening, and a run carried on after a cancellation (a cancellation taken back, or a move back after one) counts from the recorded reopening, not from when the worker saw it.
+4. **Retryable late-answer cleanup; one answer rule.**
+   - The answered-call observer records a cleanup a busy row held up in `private.automation_answer_settlements` (`automation_note_answer_settlement`, 200 ms). It never holds up or aborts the call write.
+   - `automation_retry_answer_settlements`, run at the end of each event pass, re-checks the answer and finishes the cleanup. It backs off from two minutes, doubling, to at most an hour, and keeps the record after seven days.
+   - An accepted, bridged phone leg is an answer even while the call row is behind.
+   - The callback list, its counts and claim use `automation_inbound_evidence`. Conflicting records stay listed and claimable.
+5. **The last check before a provider.**
+   - `automation_runs.leased_for` records the slot a lease describes.
+   - `automation_authorize_handoff` (now the seventeenth first-release function V2 replaces, verified identical to production before replacing) share-locks the appointment with `FOR SHARE NOWAIT`, trying again every 20 ms for at most 500 ms in all. It refuses when `private.automation_message_issue` reports a stop or, for a run a booking started, a move, a cancellation the slot record missed (`automation_appointment_state` lets a final calendar status override a retracted outcome), a start by both the slot record and the calendar for a message timed before it or for an appointment now beginning at or before its booking (for a reopened booking, its reopening), or a calendar time not yet recorded. For a run an outcome started it reports only a stop.
+   - The worker asks `automation_message_check` before it reserves an SMS request. It skips the question once a step's intent is past `prepared`, so a replay keeps its receipt.
+   - The worker then calls `automation_release_refused_dispatch`, which clears only the step's own reservation, and only when it was cancelled before any handoff with no provider message and an intent still `prepared`. A refusal therefore no longer leaves the step unable to send in sticky mode.
+   - `automation_claim_work` skips a reminder whose appointment moved when no restart is pending, and a message timed before an appointment that has started by its slot record and calendar alike (or any message for an appointment now beginning at or before its booking); the run goes on. It finishes a step whose provider result arrived while its run was stopped from that result. A move away and back carries the original run on (`automation_refresh_appointment_runs`), after any cancellation carry-on. `automation_finish_node` retries a hold before the appointment starts when the usual retry would come after it.
+
+**Migrations.** The changes are in place in `20261124100100` (admission, refresh, the run column, the retry call), `20261124100400` (evidence order, the cleanup table and its functions, the observer, list and claim) and `20261124100600` (claim, the message check, authorization). Both rollbacks are regenerated: seventeen restored bodies, and a recorded cleanup counts as V2 work for the back-out.
+
+**Files edited, besides the migrations and their rollbacks.**
+- Tests: `supabase/tests/automation_v2_appointments.sql`, `automation_v2_inbound.sql`, `automation_v2_rollback.sql`.
+- Worker: `supabase/functions/_shared/automations/channel.ts` and `channel_test.ts`.
+- Native tests: `scripts/tests/automations/channel-transport.ts`, and new `appointment-handoff-fixture.sql`, `appointment-handoff-native.ts`, `appointment-handoff-check.sql`, `appointment-refusal.sql` and `appointment-refusal-native.ts`.
+- Harness: `e2e/automations-local/run.sh`, `install-stops.sh`, `rollback-rehearsal.sh`, `restore-full.sh`, `verify-canonical.sh`, `restore-auth-state.sh`, `schema-fingerprint.sql`, `canonical-receipt.py`, `concurrency_v2.py`, `release-cutover.mjs` and `README.md`; new `receipts.py`, `faithful-copy.sh`, `make-schema-bundle.sh`, `capture-receipts.sh`, `auth-receipt.sql`, `auth-versions.sql` and `release-full-synthetic.sh`.
+- Ops: `supabase/ops/automation_v2_dependency_check.sql`.
+- Docs: `AGENT_RULES.md`, `WORK_LOG.md`, `docs/plans/automations-v2/release-plan.md`, `context-snapshot.md` and new `complete-schema-handoff.md`; `docs/plans/2026-11-21-automations/schema-only-rehearsal.md` and `auth-runtime-rehearsal.md`; new `docs/plans/2026-11-24-test-teardown-timers/`.
+
+**Verification commands.** In addition to the earlier list: `bash e2e/automations-local/release-full-synthetic.sh`; `python3 e2e/automations-local/concurrency_v2.py` (inside `run.sh`); the native step of `run.sh` (builder) now includes `appointment-handoff-native.ts`.
+
+**Review and fixes (round 6).** Five independent reviewers reported 23 findings, 3 high. Verifiers confirmed 10 of the 12 they checked; the release-full and packet verifiers were stopped by a usage limit, so those findings were reproduced here first. Every code fix has a check that fails on `ad0f293`.
+- Reopened bookings judged from the following start.
+- A refused text released on the next lease (`automation_release_refused_dispatch`).
+- A 500 ms wait for an appointment save in progress.
+- A message held past its appointment's start skipped.
+- A move away and back kept.
+- The exact and precedence-aware comparison, and receipts tied to their connection.
+- bash 4.4 and no GNU coreutils for the operator scripts.
+- Twelve synthetic refusals.
+- The dependency check extended to `sms_dispatches`, `automation_messages` and `affinity_lock` (39 relations, 39 functions, 68 names) and read again on production.
+
+The two refuted findings, stop rules across an ordinary reschedule, are kept as they were and listed for Chris's decision.
+
+**Verified at `ac64770`.** Root and app TypeScript (78, as on the base), the build, full Vitest (7,473 passed, 40 skipped, 1 failed in the base's nine files), Deno (41), all SQL suites, `concurrency_v2.py` (11), all four harness modes, `release-full-synthetic.sh` and GitHub Actions (25 of 25).
+
+**Review and fixes (round 7).** The round-6 fixes and then round 7's own were reviewed in two workflows: 29 findings, every one reproduced (the first workflow's 17 here, after a restart stopped its verifiers; the second's 12 by its own verifiers). Every code fix has a check that fails on an earlier version: fifteen appointment scenarios, a twelfth concurrency check and a two-save timing case, a channel test, and three synthetic `release-full` refusals.
+- `automation_stood_again` (the one-save reopening, read again under the locks), `automation_stops_from` and `automation_runs.stops_from`, the paused-at-reopening interval only while the version published last still follows bookings, and index predicates on the appointment lookups.
+- The move-back carry-on (`Appointment was moved back`), run after the cancellation carry-on, with the run's stop rules counted from the move back, and a run a reopening at another time replaced recorded as rescheduled.
+- A final calendar status overrides a retracted outcome; the started skip needs the slot record and the calendar both passed; a provider result recorded while a run was stopped finishes its step; a hold minutes before the appointment is retried before it; the lock wait is bounded in all; an SMS attempt cancels its own unsent reservation in any mode.
+- `release-full`: format 3 (field-by-field definitions, casts, catalog objects, disabled internal triggers), every receipt through `mgmt-api`, the rollbacks' refusal printed by install-stops, and fifteen synthetic refusals.
+- The dependency check lists 70 names V2 creates and was read again on production (read-only, digests only; unchanged).
+
+Decided this round, for Chris to confirm: a person's stop lasts for its own run, an appointment entered as cancelled is judged from that entry, and a message for a reopened booking counts from the reopening. Known and not fixed: a booking a paused automation kept and that is moved during the pause is not followed after the resume; a move away and back with a conversation or reply in between, all before the worker saw the move away, gives the first reminder again; a reply received after the booking and before a move back (between the moves, or before the move away) but verified only after the worker processed the move back ends the run the move back carried on.
+
+**Review and fixes (round 7c).** A second review of round 7's fixes and of the packet reported 16 findings; its verifiers confirmed 15 and one in part. Two were high, both regressions in round 7: a move back made while the appointment was cancelled reset the stop basis, so a reply or conversation no longer ended the reminders once it was reopened; and a person's stop or a 7-day hold stop no longer held when a cancelled appointment was moved away and back and reopened at the same time. Fixed, each with a check that fails on round 7's second pass (seven new appointment checks, leads 136 to 150, and a sixteenth synthetic refusal), except the domain-key fix, which was checked on two scratch databases:
+- The move back counts its stop rules from `automation_stops_from` (an ordinary move back from itself, one made while cancelled from the latest booking the automation followed while the appointment stood), and also carries the run on past a later run a cancellation stopped that nothing carried on.
+- Reopened at the time a person's or 7-day hold stop followed, nothing starts, on that slot or another at the same time.
+- Admission records the run a reopened booking replaced as rescheduled, so a paused automation's resume does too.
+- A deletion the slot record missed ends the run ("Appointment was removed"); the final check no longer treats a missing calendar row as showing the slot's time.
+- The started-skip rule counts a reopened booking from its reopening.
+- The fingerprint reads what initdb created in the system schemas (`builtins`) and everything created there since (`catalog_objects`), and keys domain constraints by their domain; a sixteenth synthetic refusal changes built-ins. Production's three receipt queries, as they stood after this pass, were read on November 25 from 05:55 to 05:57 UTC: its `builtins` equals both images'.
+- Documents: family and refusal counts, the final authorization's lock wording (AGENT_RULES and the function's comment), and the operator table's missing stops.
+Kept, and listed for Chris: the late-verified reply across a move back above (the first release's reply cancellation decides it; replacing it would be an eighteenth replaced function).
+
+**Review and fixes (round 7c, second pass).** Three reviewers and three verifiers tried to break the fixes above, and a fourth pair checked the packet: 11 findings (one found by two reviewers); the verifiers confirmed nine, one in part, and refuted one. One was high, the rest of round 7's same-time stop regression, which the first pass had fixed only in part (round 7's second pass failed the same cases): the run a move back carried on still looked replaced by a later run that a stop rule or a cancellation had already ended, so a person's or a 7-day hold stop did not hold at its time, and a cancellation taken back lost the second reminder (not a regression: earlier versions gave the first reminder twice there, or also lost the second). Fixed, each appointment fix with a check that fails on the first pass (leads 151 to 153 and 155 to 158):
+- The move back records every later run it replaced as replaced ("Appointment was moved back"), one a stop rule or a cancellation had already ended included.
+- A reopening at another time that a stop rule refuses still records the run the cancellation stopped as rescheduled, so a later ordinary move back carries that run on; the move back no longer needs a later run to exist.
+- A deletion the slot record missed also ends a run started by an outcome, so a no-show follow-up is refused (found by two reviewers).
+- `builtins` also reads the collations built into PostgreSQL, the rules on system views and an aggregate's parallel marking, and the fingerprint reads grants on `pg_toast` and any other schema named `pg_…`. Six edits that passed before now differ (checked on scratch databases; the committed refusals do not cover them): two built-in collations' names swapped, an aggregate's parallel marking changed, a system view's rule replaced or dropped, a `pg_toast` grant and a new `pg_` schema. Production read again on November 25 at 16:44 UTC: `builtins` (9,864 objects) equals both images'.
+- Refuted, and pinned instead (leads 154, 159 and 160): a follow-up text for an appointment cancelled after its start and put back is skipped when the worker did not see the cancellation, and is not sent when the worker did either, because the cancellation ended the run and a run is not carried on after the start. Any recorded reopening counts, as for admission; sending it only when the worker missed the cancellation would make the answer depend on when the worker ran.
+- Documents: the handoff's exact families, a local commit cited and a check claimed for the domain-key fix, the collation wording, the release plan's known limitations and three phrases.
+Known, not fixed, found this pass: a no-show or held follow-up is still sent when a later outcome correction, or a move until the appointment's next save, was missed by the slot record (a capture gap); treating a calendar status that differs from the run's outcome as a change needs a decision on status saves made by background processes.
+
+**Review and fixes (round 7d).** Four reviewers and four verifiers checked the revised packet against the code, the tests, the evidence and the readings: 24 findings (one high, five medium); the verifiers confirmed 22, one in part, and refuted one. The high one was the release plan's checksum table, still round 6's for five files; it is now filled from the committed files. Fixed in code, each with checks that fail on round 7c's code:
+- `automation_refresh_appointment_runs`: when the appointment was cancelled and stood again after the run a move back carries on had ended, that run counts from the recorded reopening, as the cancellation carry-on does (a plain wait's `due_at` and the run's `paced_from` are raised to it), so the task after a plain wait, or a reminder sent late, is never paced from a moment while the appointment was cancelled. An ordinary move away and back changes nothing. Leads 161 to 166: two checks fail on round 7c's code; two controls and a guard pass on both. Its comment on a refused admission is corrected.
+- `schema-fingerprint.sql`: `builtins` reads an aggregate's arguments, result and function attributes (volatility, strictness, security, leakproofness, cost, rows, support function, settings, language, source), the settings of range types (`pg_range`), each system relation's access method, tablespace and replica identity, and each system index's clustering, replica identity and validity; `catalog_objects` reads `pg_toast` apart from TOAST tables and their own indexes; the user-schema `aggregates` family reads the same function attributes apart from language and source. 23 edits of the system catalogs and four of a user aggregate that passed before now differ (scratch databases); a no-op, the built-in ICU collation's version and initial privileges still differ in nothing, as documented. Production read on November 25 at 19:39 UTC: `builtins` (9,870 objects) equals both images', and `catalog_objects` is empty.
+- Documents: the final authorization's scope, the conditions of two known limitations, a task step after the start, the round accounts, times and counts.
+
+**Review and fixes (round 7d, second pass).** Two reviewers and two verifiers tried to break those fixes: 11 findings (two high, three medium), nine confirmed and two in part. Fixed, each appointment fix with a check that fails on the reviewed code (leads 167 to 173; lead 174 guards the reopening's recorded time):
+- `automation_admit_event`: a run started for a booking at another time records the run a cancellation stopped, whose reminders were for another time, as rescheduled in every case (it did so only for a reopened booking with no stop), so a reopening and a move the worker saw together, or a pause between them, no longer leaves that run "cancelled" for a later move back to start over and give the first reminder again (high, in earlier versions too). Both rollbacks were regenerated; only this function's pinned digest changed.
+- `automation_refresh_appointment_runs`: the move-back floor compares the reopening with the earlier of the run's end and the recorded close of the slot it followed, so a late worker gets the same floor; and a retraction counts as a reopening only when it took back a cancellation (also one changed to another outcome first), so a No Show or Completed taken back moves nothing.
+- `schema-fingerprint.sql`: every index on a TOAST table is left out of `catalog_objects`, so the copy an interrupted `REINDEX CONCURRENTLY` leaves cannot refuse a faithful restore (high, introduced in the first pass); an operator family member records its access method's name, not its number.
+- `make-schema-bundle.sh`: stops before the dump when an index pg_dump would leave out exists, printing a count only; the handoff has a row for it.
+- Documents: the aggregate and index wording, the plain wait's and the task's floor wording in AGENT_RULES, the handoff's note that `builtins` alone differing means a changed system catalog, and a cancellation the worker never saw, listed as a known limitation.
+Production read on November 25 at 21:12 UTC with that text (`builtins` 9,870 objects, equal to both images'; `opfamilies`, `opclasses` and `operators` equal to a fresh database of either image with `ltree` 1.3 and `pg_trgm` 1.6, as on the stand-in; no `catalog_objects`), and at 21:14 UTC: no invalid index, and nothing in `pg_toast` but its TOAST tables and their indexes.
+
+**Review and fixes (round 7d, third pass).** Two reviewers and two verifiers tried to break the second pass and checked the packet: nine findings (four medium, two the same regression), all confirmed. Fixed, each appointment fix with a check that fails on the reviewed code (leads 175, 176 and 178 to 180; lead 177 guards against counting too much):
+- `private.automation_stood_again` is the one rule for a reopening, read from the appointment's change log: a save that leaves it open when it was cancelled after the save that last left it open (from Cancelled, or from No Show, Completed or a status the outcome record ignores, the cancellation on the same slot or carried to another by a move while cancelled, by a person or a calendar sync). `automation_refresh_appointment_runs` takes its latest reopening from it (the recursive walk of the slot's outcome record is gone), so a cancellation moved with the appointment and changed to No Show before it was taken back counts from that moment (medium, introduced in the second pass); a move back after such a detour counts from it; a booking first processed while cancelled and reopened that way starts its reminders; and a No Show taken back after a sync reopened the appointment no longer counts. `automation_capture_appointment_reopened` asks the same function for each save that opens the appointment, so a sync's reopening from No Show is seen. Both rollbacks were regenerated; only the observer's pinned digest changed.
+- `schema-fingerprint.sql`: `relations` records a TOAST table's storage settings with the table that owns it, only where there are some, so readings without any are unchanged.
+- `release-full` carries what a restore cannot: `extension-ownership.sql` (read by `make-schema-bundle.sh` between its two schema readings, through the same connection, into `extension-ownership.json`) records each extension's and member's owner and the initial privileges extension scripts recorded; `receipts.py` requires it, read in that window; `restore-full.sh` reproduces it with `extension-ownership-restore.sql` (`ALTER ... OWNER TO` for members, the extension's own owner and `pg_init_privs` directly) before the restored copy is compared with the receipt. Production's pgcrypto, uuid-ossp and pg_stat_statements belong to postgres, so without this a faithful copy of production would have been refused in acls, extensions, functions, relations and types. The synthetic source now has that ownership, and `edit-archive.py owner` makes the seventeenth refusal (a reading changed after it was taken).
+- Documents: the plain wait's wording, a qualification of the task deadline rule, the TOAST and index wording, two fixes missing from the round's account, and `opfamilies` described against the stand-in.
+Production read on November 25 at 23:43 UTC with the new fingerprint text (all 36 families equal the 21:12 reading), at 23:49 UTC (every extension's initial privileges; pg_net's grant postgres nothing), and on November 26 at 01:09 and 01:15 UTC (extension and member owners, member privileges), each confirmed by the server's digest of the text it received; counts and digests only.
+
+**Review and fixes (round 7d, fourth pass).** Reviewers and verifiers tried to break the third pass and checked the packet: 14 findings (two high, three medium), 13 confirmed and one in part. Fixed, each appointment fix with a check that fails on the reviewed code (leads 181 to 191, 194 and 195):
+- `private.automation_stops_from` reads the change log's window: a booking's opening save counts as standing only when it leaves the appointment open and no save since the one that last left it open has Cancelled as its previous or next status. One save that moves the appointment and opens it from No Show, Completed or an ignored status after a cancellation is judged as a save made while cancelled (medium).
+- `private.automation_appointment_state`: the current slot's latest outcome reads as taken back only when it is a cancellation recorded with no signed-in person (`actor_kind` 'system') and `automation_stood_again` finds a reopening after it (medium; a decision for the inherited calendar-sync overwrite, release plan). A person's cancellation, No Show or Completed stands over a sync's save; the cross-slot case (moved while cancelled, then the sync's Scheduled on the new slot) still resumes. A status with no key reads as cancelled while the change log shows a cancellation since the appointment last stood.
+- `release-full`: `restore-full.sh` restores in two passes (everything but ACL and DEFAULT ACL entries, the database's own ACL included in the first; then `extension-ownership-restore.sql`; then the held-back privileges in archive order) and takes the GraphQL bootstrap branch only when the archive has pg_graphql itself. The ownership step matches members by address, leaves owned sequences and multirange types to the objects they follow, uses `ALTER TYPE` for standalone composite types, checks every member's owner, refuses changes in schemas no fingerprint family reads, gives objects in no extension their initial privileges (production's GraphQL schemas), and rebuilds and checks the `pg_shdepend` rows for extension owners and initial privileges. `extension-ownership.sql` is format 2, with `shared_dependencies`; `receipts.py` requires it; `make-schema-bundle.sh` stops before the dump when a TOAST table has settings pg_dump would not carry. `run.sh synthetic-source` follows production's extension history (pg_graphql dropped; pgcrypto, uuid-ossp and pg_stat_statements created by postgres), and `release-full-synthetic.sh` makes eighteen refusals.
+- Documented, not changed: an outcome change the slot record missed (a capture gap), and a booking first processed while No Show or Completed.
+Production read on November 26 at 03:04 UTC (the current fingerprint, 36 families) and 04:41 UTC (shared dependencies: 14 rows, equal to what the restore rebuilds), each text confirmed by the server's digest; counts and digests only.
+
+**Review and fixes (round 7d, fifth pass).** Two verifiers tried to break the fourth pass: eight findings (one medium). Fixed, each appointment fix with a check that fails on the checked code (leads 196 to 218):
+- `automation_refresh_appointment_runs`' first-processed loop skips an automation whose booking run already followed the current slot, so a sync's cancel and reopen no longer repeats a finished follow-up of an automation with no appointment wait (medium), and the person's path no longer repeats it or starts a run after a person's stop.
+- `automation_appointment_state` judges a retyped cancellation (source 'reclassified') by the outcome it restates, found by walking `supersedes_event_id` back past retypes, so a person's retype keeps a sync's cancellation the sync's.
+- Comments: the change log records who saved (`actor_id`, empty for a sync); the cross-slot case is a policy choice left to the owner.
+- `release-full` documents match what the scripts print; two gaps that stop the run (a privilege outside any extension granted and revoked by a role other than the owner; a member foreign-data wrapper owned by a role that is not a superuser) and the step's run-once rule are stated.
+
+**Review and fixes (round 7d, sixth pass).** Three verifiers tried to break the fifth pass: 18 findings (four medium). Fixed, each appointment fix with a check that fails on the checked code (leads 219 to 250):
+- `automation_refresh_appointment_runs`' first-processed guard counts only booking runs that ended after the appointment first stood at the current slot, read from the change log, and leaves runs a cancellation stopped to the carry-on and live runs to admission. The carry-on and the move back count only runs a booking started.
+- `automation_admit_event`'s reopening path starts nothing at a time a booking run of the automation followed when that run finished or a person or the seven-day hold stopped it; a run with no appointment wait followed its booking's slot and the time the appointment last stood at before it ended. The ordinary path is unchanged, and the digest was regenerated in both rollback catalogs.
+- The suite's booking helper reads the clock once, and lead 211 refreshes again as its label says.
+- Documented: an Admin's stop during a carry-on must be retried, the `occurrence_id` index follow-up, the ordinary-move case of a finished run with no appointment wait, the retype walk's cost, a person's stop during the sync's rewrite (it holds the new slot), and a No Show or Completed taken back by a save that also moves the appointment.
+
+**Review and fixes (round 7d, seventh pass).** Three verifiers tried to break the sixth pass: 20 findings (six medium, two introduced by the sixth pass). Fixed, each appointment fix with a check that fails on the checked code (leads 251 to 273):
+- `private.automation_message_issue` holds a booking's message while the appointment is still ahead and its current slot holds an outcome other than a retraction ("The appointment has an outcome recorded"), as admission refuses such a slot (item 5).
+- New private helpers `automation_stood_at`, `automation_run_holds` and `automation_time_held` state the times a booking run holds. Admission's reopening path, the cancellation carry-on (which no longer carries a run that never followed the current time on to a time another run holds) and the move back after a reopening (a later run that ended and does not hold the time no longer blocks it) all use them. Admission's digest was regenerated in both rollback catalogs; the helpers are V2-only and need no rollback change.
+- `automation_refresh_appointment_runs`' first-processed guard also counts a live booking run that does not start over for the current time, so a paused automation keeps no booking while such a run follows the appointment.
+- Documented: a time a finished run passed through and then left starts its sequence over on a reopening (rule (d) in the release plan); a finished run with no appointment wait holds its booking's time (a decision); runs are compared per automation across republished versions; a first reminder sent late goes out twice after an ordinary move back.
+
+**Review and fixes (round 7d, eighth pass).** Three verifiers tried to break the seventh pass: 20 findings (four medium, all introduced by the seventh pass). Fixed, each with a check that fails on the checked code (leads 274 to 296):
+- `private.automation_refresh_appointment_runs`: the carry-on records a passed-over run as rescheduled only when its reminders were for a slot; the move back lets a later run recorded as rescheduled for the current time block an earlier one, so exactly one run carries on; the lock loop and the carry-on also take up a run the seven-day hold ended for No Show or Completed, once the outcome is taken back before the start, at a time it followed.
+- `private.automation_run_holds`: a failed run holds its time only once it gave something besides the message that failed; a given message is dated by `private.automation_messages.authorized_at`, else its intent's `created_at`; the hold stop's rule counts every later booking run; the run's end-time standing time is read once.
+- Admission, the 25 pinned digests and both rollback files are unchanged.
+- Documented: a person's stop made after an ordinary move was saved but before the worker processed it (a known limitation next to the Admin's stop during a carry-on).
+
+**Review and fixes (round 7d, ninth pass).** Three verifiers tried to break the eighth pass: no regression, and one gap (medium, item 5). Fixed, with a check that fails on the checked code (leads 297 to 308; 21 checks, 793 in the suite):
+- `private.automation_refresh_appointment_runs`: the carry-on also takes up a run the seven-day hold ended for No Show or Completed when the run had not reached an appointment wait and the appointment stood at the current slot's time when the hold ended it, once the outcome is taken back before the start, and only when no other booking run of the automation holds that time (`private.automation_time_held`).
+- Admission, the 25 pinned digests and both rollback files are unchanged; of 120 automation and appointment functions only the refresh changed.
+- `supabase/ops/automation_v2_dependency_check.sql` lists the seventh pass's three helpers (`automation_stood_at`, `automation_run_holds` and `automation_time_held`) among the 73 names V2 creates. Production, read again on November 27 at 06:33 UTC (read-only, digests only, the text confirmed by the server's digest), has none of them, and every digest is unchanged since November 24.
+- Documented: the take-back repeats, as a reopening does, a step an earlier run gave at a time it passed through and then left, or that a stop rule ended (rule (d); a stricter take-back was tested); a run with no appointment wait that follows an ordinary move back gives that time's steps again where another run gave them or a person stopped it (a known limitation, as before this round); a time where the hold also ended an earlier run after it gave part of the sequence keeps only what that run gave; a message the provider accepted and then reported failed or undelivered is sent again at that time on another slot (a decision); an outcome the slot has no record of, taken back after the seven-day hold, resumes nothing (a known limitation).
+
+**Verified at `0e589bd`.** Root and app TypeScript (78, as on the base), the build, full Vitest (7,473 passed, 40 skipped, 1 failed, in the nine files that fail on the base), Deno (42), all SQL suites (793 checks in the appointment suite), `concurrency_v2.py` (12), all four harness modes, `release-full-synthetic.sh` (eighteen refusals, 34 of 35 families exact) and GitHub Actions (all 25 jobs passed, the Dashboard browser check on its single re-run after the runner could not install its browser).
+
+**Boundaries.** No push to main, merge, deployment, production migration, release-control change, enrollment, schedule or message. Production was read only: release controls, the replaced function's digest, the migration ledger, a format 2 schema fingerprint, the dependency check (November 24, 25 and 27, last on November 27 at 06:33 UTC with 73 names), casts, system-schema objects and internal triggers, the three receipt queries as they now stand (the Auth and canonical queries on November 25 at 05:56 and 05:57 UTC, the final fingerprint on November 26 at 03:04 UTC), an index check on November 25 at 21:14 UTC, and the extension readings on November 25 at 23:49 UTC and November 26 at 01:09, 01:15 and 04:41 UTC (counts and digests only). The complete-schema run itself needs Chris's bundle (handoff above).
+
+## November 24, 2026 — Automations V2: production update, six approved fixes and the stopped-installation rehearsal
+
+Chris approved on November 24, for draft PR #536 only: bringing the candidate up to date with production, the fixes in items 2 to 5, synthetic testing, and an isolated rehearsal against the complete current production schema (item 6). Production release, enrollment, scheduling and sending stay under separate approval. The approval named each fix, so this entry records that scope and what was delivered; the files are listed as edited. No existing table's row-level security policy changes.
+
+**Base.** Production was rechecked read-only before integrating: both primary domains serve READY deployment `dpl_AZc2iNcS9XTY2nZ6p8hpqs3MeZ5Z`, built from `2128bb641afecae1bf45e6a3ce9b3e8b2e04b15b`, and the ledger holds 396 entries ending `20261123231917 contact_first_sms_sender`. The production branch through its release record `d4bf96e` is merged as `5faa6ac`. `src/contexts/TwilioContext.tsx` is byte-identical to `2128bb6`, and AI Local Presence, the From selector and the first agency text are as released. The only change this branch makes to the contact screen is item 5's pilot-only phone layout. The seven V2 files moved from `20261122100000`–`100600`, which would sort before production's tail, to `20261124100000`–`100600`.
+
+1. **Production integration.** As above. The phone and dialer regressions run with the Automations suites (verification below).
+2. **Event-time task deadlines.** `private.automation_runs.paced_from` holds the moment later steps count from: the event at admission, then the end each wait was given. `automation_create_task` makes a task due its offset after `paced_from`, so a 9:00 entry with a five-minute offset is due 9:05 however late the worker first reaches it, and a replay leaves it unchanged. A task after an explicit Wait counts from that wait's scheduled end. A run that carries on after its appointment stood again never counts from a moment while it was cancelled. The builder's Create task step says how the due time is counted.
+3. **Only genuinely unanswered inbound calls.** `private.automation_inbound_evidence` reads the call row and its route attempt: answered, missed, ambiguous (still live, an accepted phone leg with no bridge result, or an unconfirmed bridge) or conflicting. Only missed creates a task or callback; ambiguous and conflicting hold with a plain reason and never time out into a missed call. An answer confirmed late (`automation_observe_answered_call` on `calls` and `inbound_route_attempts`) dismisses the shared callback (`closed_reason = 'answered'`) and closes the run's still-open automated task with a note; a share lock on the call row, taken by task creation before it reads the call, orders that against a task being made at the same moment. The callback list takes up to 100 from each group (the viewer's own claims, open callbacks due soonest first, other agents' claims), and its counts come from the server, so neither newer claims nor many open callbacks hide anything or make the header read "0 open".
+4. **Cancel, move while cancelled, reopen.** `private.automation_capture_appointment_reopened` observes the appointment change log for a reopening the slot and outcome records cannot show. The latest run a cancellation stopped carries on exactly once; when its reminders were for the old time it starts over for the new time through the normal admission, as a move of an appointment that stood does, whatever order the worker sees the changes in. A verified reply in between keeps a stop-on-reply run ended. Live texts and emails stay lead-only: the worker skips them for a client or recruit, and the builder preview has a Test contact choice that shows the skip. Internal tasks run for every eligible contact.
+5. **Confirm issuance on a phone, pilot scope, one save message.** For an agency in the pilot, the contact screen below 768 px pans sideways, opening on the same right-hand view as before (Call, Schedule, follow-ups); the agent pans to the policies, taps the policy row and Confirm issuance. Every other agency keeps the production layout. Issuance confirmation (control, list and server write) and the Inbounds callback surface are scoped to the pilot flag on the server and in the browser, and verified for a pilot and a non-pilot agency. The mobile builder reports a save once, in the toolbar's saved-state line.
+6. **Installation rehearsal.** `e2e/automations-local/install-stops.sh` (`run.sh install-stops`) stops after each of 0 to 6 files and checks CRM saves, a failing next file, a repeated file, resuming to exactly the clean installation and its rollback, and backing out with `rollback/20261124100600_automation_v2_stopped_install.rollback.sql`. `supabase/ops/automation_v2_install_state.sql` reports which files are in, and a back-out or full rollback; the files refuse to install over either. The complete production schema was not available to this session; `supabase/ops/automation_v2_dependency_check.sql` compared every relation and function V2 depends on instead. What is missing is recorded in the release plan.
+
+**Migrations.** The seven V2 files changed in place (none is applied anywhere): `paced_from`; the inbound evidence, settlement, observer, list and pilot checks; the reopening observer and resume logic; `policy_issuance_available()` and the pilot checks on issuance; and a guard at the top of each file. The full rollback and the new stopped-install back-out are generated from the same fingerprints.
+
+**Files edited, besides the migrations and their rollbacks.** `supabase/ops/automation_v2_install_state.sql`, `supabase/ops/automation_v2_dependency_check.sql`; `supabase/tests/automation_v2_tasks.sql`, `automation_v2_inbound.sql`, `automation_v2_appointments.sql`, `automation_v2_policies.sql`, `automation_v2_rollback.sql`, `automation_upgrade.sql`, new `automation_install_stop.sql`; `supabase/functions/_shared/automations/blockRegistry.ts`, `blockHandlers.ts`, `graph_test.ts`; `src/integrations/supabase/types.ts`; `src/lib/inbounds/contracts.ts`, `src/hooks/useInboundCallbacks.ts`, `src/components/inbounds/RoomCallbacks.tsx`; `src/components/workflows/AutomationReview.tsx`, `AutomationEditor.tsx`, `editor/EditorToolbar.tsx`, `inspector/fields/TaskFields.tsx`, `review/PreviewForm.tsx`, `review/ReviewSteps.tsx`, `review/previewInput.ts`; `src/components/contacts/FullScreenContactView.tsx` (class changes and one hook call, the documented exception), new `src/hooks/usePolicyIssuanceAvailable.ts`; tests `roomCallbacks.test.tsx`, `editorIssues.test.tsx`, new `previewContacts.test.tsx`, `taskDue.test.tsx`, `usePolicyIssuanceAvailable.test.tsx`; harness `upgrade.sh`, `legacy-upgrade.sh`, `rollback-rehearsal.sh`, `run.sh`, `concurrency_v2.py`, `v2-editor.mjs`, `v2-crm.mjs`, `mobile-keyboard.mjs`, `release-cutover.mjs`, `README.md`, new `install-stops.sh` and `install-catalog.sql`; `vercel.json`; `scripts/verify_reports_frontend.py` (its runtime-error failure now names the error); `AGENT_RULES.md`, this file, `WORK_LOG.md`, `docs/plans/automations-v2/` (release plan, context snapshot, evidence gallery, production and fixture fingerprints).
+
+**Verification commands.** `npx tsc --noEmit`; `A2P_BASE_SHA=d85434f635bbf2d4118781e6d254798eef699363 node scripts/verify-a2p-types.mjs`; `npm run build`; `npx vitest run`; Deno tests under `supabase/functions/_shared/automations/`; `bash e2e/automations-local/run.sh` (builder), `release`, `backend-first` and `install-stops`; every `supabase/tests/automation_*.sql` suite inside those runs.
+
+**Independent review (November 24).** Five reviewers, one per area, tried to break the fixes on scratch databases and replica pages, and a verifier re-checked every finding: 17 findings (one found by two reviewers), all confirmed. The fixes are in `4dc3575`, `7a027ee` and `b9bcde6`, each code fix with a check that fails on the previous code; the 768 to 1023 px contact-screen clipping predates V2 and is left for a decision. The objects those fixes added are `private.automation_v2_backed_out()` (created only by the back-out) and the guard at the top of each V2 file; the hook, the new tests and the two two-connection checks in `concurrency_v2.py` are in the lists above.
+
+**CI follow-up (November 24).** Tracing the Reports check's intermittent "New unhandled runtime error" found timers in the Dialer page and `TwilioContext.tsx` that outlive their tests; both predate this branch and are left for separate changes, TwilioContext because it stays as released. It also found one cause in this branch: `src/hooks/useInboundCallbacks.ts` now stops reading or updating the callback list once the Inbounds work area closes (`345d773`, with two tests in `roomCallbacks.test.tsx`). A rerun after 06:00 UTC showed that `e2e/automations-local/v2-crm.mjs` counted workflow E's confirmation on days when its Chicago date matched the browser's date; it now counts only the phone's own row (`a12f73a`).
+
+**Boundaries.** No push to main, merge, deployment, production migration, release-control change, enrollment, schedule or message. Production was read only. Decisions left for Chris: opening issuance confirmation, the callback list or the phone contact pan to agencies outside the pilot; the 768 to 1023 px contact-screen clipping that predates V2; and whether to rehearse on the complete schema archive before the migrations.
+
+## November 22, 2026 — Automations V2: refreshed builder, simpler message editor and five workflow capabilities
+
+Chris approved this plan on November 22 for an isolated feature branch, local migrations, synthetic testing and a reviewable draft pull request. Production migrations, Edge or Vercel releases, enrollment, scheduling, delivery and any contact with real customers each need a separate exact approval. No existing table's row-level security policy is changed by this plan. Two new tables are created with row-level security on (one SELECT policy on `policy_issuance_confirmations`; none on `inbound_callbacks`, which is used only through functions) and are listed for review below.
+
+**Base.** Work happens on `claude/cool-maxwell-15hyq7`. It starts from PR #534's head `d85434f635bbf2d4118781e6d254798eef699363`, which contains the deployed pilot frontend `666387b06236281a1e61b1d0fc765284bc63cd99`, the From-selector release `b1a1d31f4330c750af73b2817f40b5234ab96ad1`, PR #535's `21bc8709a24cc35bb0d472be4ca1facf0e76d98b` and the sticky-number prerequisite `f459ae72940a81fc9442cc163bfe71b5f23a1ee1`. Main's only newer commit, `83a0ed509be89274d18b229239a3112de0a5dbf6` (design standard), is merged in as `0e49940`. The draft pull request targets `feat/self-service-automations`. The branch is excluded from Vercel deployments in `vercel.json` before its first push. The production ledger was read on November 22 and ends at `20261122001044` with 395 entries, so every new migration version sorts after it.
+
+**Findings that shape the build.** Main does not contain the builder. Tasks already store a timestamp but the interface treats every task as date-only. A saved disposition has one canonical receipt, `private.dialer_disposition_receipts`. Appointments have a canonical occurrence and outcome chain (`private.appointment_occurrences`, `private.appointment_outcome_events`). An inbound call is one parent `calls` row whose only answer proofs are `agent_id` and `outcome = 'forwarded_answered'`. A policy is a stable identity in `private.policy_identities` and a sale is one `wins` row; nothing records issuance today. The existing harness fixture loads 33 historical migrations and lacks several of these objects, so the fixture is widened to the 105 historical migrations that replay cleanly on a pristine database. The 17 that need production-only preimages, organization data or release gates stay out and are listed in the context snapshot. Both existing harness modes pass on the widened fixture before any feature edit.
+
+1. **Shared graph and registry.** Add optional per-step `meta` (`name` up to 80 characters, `description` up to 500, plain text) beside `config`. Register `disposition_recorded`, `appointment_booked`, `appointment_outcome_recorded`, `inbound_call_missed`, `sale_recorded` and `policy_issuance_confirmed` triggers, the `create_task` action, `wait_until_before_appointment` timing and `send_sms` version 2, which has no author-supplied purpose. Each block declares its picker group, search keywords, a readable summary and the triggers it is valid after. One workflow field catalog serves validation, preview and execution, with appointment date and time offered only after an appointment trigger. Saved-message tokens from the manual catalog are mapped explicitly where an equivalent exists and reported by friendly name where none does. Graph settings gain optional stop rules for a booked appointment and a later successful contact, plus an `after_end` re-entry option; existing values keep their meaning. Format stays 1. Older clients parse strictly, so they open newer graphs for inspection and cannot overwrite them.
+2. **Authoring SQL.** Replace the editability, validation, trigger-detection, overlap and publish routines in a forward migration so they understand step metadata, the new blocks and trigger-specific availability. Publishing resolves each version 2 SMS step's purpose on the server: an unchanged agency saved message with a recorded purpose keeps that purpose, anything else requires marketing consent. The result is pinned per published version in a private table. Version 1 steps and already published versions keep their stored purpose.
+3. **Typed events and runs.** Events and runs gain a typed contact (lead, client or recruit), an optional contact for unidentified callers, event facts and a re-entry scope (the contact for lead, campaign and disposition events; the appointment, policy or call for the others). New events are captured by exception-safe observers on committed writes with a bounded lock wait: the disposition receipt, appointment occurrences and outcome events, the inbound parent call reaching a terminal state, the sale row and the new issuance record. Stop rules are evaluated when work is claimed, inside each action and when an unfinished run would block re-entry. No dialer, calendar, carrier or Twilio writer is edited and no browser emits events.
+4. **Tasks.** `public.tasks` gains `all_day` (default true, so existing tasks behave as today) and a nullable `automation_run_id`; `created_by` becomes nullable only for automation-created rows, guarded by a trigger so browser roles cannot forge that provenance. A service-role function creates the task for the contact's current active assigned agent exactly once per run and step, holds visibly when there is no active owner, stops when the contact was converted or removed, and skips when the same workflow step already has an open task for the same contact, appointment, policy or call. It writes nothing to calls. Contact task and follow-up views show the real due time for timed tasks.
+5. **Appointments.** `wait_until_before_appointment` anchors to the current open occurrence. Day offsets use the agency time zone when one is configured and exact 24-hour multiples otherwise. A reschedule re-anchors a waiting run, a cancellation or deletion stops it, and a reminder whose time already passed is skipped unless the author chose to continue. Explicit human Held and No-show outcomes are events. Existing agent reminders are untouched.
+6. **Inbound callbacks.** A missed inbound event is captured once per parent call. When the caller is a known contact with an active responsible agent the task step creates an ordinary task. Otherwise it creates one `public.inbound_callbacks` row per call (new table, organization-scoped, read and claimed only through functions). Claiming is one conditional update. Incomplete bridge evidence holds the step; a confirmed answer stops it. The Inbounds work area lists callbacks with Claim, Release and Done. Calling back stays a user action through the existing dialer.
+7. **Policy follow-through.** `sale_recorded` fires for a new sale with a policy identity and live provenance. `public.policy_issuance_confirmations` (new table) records one confirmation per policy with organization, actor, date and request key through `confirm_policy_issuance`, authorized like the sale writers. The individual policy shows a small Confirm issuance action. A sale, effective date or legacy issue date never triggers delivery. Historical and legacy policies are recorded without starting follow-up.
+8. **Builder refresh.** One Create automation button opens a blank unsaved canvas. Desktop shows Canvas or List with the selected step's settings on the right and the workspace height filled. Phones show a compact timeline and open settings in a sheet. Cards carry a category icon, title and configuration summary. The add-step picker is searchable, grouped under Triggers, Actions, Timing and Conditions, and limited to valid choices. Persistence reads Save draft, Save & review, Publish version, with saved state and the actual enrollment and message delivery status, shown as Unknown when a lookup fails. Archive uses a dialog. Shared status badge variants are added once to the Badge primitive and the design standard.
+9. **Message editor and step details.** SMS and email open on an editable Message box (plus Subject for email). The template selector, "Write my own" and the purpose question are removed. Use saved message fills the fields, keeps them editable and asks before replacing existing wording. Insert field sits beside every personalizable input, inserts at the caret or over the selection and returns focus. Every step has a collapsed Step details section with optional name and description.
+10. **Verification and delivery.** Extend native SQL, Deno, Vitest and browser suites; run both harness modes; capture 1440 px and 375 px in both themes; write the work log entry, context snapshot, release and rollback plan and narrow AGENT_RULES additions; open the draft pull request.
+
+**New migrations (forward files under `supabase/migrations/`, each with a guarded file under `supabase/migrations/rollback/`).**
+`20261124100000_automation_v2_authoring.sql`, `20261124100100_automation_v2_events.sql`, `20261124100200_automation_v2_tasks.sql`, `20261124100300_automation_v2_appointment_timing.sql`, `20261124100400_automation_v2_inbound_callbacks.sql`, `20261124100500_automation_v2_policy_issuance.sql`, `20261124100600_automation_v2_runtime.sql`. The four applied pilot files are not edited. Rollbacks drop the new observers and restore the pilot function bodies while keeping every table, column, saved graph, version, execution, receipt and business record.
+
+**Intended source and test files, listed before implementation.**
+- Planning and closeout: `implementation_plan.md`, `WORK_LOG.md`, `AGENT_RULES.md` (narrow Automations V2 invariants), `docs/plans/automations-v2/context-snapshot.md`, `docs/plans/automations-v2/release-plan.md`, `docs/plans/automations-v2/evidence/`, `docs/design/AgentFlow_Design_Standard.md` (badge variants adopted), `vercel.json`.
+- Shared runtime: `supabase/functions/_shared/automations/graph.ts`, `blockRegistry.ts`, `blockHandlers.ts`, `runtime.ts`, `channel.ts`, new `fields.ts`; tests `graph_test.ts`, `runtime_test.ts`, `channel_test.ts`, new `fields_test.ts`. `_shared/workflowMergeFields.ts` and its legacy callers keep their contract.
+- Typed API: `src/lib/automation-api.ts`, `src/lib/automation-channels.ts`, `src/lib/automation-release.ts`, `src/integrations/supabase/types.ts`.
+- Builder, under `src/components/workflows/`: `WorkflowList.tsx`, `AutomationEditor.tsx`, `AutomationBlockPicker.tsx`, `AutomationBlockPanel.tsx`, `WorkflowCanvas.tsx`, `OrderedWorkflowSteps.tsx`, `AutomationReview.tsx`, `AutomationReleaseStatus.tsx`, `AutomationActivity.tsx`, `useAutomationOptions.ts`, `lib/draftGraph.ts`; new `editor/` (`useAutomationDraft.ts`, `EditorHeader.tsx`, `EditorWorkspace.tsx`, `RunSettingsCard.tsx`, `ArchiveDialog.tsx`), `canvas/` (`StepNode.tsx`, `InsertEdge.tsx`), `steps/` (`StepRow.tsx`, `stepSummary.ts`, `blockMeta.ts`), `picker/BlockCommandList.tsx`, `inspector/` (`StepInspector.tsx`, `StepInspectorSheet.tsx`, `StepDetailsFields.tsx`, `InsertFieldMenu.tsx`, `useInsertAtCursor.ts`, `SavedMessageMenu.tsx`, `fields/TriggerFields.tsx`, `fields/EventTriggerFields.tsx`, `fields/TimingFields.tsx`, `fields/MessageFields.tsx`, `fields/TaskFields.tsx`), `review/` (`PreviewForm.tsx`, `ReviewSteps.tsx`), `list/AutomationListRow.tsx`. Shared: `src/components/settings/MergeFieldsPopover.tsx` (optional caller-provided catalog; its existing consumer is unchanged), `src/components/ui/badge.tsx`, `src/index.css`, `tailwind.config.ts`.
+- Task, Inbounds and policy surfaces: `src/lib/taskDates.ts`, `src/lib/contactFollowUps.ts`, `src/lib/tasksApi.ts`, `src/components/contacts/TasksPanel.tsx`; `src/lib/inbounds/api.ts`, `src/lib/inbounds/contracts.ts`, new `src/hooks/useInboundCallbacks.ts`, new `src/components/inbounds/RoomCallbacks.tsx`, `src/components/inbounds/RoomWorkspace.tsx`; new `src/lib/policyIssuance.ts`, new `src/components/contacts/PolicyIssuance.tsx`, `src/components/contacts/ClientPolicies.tsx`. Read as contracts and left unedited: `src/contexts/TwilioContext.tsx`, `src/pages/DialerPage.tsx`, `src/lib/dialer-disposition.ts`, `src/lib/appointmentPersistence.ts`, `src/lib/appointmentOutcome.ts`, `src/lib/inbound-call-labels.ts`, `src/lib/policySaleRecording.ts`, `src/lib/profile/normalized-policy.ts`, `src/lib/dashboard-callbacks.ts`, `src/components/contacts/AddTaskModal.tsx`.
+- Tests: `src/components/workflows/__tests__/` (updated and new suites for the editor, picker, inspector, message editor and summaries), `src/lib/__tests__/taskDates.test.ts`, `src/lib/__tests__/contactFollowUps.test.ts`, new suites for `TasksPanel`, `RoomCallbacks` and `PolicyIssuance`; `supabase/tests/automation_v2_authoring.sql`, `automation_v2_events.sql`, `automation_v2_tasks.sql`, `automation_v2_appointments.sql`, `automation_v2_inbound.sql`, `automation_v2_policies.sql`, `automation_v2_rollback.sql`, with the existing `automation_*.sql` suites kept passing; `supabase/tests/automation_upgrade.sql`.
+- Harness: `e2e/automations-local/upgrade.sh`, `run.sh`, `legacy-upgrade.sh`, `builder.mjs`, `exercise.mjs`, `mobile-keyboard.mjs`, `release-controls.mjs`, `release-cutover.mjs`, `concurrency.py`, `README.md`, new `v2-workflows.mjs`, `v2-worker.ts`, `v2-editor.mjs`; `scripts/tests/automations/channel-transport.ts` only if the synthetic transport needs a new case.
+
+**Verification commands.** `npx tsc --noEmit`; `npx tsc -p tsconfig.app.json --noEmit` compared with the 78 inherited diagnostics through `A2P_BASE_SHA=d85434f635bbf2d4118781e6d254798eef699363 node scripts/verify-a2p-types.mjs`; `npm run build`; focused Vitest on the changed workflow, contact, inbounds and library suites plus the phone and CRM regression suites that guard the dialer, dispositions, follow-ups and Conversations; Deno tests under `supabase/functions/_shared/automations/` and `_shared/sms/`; every `supabase/tests/automation_*.sql` suite on PostgreSQL 17.6 through the harness; `python3 e2e/automations-local/concurrency.py`; `bash e2e/automations-local/run.sh` and `bash e2e/automations-local/run.sh release` with synthetic contacts, events and transports and a loopback-only browser. The run checks blank Create then Back with zero writes, distinct Save draft, Save & review and Publish version outcomes, saved-message selection and replacement protection, caret insertion, email subject rendering, SMS purpose enforcement, old and new graph round trips, historical step names, tenant isolation, roles, concurrent edits and all five workflows from their normal entry points with duplicate events, reschedule and cancel races, concurrent inbound claims, two policies on one client and missing sender or consent evidence.
+
+**Boundaries.** No push to main, merge, deployment, production Supabase or Vercel change, enrollment, delivery or real contact. No edit to `TwilioContext.tsx`, `DialerPage.tsx`, the disposition, booking or sale writers, or any applied migration. Scope changes are recorded here. The additions listed under Delivered against this plan were recorded after their files were edited.
+
+**Delivered against this plan (recorded November 22, 2026).** The ten numbered items are built and verified locally. Nothing was released. Differences from the lists above:
+
+- **Rollback.** One guarded file, `supabase/migrations/rollback/20261124100600_automation_v2.rollback.sql`, covers all seven migrations because they are released together. It restores the sixteen first-release function bodies, turns the six V2 observers into no-ops and leaves their triggers attached, stops and pauses only work that needs V2, and keeps every table, column and row. It also adds three guard triggers that keep work needing V2 from starting again until V2 is installed again.
+- **Stale edits.** `save_automation_draft`, `publish_automation` and `automation_session_transition` now raise `PT409` instead of SQLSTATE 40001. PostgREST retries 40001 without limit, so a stale save never answered. This was found during browser verification and added to the authoring migration. The first-release suites `automation_authoring.sql`, `automation_runtime.sql` and `automation_sessions.sql` accept either code.
+- **SQL suites.** Event coverage lives in the task, appointment, inbound and policy suites, so there is no separate `automation_v2_events.sql`. `automation_v2_rollback.sql` was added as planned.
+- **Harness.** Added `concurrency_v2.py`, `rollback-rehearsal.sh`, `backend-first.mjs`, `inflight-before.sql`, `inflight-after.sql` and a `backend-first` mode in `run.sh`. The V2 workflow script uses the existing worker and synthetic transport, so `v2-worker.ts` was not needed. `fixture.mjs` and `work.mjs` changed by a few lines.
+- **Builder files.** The editor was split slightly differently from the names listed: `editor/` holds `useAutomationDraft.ts`, `EditorToolbar.tsx`, `WorkflowWorkspace.tsx`, `RunRules.tsx`, `ConfirmDialog.tsx`, `EmptyWorkflow.tsx`, `IssueMark.tsx` and `StepGlyph.tsx`; `picker/` holds `BlockChoices.tsx`; `inspector/` adds `PersonalizedField.tsx`, `ReplaceMessageDialog.tsx`, `StepSettings.tsx`, `stepConfig.ts`, `savedMessages.ts` and `fields/SenderField.tsx`; `list/` holds `statusBadges.ts`. `AutomationBlockPanel.tsx` was removed. `MergeFieldsPopover.tsx` was left unchanged. `src/components/contacts/TaskRow.tsx` was added so `TasksPanel.tsx` stays small.
+- **Independent review (November 22–23).** Eight of nine reviewers reported 42 findings (the ninth, requirement and documentation coverage, was stopped by a usage limit and finished in the second pass); the fixes and the few accepted limitations are listed in the context snapshot. Scope additions for those fixes: `src/components/settings/WorkflowBuilder.tsx` (a reopened draft waits for its current record, and a failed background read no longer replaces an open editor), `src/hooks/useContactFollowUps.ts` (exports its clock interval only), the new tests `src/components/workflows/__tests__/draftReopen.test.tsx` and `editorIssues.test.tsx`, an index on `private.appointment_occurrences(organization_id, contact_id) WHERE seq = 1`, a `held_since` column on `private.automation_runs`, an `available_at` column on `private.automation_intake_recovery`, and `private.automation_mode_unverified`. The `public.tasks` check is now added `NOT VALID`. No existing row-level security policy changed.
+- **Second independent pass (November 23).** Four checkers tested the fixes and finished the requirement and documentation review; 15 of 18 findings were confirmed and are listed in the context snapshot. Scope additions: `private.automation_restarts_for_new_time` (replacing the passed-wait check), `private.automation_waiting_out`, an index on `private.automation_runs(organization_id, event_id)`, `private.automation_v2_loosened_text` in the rollback file, `e2e/automations-local/v2-crm.mjs` (the changed CRM screens in a real browser, with `run.sh` serving the app again with the Inbounds room option on for it), a touch scenario in `v2-editor.mjs`, and an optional context-settings argument on `session()` in `e2e/team-open-local/lib.mjs`.
+- **Third independent pass (November 23).** Three checkers tested the second round of fixes; all 10 findings were confirmed and are listed in the context snapshot. Scope additions: a `reminded_for` column on `private.automation_runs`, `private.automation_awaits_restart` (the claim leaves a run alone while its new appointment time awaits admission), `private.automation_v2_steps_needed` in the rollback file, and `keepCharacters` in `src/components/workflows/inspector/stepConfig.ts`.
+- **Fourth independent pass (November 23).** Two checkers tested the reschedule redesign and the rollback guards; 4 of 5 findings were confirmed. Scope additions: `private.automation_appointment_state` reads the appointment's own final status for a slot without an outcome, and the rollback file adds `private.automation_v2_refusal`, `private.automation_v2_publish_guard` and a guard trigger on `public.workflows`.
+- **Verification.** Results, inherited failures and limits are in `docs/plans/automations-v2/context-snapshot.md`. The release order, rollback and live dependencies are in `docs/plans/automations-v2/release-plan.md`.
+
+## November 21, 2026 — PR #534 primary builder-only agency pilot
+
+Chris authorized branch corrections, synthetic verification and a draft PR update. First preserve the verified live client b1a1d31f4330c750af73b2817f40b5234ab96ad1 and its documentation-only closeout 21bc8709a24cc35bb0d472be4ca1facf0e76d98b by merging their history into the draft branch at 2b82ab1cacaacef145329b9d20a646c3685fa420. Keep named From, sticky voice and SMS, Quick Call, floating dialer, contact screen, Voice.js single-leg connect, re-entry guards and telemetry. Limit the contact integration to the existing organization- and contact-scoped Automations Activity. Verify these contracts against the live source and production design standard.
+
+1. Use the actual live frontend as the old client in e2e/automations-local/release-builds.sh. Cover opening and abandoning an empty canvas via Back without Save draft or Review & publish in e2e/automations-local/builder.mjs. Start with both execution switches off. Run the signed-in View As, scoped database, channel, synthetic browser and rollback suites. Run root and application TypeScript, Vite, Vitest, the relevant phone and CRM regressions, and inspect hosted CI on the pushed draft. Compare failures to the live frontend.
+2. Preserve the four migration files and operator visibility script byte for byte. Supplement the pinned audit with counts of active definitions and versioned steps. Use aggregate checks for legacy and versioned graphs, runs, steps, dispatch intents, logical messages, attributed SMS/email and all three agency controls before release, before visibility, after showing, and after the Back check. Record installation effects separately from any later author action.
+3. Update docs/plans/2026-11-21-automations/builder-only-release.md, its context snapshot and WORK_LOG.md. The owner waived the complete-schema rehearsal only for this builder-only pilot. Keep the gap visible and retain the separate execution, scheduler, channel-eligibility and timezone requirements.
+4. Request one exact production approval after isolated checks. Target only agency a0000000-0000-0000-0000-000000000001 on primary Vercel agentflow and Supabase jncvvsvckxhqgqvkppmj. Pin the immutable frontend SHA, Pacific window, known primary rollback deployment, four ordered migration checksums, hide operation and installation-wide grants/Settings impact. The approved sequence will recheck the alias/ledger/global counts, stage and promote the verified client, apply only the four named migrations, inspect ledger/grants/advisors, and then show the builder for the pilot with enrollment and dispatch off everywhere. Use a fresh authorized sign-in for Create → blank canvas → Back. Write actual deployment receipts after approval. Current authorization ends before any production mutation.
+
+## November 21, 2026 — Contact From number names are live
+
+Chris approved release of `b1a1d31f4330c750af73b2817f40b5234ab96ad1` to the primary frontend. Both AgentFlow production domains now point to Vercel deployment `dpl_4ep4y3sDxcb4kuUpEqgey9fX9ZNU`. A signed-in check verified the Denver, CO name beside its phone number, the matching number in the confirmation and the original selection after Cancel. All eight GitHub Actions workflows passed on the released source. The release and verification are complete. [Work log](WORK_LOG.md)
+
+## November 21, 2026 — Restore names in the contact From dropdown
+
+Chris approved the frontend correction. At the start of the fix, the primary site ran `553f89d`. The review branch started from `f459ae7`, its documentation-only successor on PR #531.
+
+1. In `src/components/contacts/FullScreenContactView.tsx`, include each phone number's row ID and organization in the existing inventory read. Scope the display data to the current viewer and contact so an empty result or late response cannot show a previous agency's labels.
+2. In `src/components/contacts/ContactFromNumberControl.tsx`, show the saved name and formatted number in each eligible option and the selected value. An unnamed or unmatched row uses the formatted sender number. Keep option membership, IDs, confirmation, assignment and sender behavior authoritative in the existing contact-number model.
+3. Extend `src/components/contacts/__tests__/fullScreenContactViewFromNumber.test.tsx` to cover named and unnamed numbers, selection, eligibility and delayed data across agency changes. Verify the existing call and SMS paths with synthetic fixtures.
+4. Run the scoped Vitest suite, `npx tsc --noEmit`, the application type-check against the base, scoped ESLint, and the Vite build. Record results newest first in `WORK_LOG.md` and submit the frontend change for review. These two documentation files and the three paths above are the intended changes. Production release requires separate approval.
+
+Hosted verification of the first candidate exposed two expectations from before the approved contact-selector release. Update the synthetic inventory in `scripts/tests/sms-responsiveness/stubs/supabase.ts` and the ready-contact check in `scripts/tests/sms-responsiveness/verify-number-preview.mjs`. Verify the selected label, its ID, Send actionability and zero dispatch. Update only the expected released byte hash and its description in `src/pages/__tests__/dialerPageReportsV2Exceptions.test.ts` after comparing the live, base and candidate dialer source. Re-run the checks on the review branch. The two application files listed above contain all runtime edits.
+
+## November 21, 2026 — Contact FROM dropdown simplification is live
+
+Chris approved the exact primary-only frontend release of `553f89d3a647770a6c722e4ae4ba89b15b2a3b09`. It became READY at **10:53:12 AM Pacific** as `dpl_Ces2SKbmdQrjHJ3XyYwopGZebt7U`; both fflagent.com domains resolve to this source. Assigned Number is the saved default without a phone icon, channel caption or separate Change control. The header FROM controls calls and texts, with a compact alternate-number confirmation and optional permanent assignment checkbox. The signed-in live contact screen, confirmation and cancellation were verified without communication or assignment mutation. See [the focused plan](docs/plans/2026-11-21-contact-from-dropdown/implementation_plan.md) and [production release record](docs/plans/2026-11-21-contact-from-dropdown/production-release.md).
+
+Implementation, isolated verification and the approved primary frontend release are complete: 235 focused tests and ten grouped browser scenarios pass, root TypeScript and Vite build pass, app TypeScript retains the same 78 inherited diagnostics, and scoped lint adds no errors or warnings. Independent review is clear. See [verification](docs/plans/2026-11-21-contact-from-dropdown/verification.md). Automatic number setup and unrelated work are preserved. No backend, mode, assignment, provider, main merge or secondary-project operation occurred. PR #531 remains draft and unmerged; release closeout is documentation only and does not alter the running pin. No further release approval is needed for this update.
+
+## November 21, 2026 — Assigned Number in contact details is live
+
+Chris approved the primary-only frontend release of `eaf83fa9fb946bec94a3f6c646ae8aaeb17fd68b`. It became READY at 9:35:23 AM Pacific as `dpl_5J1GgpEXDLdY1n4Pu3qQy2G2HNf4`; both fflagent.com domains resolve to this exact source. Assigned Number is in the left contact details and the Calls / Texts strip above the full-contact composer is removed. The authenticated production contact view was verified read-only. The shared sender model, temporary choices, send guards and automatic number setup are preserved. See [the focused plan](docs/plans/2026-11-21-assigned-number-ui/implementation_plan.md) and [production closeout](docs/plans/2026-11-21-assigned-number-ui/production-release.md). No backend, main merge or secondary-project operation was performed. This update needs no further release approval.
+
+## November 21, 2026 — Automations release preparation · PR #534
+
+Chris requested isolated release preparation on `624ea7cc4566e1a65fb48eac2ae10bd5dbeb7df6`. Report actual enrollment and dispatch controls in the authoring UI and verify all four combinations. Rehearse the exact four candidate migrations, populated workflow preservation, old signed-in sessions, zero installation side effects and a data-preserving visibility rollback. Compare the rehearsal baseline with the current production catalog and record any missing native source explicitly. Prepare separate builder-only and execution decisions. Trace the scheduler and verified channel inputs from intake to handoff, including expiry and refresh.
+
+The builder remains blank. Visibility is targeted per agency while both execution controls are off. The release packet records the exact artifacts and prerequisites for a subsequent approval. All writes in this phase belong to the isolated fixture, feature branch and draft PR.
+
+## November 21, 2026 — Self-service Automations builder
+
+Chris approved isolated Milestones 1–4 on 1536db4d957f256b5706d948545409cac2e1cfe1, stacked on prereq/sticky-numbers-baseline-20261113. #APPROVE_RLS_CHANGE applies to isolated authoring and tests. Production migrations, permission changes, merges, deployments, scheduling, enrollment and live sends require separate approval.
+
+1. Authoring — Promote the existing builder and retain Settings compatibility. One Create automation action opens an unsaved blank canvas. Register configurable lead-created and campaign-membership triggers, filters, SMS, email and positive waits. Offer Contact has email only after both exits and error holds pass. Reuse stable IDs and preserve unknown legacy graph content. Support insert, reorder, mobile, keyboard, draft revisions, synthetic preview, error links and publish review.
+2. Execution — Publish immutable versions atomically. Use organization-scoped committed intake, typed contacts, author-selected re-entry and stop rules, dedupe, bounded indexed claims, durable waits, stable intents and independent release controls. Pause, resume, archive and manual stop retain history. Failures in dispatch permit the CRM write to commit.
+3. Messaging — Share rendering across preview and handoff. Authorize audience, template, destination, purpose, consent, suppression, limits, send window and sender immediately before dispatch. Use protected sticky SMS, owned email identities, verified reply correlation and freshness. Reconcile uncertain receipts and repair Conversations history without a second provider request.
+4. Verification — Use isolated synthetic contacts/providers and real signed-in paths for two different UI-authored graphs, including a single action without a wait. Exercise legacy upgrade, conditional paths, cross-tenant authorization, stale edits, independent and shared sessions, restart, retries, stop races, theme/mobile and CRM/dialer regressions. Deliver a stacked draft PR, exact candidate, evidence, limitations and rollback.
+
+Server-owned View As uses the verified session and real actor. Serialize mode transitions and Automations mutations, require a revision and check authority inside the transaction. Close direct table, folder and RPC write paths. Worker history is private. Changes to write authority are limited to Automations.
+
+Production reconciliation found zero definitions, runs and steps. Four workflow functions use internal secret auth with verify_jwt=false. The SMS webhook has mixed-source dependencies. Preserve deployed packages. Fourteen active cron jobs had no resolved workflow endpoint reference. External invocation remains unconfirmed. Establish one owner before a separately approved activation. Installation seeds zero workflows, enrollments and sends.
+
+First edit is this prepend. Scope includes existing workflow UI and client files, AuthContext and tests, session-aware authoring, versioned graph registry, runtime, channel eligibility, receipts, scoped activity, migrations 20261121080000/080100/080200 and isolated SQL, Edge and browser verification. Check root and app TypeScript, build, focused regression suites and report actual results. Roll back visibility, enrollment and handoffs while retaining customer definitions, version pins, receipts and repair work.
+
+Hosted verification on #534 identified one additional test configuration change. Pin the browser job in `.github/workflows/google-sheets.yml` to Ubuntu 24.04 so the repository’s Playwright 1.56.1 can install Chromium and exercise the Sheets intake path against the candidate. The first hosted run stopped during installation on Ubuntu 26.04. The phone and UV jobs already use this runner for the same browser.
+
+## November 20, 2026 — Automatic agency phone number setup
+
+Chris authorized planning and the isolated build. Inspected main `2129fa8b195cee77ad75f614abe655facfad2725`. The reviewable feature is stacked on the sticky-number branch at `99ca1eb0588b89870c65c8c2d348e239e876f59e` to preserve the active production architecture. The goal is one number purchase with server-side setup that survives closing the page. The production release, live purchases and messages require separate approval.
+
+1. **Record work with the purchase.** Enqueue once on a committed, completed purchase receipt, pin its agency, Twilio account, number SID and number row. Track independent Trust Hub and SMS work with durable claims, bounded retries and scope checks. Keep the billing operation separate. Existing numbers stay on their current paths.
+2. **Complete agency setup.** Attach to the agency's approved Trust Hub profile. Register eligible US local senders with the agency's verified campaign and Messaging Service. Respect identity, exact ownership, capacity, voice-only designations and pending agency approvals. Reconcile an uncertain provider result before retrying. Preserve the paid onboarding flow, signed number evidence and single-leg voice architecture.
+3. **Use actual readiness.** Add eligible new senders to an active agency texting policy once confirmation and membership are verified. Preserve explicit later removals, consent, STOP/START, DNC, legacy senders and manual/workflow checks. Surface progress, waiting states and actionable issues in Phone Numbers, with scoped retry for recoverable cases. Require separate verification for toll-free SMS.
+4. **Verify and publish for review.** Use isolated SQL with synthetic receipts and tenants, mocked Twilio responses, UI tests, existing purchase and dialer/consent regressions, TypeScript and build checks. Record exact results and release order here and in WORK_LOG.md. Review sticky contact number PR #531 and verified START PR #429 for overlap before release. A successful application build does not constitute approval to deploy.
+
+**Intended source and test files, listed before implementation**
+
+- `supabase/migrations/20261121040200_phone_number_setup.sql`, `supabase/tests/phone_number_setup.sql`, `scripts/tests/phone-number-purchases/{run,concurrency}.mjs`.
+- `supabase/functions/a2p-reconcile/index.ts`, `supabase/functions/_shared/phoneNumbers/{setupTypes,setupWorker,setupTrust,setupSms,setupWorker_test,setupSms_test}.ts`.
+- `supabase/functions/_shared/a2p/{types,registration,provider,store,numberAttachment,sending,managedSending_test,tollFreeSending_test,workflow_test}.ts` as required by existing callers.
+- `supabase/functions/_shared/sms/{manual,scope,dispatch,manual_sender_test,sms_test}.ts` and `supabase/functions/workflow-executor/index.ts` where needed to enforce outbound-use rules.
+- `src/components/settings/phone/{NumberManagementSection,NumberSetupStatus}.tsx`, `src/components/settings/phone/useNumberSetupStatus.ts`, `src/components/settings/phone/__tests__/numberSetupStatus.test.tsx`.
+- `.github/workflows/phone-number-purchases.yml` for the relevant checks, `implementation_plan.md`, `WORK_LOG.md`. Document justified adjustments before editing extra files.
+
+**Verification commands**
+
+The existing manual Trust Hub route also needs to honor purchased-number setup. Add `supabase/functions/_shared/phoneNumbers/manualTrustScope.ts`, reuse the scoped worker test, and surface the per-number result in `src/components/settings/phone/TrustHubRegistrationPanel.tsx`.
+
+Verified direct-dispatch compatibility also requires a targeted explicit legacy-mode argument in `supabase/functions/twilio-sms/index.ts` and `supabase/functions/workflow-executor/index.ts` to keep newly purchased numbers on the consent-checked dispatch path. Reconcile against the exact sticky branch entrypoints before publication.
+
+A focused progress and release checklist lives in [the phone setup plan](docs/plans/2026-11-20-automatic-phone-number-setup/implementation_plan.md). The shared-master compatibility work also needs `supabase/migrations/20261121040202_phone_number_setup_sms_intent.sql`, its synthetic SQL test, the A2P test fixture `registrationTestDb.ts`, `src/pages/__tests__/settingsPageHeading.test.tsx`, and `scripts/tests/phone-number-purchases/browser/{check.mjs,client.ts,main.tsx}`.
+
+Additional paths after inspecting live behavior: `supabase/migrations/pending/20261121040203_enable_phone_number_setup.sql` is a separate activation step after all sending gates are installed. `supabase/functions/twilio-trust-hub/index.ts` records provenance for profiles created by the server. The Phone System container and purchase review (`src/components/settings/PhoneSystem.tsx`, `src/components/settings/phone/NumberPurchaseReview.tsx`) keep the selected tab stable and distinguish a paid purchase from SMS readiness. `AGENT_RULES.md` will record the new receipt and sender invariant.
+
+Use `npx tsc --noEmit`, the scoped `npx vitest run` for Phone Numbers/dialer regressions, `npm run build`, `deno test --frozen --lock deno.lock --import-map scripts/deno-ci-import-map.json --allow-env --allow-read` on affected Edge suites, and `node scripts/tests/phone-number-purchases/run.mjs` against a fresh synthetic database. Check native PostgreSQL contention when available. A signed provider-event fixture may stand in for real Twilio traffic in isolation. Preserve current voice call-record/status/disposition evidence through regression checks; do not dial leads.
+
+## November 20, 2026 Pacific — pinned voice cap correction installed
+
+Chris authorized: “Ok correct the cap behavior and then I will run tests.” The exact correction was applied to AGENTFLOW CRM (`jncvvsvckxhqgqvkppmj`) as migration `20261120193109_sticky_pinned_voice_cap` at **11:31:09 AM Pacific**. Both sticky channels remain enforced for Chris's agency; the other five organizations remain off. The primary frontend and Edge packages are unchanged.
+
+An established voice pin, or established SMS pin when voice is unset, now remains usable at and above the operational daily call cap. The database preview, call authorization and final admission use one endpoint-scoped helper. Rotation, one-call overrides, reservations and review states retain their existing restrictions. Ownership, active-number status, Inbounds-only exclusion, campaign groups, DNC, contact access, binding generation and telemetry are preserved.
+
+Verified: six old defects reproduced; **20/20** focused actual-role cap checks; **66/66** existing native regression groups; **5/5** guarded migration/rollback/replay checks preserving exact content across 21 populated tables. PostgreSQL17.6 used the actual managed NOSUPERUSER postgres role. Root TypeScript5.8.3 and test-script syntax pass. The application TypeScript/mobile limitations in earlier records are not newly certified by this database-only change.
+
+Production: all nine expected function definitions/security metadata match; the recorded migration statement is byte-identical to the tested 13,897-byte SQL (SHA-256 `6e88a3472e554ff38c98daa254bea4744dac98a7be82c637b43b6182de2a1bd4`). History is 387 records/head `20261120193109`. Fresh before/after modes, assignments, audit and communication aggregates match. Advisors add no findings; existing 2 security ERROR findings remain, and one performance INFO resolved. No real call/text was initiated by this work. Chris owns the live call/text acceptance.
+
+See [the cap correction closeout](docs/plans/2026-11-12-sticky-contact-numbers/cap-correction-2026-11-20.md) for exact scope, tests, rollback and handoff. Prior statements that pinned numbers still block at cap describe the earlier installation and activation checkpoints; this correction supersedes that limitation. No main merge, secondary-project change, provider/number change, reseeding or arbitrary reassignment occurred.
+
+---
+
+## November 20, 2026 Pacific — approved pinned voice cap correction
+
+Chris authorized: “Ok correct the cap behavior and then I will run tests.” Implement and release only the correction that keeps an established sticky voice number usable at its operational daily cap. Production target: AGENTFLOW CRM jncvvsvckxhqgqvkppmj. Current source is PR #531 at 9c8926bd897aa6ddd8b6ea156b817df8aa7da419; main is 2129fa8. Preserve enabled modes and all relationship, audit, communication and provider data. Chris owns real calling/texting tests; this work sends none.
+
+Exact intended paths: root implementation_plan.md; this focused implementation_plan.md; AGENT_RULES.md (one cap invariant); WORK_LOG.md; focused ACCEPTANCE_TRACKER.md, verification.md and release-approval.md; new focused cap-correction-2026-11-20.md; new scripts/sticky-numbers/cap-tests.mjs; one CLI-generated supabase/migrations/*_sticky_pinned_voice_cap.sql and its guarded rollback under supabase/migrations/rollback/. Record the exact generated names before implementation. No existing applied migration is edited.
+
+Design: keep private.affinity_number and private.affinity_default unchanged for rotation and all SMS readiness. Add a private, unexposed, security-invoker STABLE voice readiness helper taking organization, endpoint, number and current actor/group/override context. It delegates ordinary readiness and changes only daily_limit to ready for the endpoint's actual established voice pin, or established SMS pin when voice is unassigned, while voice is enforced/guard_only and no historical/channel review is pending. No caller-supplied flag can invent a pin; a reservation, arbitrary candidate, one-call override, personal number, foreign/missing/deleted/inactive/Inbounds-only number or group conflict receives no exception. Call only this helper from private.affinity_view, public.authorize_contact_call and public.admit_twilio_outbound. Preserve signatures, owners, ACLs, security modes, search paths, original admission, DNC checks, bindings and telemetry. The final admission re-evaluates actual current assignment and existing binding checks after the number's usage may have changed.
+
+Frontend trace: verify actual pool population and preview binding, not comments alone. Current campaign pool retains active group numbers regardless of count; its membership check and caller ownership validation can remain unchanged. No frontend or Edge deployment is planned unless a reproducible test shows an additional cap defect.
+
+Verification: recreate the prior isolated PostgreSQL17 baseline from preserved exact inputs, run the installed five-migration release under the managed NOSUPERUSER postgres role, then reproduce the old failure using actual authenticated authorization and service-role admission. Apply the new migration only locally and prove pinned-at/above-cap, SMS-established fallback, cap crossing between authorize/admit, preview read-only, guard_only continuity, rotation and one-off refusal, group/ownership/inactive/DNC/review/stale binding rejection, no broader grants, unchanged original functions and data. Run the relevant existing native suite to cover telemetry and authorization; root npx tsc --noEmit and JavaScript syntax/scoped checks. Rehearse guarded rollback on a separate isolated database; never apply it to production in this task.
+
+Release: after tests and independent exact-SQL review, capture fresh live definition/security fingerprints and workload, compare advisor baseline, then apply the single drift-guarded migration with bounded lock/statement time. Read back exact definitions/owners/grants, migration statement, unchanged rotation helper, modes/assignment/audit/communication counts and advisor delta. Publish the exact files to the existing draft branch using expected-head compare-and-set, preserving unrelated local changes and all historical document text. No main merge, secondary-project operation, broad schema push, number/provider change, historical reassignment, cap-setting change or real communication. Save the release receipt and give Chris a concise test handoff.
+
+## November 20, 2026 Pacific — agency sticky behavior enabled and verified
+
+Chris's “Let’s enable the sticky behavior” instruction was completed for Family First Life - Chris Garness only (`a0000000-0000-0000-0000-000000000001`). Both voice and SMS are enforced as of 11:01:17 AM Pacific. The other five organizations remain off, with no cross-organization affinity writes.
+
+One guarded transaction used the installed native functions: exact fingerprint/configuration checks, six settled disposition classifications, two fixed existing ClearPath allowlist routes, seven bounded dry-run/apply pages, and native completion-gated enforcement. Final result: 3,183 reconciled endpoints; two established SMS identities; 44 review; 3,137 unassigned. No historical voice identity, provider evidence, binding or completion marker was invented. All 22 agency numbers passed database readiness; provider handoff checks remain mandatory. No idle shadow period is claimed.
+
+Immediate and post-UI readbacks agree; messages/dispatches remain 76/18, call bindings/bound dispatches zero. Reloaded authenticated contact preview exposes Calls/Texts/Change/Ready; no Call/Send/Change/Save action was taken. Nineteen preview RPC POSTs returned HTTP 200. Advisors add no findings; one unused-index INFO resolved. Installed voice caps still block at cap; no current number was at cap. No live call/media/SMS-delivery or activation-turn console check is claimed.
+
+Exact documentation/receipt paths: root and focused `implementation_plan.md`, `WORK_LOG.md`, focused `release-approval.md`, new `production-activation-2026-11-20.md`, and `supabase/ops/sticky_numbers_activate_cg_financial_20261120.sql`. The applied operation is 25,396 bytes/SHA-256 `ba41c860604f745cb5c8be07d33ed9cf7396aac87979e360c33bf6262f07a8a1`; do not replay it. Runtime deployments, main and 386-migration history remain unchanged.
+
+Refresh browser tabs for normal use. Preserve unresolved histories for deliberate review and guard_only for protective rollback. No main merge, secondary project, number/provider change, real communication, schema edit, arbitrary sender reassignment, consent/suppression change or resend was performed. Earlier all-off installation sections below describe their historical checkpoint.
+
+---
+
+## Historical installation records
+
+All older all-off checkpoints below are preserved as history and are superseded only for Chris's agency by its authorized November 20 activation. The other five organizations remain off. These older records do not authorize repeating completed installation or activation operations.
+
+## November 20, 2026 Pacific — primary installation verified; all sticky modes off
+
+Chris approved the managed-role amendment and continuation of the exact primary-only release. The corrected five-migration transaction succeeded on `jncvvsvckxhqgqvkppmj`; history is now 386 records/head `20261120060345`, with the prior 381-record history unchanged. All five recorded source hashes and 55 function/11 table/1 role postimages match. Supplemental role checks confirm the intended postgres membership, no retained private-schema CREATE, and no application-role scope membership or direct helper execution. All six organizations retain voice/SMS off; settings, assignments, enforcement, reconciliation, classifications and internal-alert allowlist remain empty.
+
+The five complete Edge packages are deployed and read back: SMS 62, workflow 51, confirmation worker 27, SMS webhook 48, inbound voice 73; all ACTIVE and `verify_jwt=false`. Every executable local dependency matches the approved source. Inbound bundling omitted only one erased TypeScript type-only dependency, as independently checked. ClearPath remains unchanged at 25.
+
+Primary `agentflow` production deployment `dpl_56mpNPZEL3gNBBAqbHga3Es5Gq7f` is READY at frontend pin `f49e55b770b97155fac46f3e5eeae949ad9f3047`; both `fflagent.com` and `www.fflagent.com` point to it, with the apex redirect preserved. Authenticated contact preview passed, with no application console error and no call/text. The six observed browser-extension metadata errors are unrelated to the app.
+
+Production advisors show zero new ERROR. The six authenticated-definer warnings and eleven private-RLS informational findings match the approved design. Twelve performance warnings enumerate existing PUBLIC policy combinations for the new restricted role; no policy DDL changed. Ten feature indexes are newly unused while the feature is off. Existing findings remain disclosed. Full record: `docs/plans/2026-11-12-sticky-contact-numbers/production-installation-2026-11-20.md`.
+
+Final production checkpoint passed at 18:38:51 UTC (10:38 AM Pacific): exact history/postimages remain intact, all six organizations remain off, all eleven private feature tables are empty, and classification/bound-dispatch counts are zero. Authenticated preview logs show 17 POST and one OPTIONS request to `preview_contact_numbers`, all HTTP 200; the installed client uses this read-only RPC directly, not an Edge preview request. Production verification is complete; publish this documentation and the durable closeout. Preserve all original exclusions: no main merge, secondary-project work, seeding, activation, number/provider changes, or real calls/texts. Do not reinstall or replay the successful transaction. Pilot preparation and activation remain separate work requiring exact approval.
+
+## November 20, 2026 Pacific — approved managed-role installation resume
+
+Chris explicitly approved the three-statement role correction and resumption of the previously approved primary-only installation. Use the frozen amended installer SHA-256 `1d2d1a4d0a7872f6bc1e5c37e940fd37e8f4758c1ced56cda8df24017a9175b9` (191,807 bytes), five complete Edge packages, and frontend pin `f49e55b770b97155fac46f3e5eeae949ad9f3047`. Supabase target is `jncvvsvckxhqgqvkppmj`; Vercel is only `agentflow` / `fflagent.com`.
+
+Exact documentation files to touch: root `implementation_plan.md`; focused `docs/plans/2026-11-12-sticky-contact-numbers/implementation_plan.md`, `release-approval.md`, new `production-installation-2026-11-20.md`; `WORK_LOG.md`. Record raw receipts and parsed summaries in the current operation directory and a durable closeout. No runtime source edits are planned.
+
+Execute the documented ordered release: verify frozen payload hashes and current main/PR/primary domains; compare six database function preimages and six complete Edge preimages; capture migration-history digest, workload and security/performance/health advisors; run the approved five-migration transaction once with its 3s lock and 60s statement guards; require exact five history records, 55 function/11 table/1 role postimages, supplemental role permission checks, all modes off and no seed rows; compare advisor deltas. Then deploy and re-fetch each of the five pinned complete Edge packages in packet order. Deploy the exact approved frontend commit only to the primary, verify READY/source/domains and read-only behavior, and document the outcome.
+
+On ambiguous transport, inspect current state before retrying. Retain all original exclusions: no main merge, secondary inspection/change, seeding, activation, number/provider setting changes, or real calls/texts. Existing user authorization covers this entire sequence; do not ask again for a step already approved.
+
+
+## November 19, 2026 Pacific — managed-production role correction after atomic rollback
+
+Additional exact verification/documentation paths: `scripts/sticky-numbers/managed-role-rehearsal.mjs` (new reproducible local-only production-role test), and `AGENT_RULES.md` (one managed-role rehearsal invariant). The release source manifest will include this test helper; no existing frontend or Edge source changes.
+
+The approved installation was attempted once and rolled back on SQLSTATE 42501 at the first migration's ownership transfer. Production `postgres` is NOSUPERUSER/CREATEROLE/BYPASSRLS; the earlier isolated rehearsal used a superuser and missed the role SET and target-schema CREATE prerequisites. Readback confirms 381 migrations, head `20261113152433`, no sticky objects or role, and zero deployments. Do not retry the previous installer.
+
+Isolated correction scope: amend only the never-applied foundation migration `supabase/migrations/20261114003115_sticky_contact_numbers_foundation.sql`, adding the existing production-project pattern `GRANT agentflow_affinity_scope TO postgres` plus temporary `GRANT CREATE ON SCHEMA private TO agentflow_affinity_scope` immediately around the ownership transfer, then revoke schema CREATE. This grants no scope membership to an application role and preserves the restricted owner's NOLOGIN/NOBYPASSRLS and authenticated RLS inheritance. Persistent installer membership also permits the existing postgres-owned wrappers to invoke the sealed helper and future migrations to manage it; it matches the existing commission operator/writer migrations. Four later migration sources, all frontend/Edge runtime source and pinned frontend remain unchanged.
+
+Before any revised production attempt: reproduce the old failure with actual non-superuser postgres in isolated PostgreSQL17; test the complete revised five-migration installer and 66 native groups under that role; assert exact owner/function/table ACL postimages, role membership direction/options, no client membership, no final schema CREATE, all modes off and atomic rollback. Save a reproducible managed-role rehearsal and the new manifest/installer hashes. Update only the root/focused plans, WORK_LOG, focused release-approval/verification/ACCEPTANCE_TRACKER/candidate-manifest and production-installation record; add the managed-role test helper to the focused verification tools if required. Preserve the original approved artifact and failed-attempt evidence.
+
+The production grant and revised installer are not covered by the previous frozen-hash approval. Finish the concrete correction and verification, then request approval only for this amendment. Previously approved primary frontend/Edge targets, no main merge, no secondary project, no seeding/activation/communications remain unchanged.
+
+## November 19, 2026 Pacific — approved primary production installation
+
+Chris explicitly approved the exact November 19 release packet: five migrations on `jncvvsvckxhqgqvkppmj`, the five frozen complete Edge packages, and frontend source `f49e55b770b97155fac46f3e5eeae949ad9f3047` on primary `agentflow` / `fflagent.com`. All sticky modes stay off. Main merge, secondary project changes, seeding, activation, number/provider changes, and real communications remain outside approval.
+
+Exact executable payload: `install.sql` SHA-256 `8fc2e2f9822829e55496570d0c1ade708a969e3937e4de73f153ad0bbcf35bfc`; corrected postimages SHA-256 `663c58170e02358f2dd82c8bd39460b2fc88674aad11961703e567528f504814`. Source and packages are frozen; no implementation edits or new migrations are planned.
+
+Documentation files for this release: this root plan; focused `implementation_plan.md`, `release-approval.md`, new `production-installation-2026-11-19.md`; `WORK_LOG.md`. Scratch evidence and a durable installation closeout record the exact approval, preflight, API receipts, readbacks, advisor deltas, hashes and final source/domain identities.
+
+Execution: fresh repository/primary/domain, six DB preimage, migration-history, six complete Edge package and activity checks; capture security/performance/health advisors; execute the approved five-migration transaction once with retained 3s lock/60s statement limits; read back exact history/source hashes and 55-function/11-table/1-role metadata with zero settings/identity seeds; compare production advisors; deploy and retrieve each of the five complete Edge packages in approved order; deploy pinned frontend only to primary; verify READY/source/domain and read-only behavior; retain modes off and write newest-first Work Log. On ambiguous transport, read state before any retry. Stop on material drift or unsuccessful guard without changing the approved payload.
+
+## November 19, 2026 Pacific — primary-only release follow-up and permission correction
+
+CLI-generated migration path: `supabase/migrations/20261120060345_sticky_contact_numbers_edit_permissions.sql` (Supabase CLI 3.2.0; local file creation only).
+
+Chris instructed continuation of Sticky Contact Numbers on `agentflow` (`prj_vUIiwhdXPw4H9uxRZ1zTf28KIXbc`, `fflagent.com`) only. The secondary Vercel project is out of scope and is not a release gate. Existing isolated implementation and draft-PR publication authority covers this correction; production installation, deployment, merge, seeding and activation remain separately held.
+
+Baseline: PR #531 `dd3c9c418360a5977cb481902c4ee1a2b3d24be5`, main `2129fa8b195cee77ad75f614abe655facfad2725`, all 11 hosted workflows green. Current production has no sticky migrations; the six function preimages and all five full live Edge preimages match. All 22 active agency numbers are registered and selected; retain that newer setup. The canonical served frontend contains only the expected Supabase host and its public anon credential.
+
+Concrete defect: `change_contact_number` checks row visibility/ownership but omits `has_contacts_permission('contacts.<type>.edit')`. Its shared-endpoint helper discards contact type. A NULL reason also bypasses its SQL length predicate. Correct these server boundaries without changing ordinary sending, previews, telephony, contact RLS or number registration.
+
+Exact planned files: this root plan; `docs/plans/2026-11-12-sticky-contact-numbers/implementation_plan.md`; new `docs/plans/2026-11-12-sticky-contact-numbers/permission-hardening.md`; `WORK_LOG.md`; one narrow invariant in `AGENT_RULES.md`; a new CLI-generated `supabase/migrations/*_sticky_contact_numbers_edit_permissions.sql` (record the generated path before writing SQL); `scripts/sticky-numbers/database-tests.mjs`; focused `release-approval.md`, `verification.md`, `ACCEPTANCE_TRACKER.md`, and `candidate-manifest.json`. Release installation/postimage artifacts will be regenerated outside the repository with a reproducible scoped generator if needed; any additional committed generator path must be recorded before editing. Preserve all existing four migration bytes and all Edge/frontend sources.
+
+Steps: generate the empty migration with `supabase migration new`; require the exact type-specific edit permission on the addressed contact and every same-phone contact while preserving ownership/hierarchy, real-actor and org checks; reject NULL/blank/out-of-range reasons and invalid channels; add actual authenticated-role negative/positive cases for leads/clients/recruits, mixed-type shared endpoints, Team Leader downline and Admin; prove the old candidate fails the new cases and the correction passes; run the existing native sticky suite plus exact package installation/history/postimage rehearsal; run `npx tsc --noEmit`, syntax/scoped lint on touched tests and the actual app TypeScript comparison as applicable. No production mocks, grants widening or remote SQL writes.
+
+Verification environment: disposable PostgreSQL 17 on loopback, synthetic fixtures, no provider traffic or production credentials; install repository dependencies with the existing lockfile. Retain original CI evidence and regenerate only affected release hashes. Update the existing draft PR with the tested correction and primary-only release scope, never main. A later approved frontend release can target the primary project directly by exact Git SHA, avoiding a main-merge event.
+
+
+Validation complete: old-candidate regression checks fail on the two confirmed defects; corrected66/66native groups, seven atomic release cases and zero-new-error advisor delta pass. Only two function definition hashes change; all owners/grants/security metadata remain exact. Full details: `permission-hardening.md` and updated `release-approval.md`. Primary-only publication uses the existing draftPR531; production remains held.
+
+## November 14, 2026 Pacific — approved review publication
+
+Chris approved the three exact preview pauses and one draft PR. Saved and reloaded: Preview Branch Tracking OFF on both agentflow Vercel projects; Supabase Automatic branching OFF, Deploy to production remains OFF, Supabase changes-only ON and branch limit3 retained. No credentials, production mappings, existing branches or protection settings changed. Main remains2129fa8; all78 frozen source files match. Publish only prereq/sticky-numbers-baseline-20261113, open one draft PR, inspect isolated CI. Production installation/merge/deployment, preview restoration, activation and real communication remain held. Documentation changes only: root/focused plans, WORK_LOG and focused release approval/publication record; source and migrations remain frozen.
+
+## November 14, 2026 UTC — release preflight (read-only production)
+
+Authorization: Chris said Proceed to the read-only release checks. No publication, production mutation, configuration change, pilot or communication is authorized.
+
+Exact editable paths: root implementation_plan.md; WORK_LOG.md; docs/plans/2026-11-12-sticky-contact-numbers/implementation_plan.md; release-approval.md and new release-preflight.md in that same folder; evidence/release-preflight/*; the existing delivered approval Markdown replacement and a separate recoverable preflight evidence archive. Executable source, migrations, frozen package and source candidate remain unchanged.
+
+Commands/actions: git status --short; git fetch origin main; git rev-parse HEAD origin/main; read current docs/workflows; GitHub GET open PRs/files/check-runs/workflows; Supabase SELECT-only captured catalog queries, migration history, relation sizes/activity/cron metadata; retrieve six live Edge packages; Vercel GET project/deployment/environment metadata; permitted read-only authenticated browser fallback if connector lacks fields. Compare complete normalized captures and all frozen source hashes locally; git diff --check; local doc-only checkpoint and archive checksum/CRC checks. Do not rerun feature tests absent code changes.
+
+Complete:85/45/381 catalog/history matches; six complete Edge matches;78 source hashes; dashboard publication settings identified. Exact results and proposed three-switch/draft-PR authorization are in release-preflight.md. No settings/publication or production execution occurred. Secondary runtime configuration, quiet window/security review and production/pilot approvals remain gates.
+
+## November 14 — Sticky Contact Numbers candidate complete (publication/release held)
+
+Chris authorized bounded prerequisite reconstruction and Phases 1–5 in this session. Current main/base is `2129fa8b195cee77ad75f614abe655facfad2725`. Production remains read-only and publication remains HELD (no push/PR/preview/merge/deploy/activation/provider changes or real communication). Exact files, commands, progress, evidence and remaining gates: [focused plan](docs/plans/2026-11-12-sticky-contact-numbers/implementation_plan.md). Preserve all prior task sections below. Claude's reported local `d070707` was not recovered; prerequisites were reconstructed and the verified feature source is `a57ea11168fff51156b8d624b4966c10869d8dcd`. Phases 1–5, native/Edge/browser/concurrency/scale verification and the exact release packet are complete locally; production remains unchanged.
+
 ## November 12 — approved bounded request budgets
 
 Chris approved proceeding with the proposed 40-second cap after clarifying that the scale case represents one agency, not all agencies combined. The scope is exactly three new readers: `get_scoped_commission_overview`, `get_scoped_commission_installments`, and `get_scoped_commission_policy_list`. `get_scoped_commission_breakdown` remains at 20 seconds. Existing My APIs, helpers, role/database limits and security rules remain unchanged. Broader multi-agency concurrency work is deferred and has not been verified. This is implementation approval only; production release remains separately gated.

@@ -53,6 +53,11 @@ Deno.serve(async (req) => {
     return json({ error: "Missing Supabase configuration" }, 500);
   }
 
+  // Only the organization trigger and authenticated admin retry call this worker.
+  if (req.headers.get("Authorization") !== `Bearer ${serviceRoleKey}`) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+
   let body: { organization_id?: string };
   try {
     body = await req.json();

@@ -3,6 +3,7 @@
 // can be reviewed in real email clients. Super-admin only; recipients are
 // hardcoded — this endpoint must never be usable for production user flows.
 
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@3.2.0";
@@ -35,7 +36,7 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
-serve(async (req: Request) => {
+serve(withCommunicationsAgreement(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -137,4 +138,4 @@ serve(async (req: Request) => {
     console.error("[send-email-previews] Unexpected error:", error);
     return jsonResponse({ success: false, error: "Internal server error" }, 500);
   }
-});
+}));

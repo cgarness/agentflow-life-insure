@@ -1,3 +1,4 @@
+import { authorizeContactCall, numberError, previewContactNumbers, type ContactNumberType } from "@/lib/number-affinity";
 import { checkDNC } from "@/utils/dncCheck";
 import { toE164Plus } from "@/utils/phoneUtils";
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/twilio-voice";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { ContactCallerRoutingContext, type ContactCallerRouting } from "@/contexts/ContactCallerRoutingContext";
 import { toast } from "sonner";
 import { isVoiceSdkInboundDirection } from "@/lib/voiceSdkNotificationBranch";
 import { normalizePhoneNumber } from "@/utils/phoneUtils";
@@ -137,6 +139,9 @@ interface OrphanCall {
 
 /** Options for makeCall — pass contact/campaign metadata for single-point call record creation. */
 export interface MakeCallOptions {
+  oneCallNumberId?: string;
+  /** Contact-local FROM shown before this action; a changed server binding must refuse. */
+  expectedCallerNumber?: string;
   /** Original page action must still own its user/org/campaign/contact after every preflight await. */
   isAttemptCurrent?: () => boolean;
   contactId?: string | null;
@@ -155,6 +160,7 @@ export interface MakeCallOptions {
 /** Optional campaign-level override for `getSmartCallerId` (falls back to org Phone Settings). */
 export type SmartCallerIdOptions = {
   localPresenceEnabled?: boolean;
+  contactType?: ContactNumberType;
 };
 
 export interface TwilioContextValue {
@@ -262,7 +268,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDialSessionRingOverride(seconds);
   }, []);
   /** Org default from `phone_settings.api_secret` JSON (`local_presence_enabled`). */
-  const [orgLocalPresenceEnabled, setOrgLocalPresenceEnabled] = useState(true);
+  const [localPresenceSetting, setLocalPresenceSetting] = useState<{ org: string; enabled: boolean } | null>(null);
   const [selectedCallerNumber, setSelectedCallerNumber] = useState<string>(() => {
     return typeof window !== "undefined" ? localStorage.getItem("voice_manual_caller_id") || "" : "";
   });
@@ -452,10 +458,13 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const profile = realProfile;
   const organizationId = (profile as { organization_id?: string | null })?.organization_id;
   const authUserId = user?.id ?? profile?.id ?? null;
+  const orgLocalPresenceEnabled = localPresenceSetting && localPresenceSetting.org === organizationId
+    ? localPresenceSetting.enabled : true;
 
   // Fetch available numbers for the organization
   useEffect(() => {
     if (!profile || !organizationId) return;
+    let cancelled = false;
     
     supabase
       .from("phone_numbers")
@@ -465,7 +474,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       .eq("organization_id", organizationId)
       .in("status", ["active", "Active"])
       .then(({ data }) => {
-        if (data) {
+        if (!cancelled && data) {
           setAvailableNumbers(data);
           // Default caller number must be an automatic-eligible Agency number (Pass 2):
           // never default to a Personal number or an over-cap number.
@@ -475,6 +484,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setDefaultCallerNumber(defaultNum);
         }
       });
+    return () => { cancelled = true; };
   }, [organizationId, profile?.id]);
 
   // Automatic outbound caller-ID pool (Pass 2): ONLY shared Agency numbers
@@ -484,14 +494,19 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // If a campaign group has no eligible Agency number, the pool is left EMPTY and the call is
   // blocked at makeCall — we never silently fall back to the full org pool.
   const [callerIdCampaignGroupId, setCallerIdCampaignGroupId] = useState<string | null>(null);
-  const [callerIdPool, setCallerIdPool] = useState<any[]>([]);
+  const [loadedPool, setLoadedPool] = useState<{ org: string; group: string | null; rows: CallerIdPhoneRow[] } | null>(null);
+  const callerIdPool = useMemo(() => loadedPool?.org === organizationId && loadedPool?.group === callerIdCampaignGroupId
+    ? loadedPool.rows : [], [loadedPool, organizationId, callerIdCampaignGroupId]);
 
   useEffect(() => {
     if (!organizationId) {
-      setCallerIdPool([]);
+      setLoadedPool(null);
       return;
     }
     let cancelled = false;
+    const setCallerIdPool = (rows: CallerIdPhoneRow[]) => {
+      if (!cancelled) setLoadedPool({ org: organizationId, group: callerIdCampaignGroupId, rows });
+    };
 
     const poolSelect =
       "*";
@@ -513,7 +528,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     void (async () => {
       if (!callerIdCampaignGroupId) {
         const rows = await fetchOrgPool();
-        if (!cancelled) setCallerIdPool(rows);
+        setCallerIdPool(rows);
         return;
       }
 
@@ -528,7 +543,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           "[caller-id] number_group_members fetch failed — blocking automatic pool (no org fallback):",
           membersErr.message,
         );
-        if (!cancelled) setCallerIdPool([]);
+        setCallerIdPool([]);
         return;
       }
       const ids = (members || []).map((m: { phone_number_id: string }) => m.phone_number_id);
@@ -536,13 +551,14 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         console.warn(
           "[caller-id] Campaign number group is empty — blocking automatic pool (no org fallback).",
         );
-        if (!cancelled) setCallerIdPool([]);
+        setCallerIdPool([]);
         return;
       }
       const { data, error } = await supabase
         .from("phone_numbers")
         .select(poolSelect)
         .in("id", ids)
+        .eq("organization_id", organizationId)
         .in("status", ["active", "Active"])
         .eq("assignment_type", "agency");
       if (error) {
@@ -550,17 +566,17 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           "[caller-id] group Agency pool fetch failed — blocking automatic pool (no org fallback):",
           error.message,
         );
-        if (!cancelled) setCallerIdPool([]);
+        setCallerIdPool([]);
         return;
       }
       if (!data || data.length === 0) {
         console.warn(
           "[caller-id] Campaign number group has no eligible Agency numbers — blocking automatic pool (no org fallback).",
         );
-        if (!cancelled) setCallerIdPool([]);
+        setCallerIdPool([]);
         return;
       }
-      if (!cancelled) setCallerIdPool(data);
+      setCallerIdPool(data);
     })();
 
     return () => {
@@ -571,22 +587,50 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Fetch global phone settings (ring timeout, etc.)
   useEffect(() => {
     if (!organizationId) return;
+    let cancelled = false;
     supabase
       .from("phone_settings")
       .select("ring_timeout, api_secret")
       .eq("organization_id", organizationId)
       .maybeSingle()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (cancelled) return;
         const rt = data?.ring_timeout;
         setPhoneBaselineRing(typeof rt === "number" && !Number.isNaN(rt) && rt > 0 ? rt : 25);
+        if (error) { setLocalPresenceSetting(null); return; }
         try {
           const flags = data?.api_secret ? JSON.parse(String(data.api_secret)) : {};
-          setOrgLocalPresenceEnabled(flags.local_presence_enabled !== false);
+          setLocalPresenceSetting({ org: organizationId, enabled: flags.local_presence_enabled !== false });
         } catch {
-          setOrgLocalPresenceEnabled(true);
+          setLocalPresenceSetting({ org: organizationId, enabled: true });
         }
       });
+    return () => { cancelled = true; };
   }, [organizationId, profile?.id]);
+
+  const contactCallerRouting = useMemo<ContactCallerRouting>(() => ({
+    getContactCallerRole(numberId, number) {
+      if (!organizationId || !authUserId) return null;
+      const row = availableNumbers.find(n => n.organization_id === organizationId && n.id === numberId && n.phone_number === number);
+      if (!row || !isManualCallerIdAllowed(row, authUserId)) return null;
+      return row.assignment_type === "personal" || row.assignment_type === "agency" ? row.assignment_type : null;
+    },
+    async resolveContactLocalCaller(phone, eligibleNumbers) {
+      if (!phone || !authUserId || !organizationId || localPresenceSetting?.org !== organizationId) return "";
+      const ready = new Set(eligibleNumbers);
+      const poolNumbers = new Set(filterAutomaticCallerIdPool(callerIdPool).map(row => row.phone_number));
+      // availableNumbers includes the operator's latest usage increment. The campaign pool
+      // and the contact's channel readiness can each impose a tighter limit than that list.
+      const phones = filterAutomaticCallerIdPool(availableNumbers.filter(row =>
+        row.organization_id === organizationId && row.assignment_type === "agency" &&
+        ready.has(row.phone_number) && poolNumbers.has(row.phone_number)));
+      return selectOutboundCallerId({
+        destinationPhone: phone, contactId: null, phones, localPresenceEnabled: localPresenceSetting.enabled,
+        defaultFallback: "", didLastUsedAt: didLastUsedAtRef.current, now: Date.now(),
+        stickyMinDurationSec: CALLER_ID_STICKY_MIN_DURATION_SEC,
+      }, { queryStickyCaller: async () => null, getStateByAreaCode });
+    },
+  }), [organizationId, authUserId, availableNumbers, callerIdPool, localPresenceSetting]);
 
   // R5: the divergent name-only resolver effect (resolve_inbound_caller_display_name) is removed
   // from the runtime path. Inbound identity now flows from the canonical webhook-written row via
@@ -1621,15 +1665,30 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const numberModesRef = useRef<{ org: string; expires: number; guarded: boolean } | null>(null);
   const getSmartCallerId = useCallback(
     async (
       contactPhone: string,
       contactId?: string | null,
       opts?: SmartCallerIdOptions,
     ): Promise<string> => {
-      const stamp = (e164: string) => {
-        if (e164) didLastUsedAtRef.current.set(e164, Date.now());
-      };
+      // Preview/selection is pure; usage is stamped only after device.connect().
+      let modes = numberModesRef.current;
+      if (!modes || modes.org !== organizationId || modes.expires < Date.now()) {
+        const result = await supabase.rpc("contact_number_modes");
+        if (result.error || !result.data || typeof result.data !== "object" || Array.isArray(result.data) || !("voice" in result.data)) throw numberError(result.error);
+        modes = { org: organizationId ?? "", expires: Date.now() + 15000, guarded: result.data.voice === "enforced" || result.data.voice === "guard_only" };
+        numberModesRef.current = modes;
+      }
+
+      if (modes.guarded && contactId && opts?.contactType) {
+        const view = await previewContactNumbers(contactId, opts.contactType);
+        const explicitPersonal = availableNumbers.find(n => n.phone_number === selectedCallerNumber && n.assignment_type === "personal" && n.assigned_to === authUserId);
+        if (!explicitPersonal && (view.voice.state !== "unassigned" || view.history === "needs_review" || view.sms.state === "established")) {
+          if (view.voice.readiness !== "ready" || view.voice.state === "needs_review" || view.history === "needs_review") throw new Error("This contact’s calling number needs review.");
+          return view.voice.number ?? "";
+        }
+      }
 
       // Manual override is honored ONLY if the user is still allowed to use that number
       // (Agency, or their own Personal). A stale/ineligible voice_manual_caller_id is cleared
@@ -1641,7 +1700,6 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           authUserId,
         );
         if (manualRow) {
-          stamp(selectedCallerNumber);
           return selectedCallerNumber;
         }
         console.warn("[caller-id] Clearing ineligible manual caller ID:", selectedCallerNumber);
@@ -1674,15 +1732,15 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           stickyMinDurationSec: CALLER_ID_STICKY_MIN_DURATION_SEC,
         },
         {
-          queryStickyCaller: queryStickyOutboundCaller,
+          queryStickyCaller: modes.guarded ? async () => null : queryStickyOutboundCaller,
           getStateByAreaCode,
         },
       );
 
-      stamp(chosen);
       return chosen;
     },
     [
+      organizationId,
       selectedCallerNumber,
       availableNumbers,
       authUserId,
@@ -2294,7 +2352,19 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // localStorage, stale UI state, and future UI bugs. On failure: no call row, no Twilio
       // call — the throw is caught below, which resets state and releases isDialingRef cleanly.
       const groupActive = callerIdCampaignGroupId != null;
-      const callerIdUsed = callerNumber || (groupActive ? "" : defaultCallerNumber);
+      let callerIdUsed = callerNumber || (groupActive ? "" : defaultCallerNumber);
+      const attemptId = crypto.randomUUID();
+      const callContactType = opts?.contactType || (opts?.campaignId ? "lead" : null);
+      const explicitPersonal = selectedCallerNumber === callerIdUsed ? availableNumbers.find(n => n.phone_number === callerIdUsed && n.assignment_type === "personal" && n.assigned_to === authUserId) : undefined;
+      const bound = await authorizeContactCall({ attemptId, contactId: isValidUUID(opts?.contactId) ? opts!.contactId! : null,
+        type: callContactType, phone: toE164(destinationNumber), candidate: callerIdUsed,
+        campaignId: opts?.campaignId, memberId: opts?.campaignLeadId, overrideId: opts?.oneCallNumberId ?? explicitPersonal?.id });
+      assertAttemptCurrent();
+      if (bound.enabled && bound.number) callerIdUsed = bound.number;
+      if (opts?.expectedCallerNumber !== undefined &&
+        (!normalizePhoneNumber(opts.expectedCallerNumber) || normalizePhoneNumber(callerIdUsed) !== normalizePhoneNumber(opts.expectedCallerNumber))) {
+        throw new Error("The FROM number changed. Review it before calling.");
+      }
       const callerIdBlockMsg =
         "No eligible outbound caller ID is available for this campaign. Check Phone Number settings.";
       if (!callerIdUsed) {
@@ -2340,7 +2410,6 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       callStateRef.current = "dialing";
       setCallState("dialing");
       // A deliberate attempt owns one client UUID; an ambiguous insert response resolves this same row.
-      const attemptId = crypto.randomUUID();
       attemptedCallId = attemptId;
       // ── SINGLE CALL RECORD CREATION ──
       let { data: callRecord, error: callError } = await (supabase as any)
@@ -2360,7 +2429,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // itself is fixed upstream at the contact-model boundary; this is the last guard.
           contact_name: sanitizeContactName(opts?.contactName) || null,
           contact_phone: destination,
-          contact_type: opts?.contactType || null,
+          contact_type: callContactType,
           status: 'ringing',
           direction: 'outbound',
           caller_id_used: callerIdUsed,
@@ -2412,6 +2481,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         orgId: organizationId as string,
       });
 
+      didLastUsedAtRef.current.set(callerIdUsed, Date.now());
       wireTwilioCall(call);
 
       void supabase
@@ -2465,7 +2535,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         mediaStreamRef.current = null;
       }
     }
-  }, [status, defaultCallerNumber, callerIdCampaignGroupId, availableNumbers, callerIdPool, authUserId, attachRemoteAudio, organizationId, profile?.id, wireTwilioCall]);
+  }, [status, selectedCallerNumber, defaultCallerNumber, callerIdCampaignGroupId, availableNumbers, callerIdPool, authUserId, attachRemoteAudio, organizationId, profile?.id, wireTwilioCall]);
 
 
   // Network resilience: Auto-reconnect if internet blips
@@ -2568,7 +2638,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         enableIncomingCallAlerts,
       }}
     >
-      {children}
+      <ContactCallerRoutingContext.Provider value={contactCallerRouting}>{children}</ContactCallerRoutingContext.Provider>
     </TwilioVoiceReactContext.Provider>
   );
 };

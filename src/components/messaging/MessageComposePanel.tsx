@@ -12,15 +12,18 @@ export interface MessageComposePanelProps {
   onOpenTemplates: () => void;
   onSendMessage: () => void;
   sendDisabled?: boolean;
+  blockedReason?: string | null;
   sendLoading?: boolean;
   className?: string;
+  smsOnly?: boolean;
 }
 
 /** Shared SMS/email composer: compact at rest, grows with text, bounded by the viewport. */
 export function MessageComposePanel({
   channel, onChannelChange, messageText, onMessageChange, subjectText, onSubjectChange,
-  onOpenTemplates, onSendMessage, sendDisabled, sendLoading, className,
+  onOpenTemplates, onSendMessage, sendDisabled: disabledByCaller, blockedReason, sendLoading, className, smsOnly = false,
 }: MessageComposePanelProps) {
+  const sendDisabled = !!blockedReason || disabledByCaller;
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -76,9 +79,10 @@ export function MessageComposePanel({
           </button>
         </div>
       </div>
+      {blockedReason && <p className="px-3 pt-2 text-xs text-muted-foreground sm:px-4" role="status">{blockedReason}</p>}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t px-3 py-3 sm:px-4">
         <div className="flex w-fit shrink-0 rounded-lg bg-muted p-0.5">
-          {(["sms", "email"] as const).map((tab) => (
+          {(smsOnly ? ["sms"] as const : ["sms", "email"] as const).map((tab) => (
             <button
               key={tab}
               type="button"

@@ -3420,6 +3420,7 @@ export type Database = {
           callback_scheduler: boolean
           campaign_action: string
           color: string
+          affinity_class: string
           counts_as_contacted: boolean
           created_at: string
           dnc_auto_add: boolean
@@ -3444,6 +3445,7 @@ export type Database = {
           callback_scheduler?: boolean
           campaign_action?: string
           color?: string
+          affinity_class?: string
           counts_as_contacted?: boolean
           created_at?: string
           dnc_auto_add?: boolean
@@ -3468,6 +3470,7 @@ export type Database = {
           callback_scheduler?: boolean
           campaign_action?: string
           color?: string
+          affinity_class?: string
           counts_as_contacted?: boolean
           created_at?: string
           dnc_auto_add?: boolean
@@ -5150,12 +5153,14 @@ export type Database = {
       }
       tasks: {
         Row: {
+          all_day: boolean
           assigned_to: string
+          automation_run_id: string | null
           completed_at: string | null
           contact_id: string
           contact_type: string
           created_at: string
-          created_by: string
+          created_by: string | null
           due_date: string
           id: string
           notes: string | null
@@ -5164,12 +5169,14 @@ export type Database = {
           title: string
         }
         Insert: {
+          all_day?: boolean
           assigned_to: string
+          automation_run_id?: string | null
           completed_at?: string | null
           contact_id: string
           contact_type: string
           created_at?: string
-          created_by: string
+          created_by?: string | null
           due_date: string
           id?: string
           notes?: string | null
@@ -5178,12 +5185,14 @@ export type Database = {
           title: string
         }
         Update: {
+          all_day?: boolean
           assigned_to?: string
+          automation_run_id?: string | null
           completed_at?: string | null
           contact_id?: string
           contact_type?: string
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           due_date?: string
           id?: string
           notes?: string | null
@@ -5881,6 +5890,10 @@ export type Database = {
       }
       workflows: {
         Row: {
+          automation_graph: Json | null
+          automation_draft_name: string | null
+          automation_version_id: string | null
+          automation_revision: number
           created_at: string
           created_by: string | null
           description: string | null
@@ -5894,6 +5907,10 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          automation_graph?: Json | null
+          automation_draft_name?: string | null
+          automation_version_id?: string | null
+          automation_revision?: number
           created_at?: string
           created_by?: string | null
           description?: string | null
@@ -5907,6 +5924,10 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          automation_graph?: Json | null
+          automation_draft_name?: string | null
+          automation_version_id?: string | null
+          automation_revision?: number
           created_at?: string
           created_by?: string | null
           description?: string | null
@@ -5948,6 +5969,45 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      automation_access: { Args: { p_workflow_id?: string }; Returns: Json }
+      automation_channel_options: { Args: { p_search?: string; p_offset?: number; p_sender_id?: string; p_template_id?: string; p_type?: string }; Returns: Json }
+      automation_campaign_options: { Args: { p_after?: string; p_selected?: string }; Returns: Json }
+      automation_sources: { Args: { p_after?: string }; Returns: Json }
+      automation_list: { Args: { p_offset?: number; p_campaign_id?: string | null }; Returns: Json }
+      save_automation_draft: { Args: { p_workflow_id: string; p_name: string; p_graph: Json; p_expected_revision: number; p_session_revision: number }; Returns: Json }
+      validate_automation_draft: { Args: { p_workflow_id: string }; Returns: Json }
+      automation_overlap: { Args: { p_workflow_id: string }; Returns: Json }
+      publish_automation: { Args: { p_expected_controls: Json; p_workflow_id: string; p_expected_revision: number; p_session_revision: number }; Returns: Json }
+      automation_lifecycle: { Args: { p_workflow_id: string; p_operation: string; p_session_revision: number }; Returns: undefined }
+      automation_folder: { Args: { p_operation: string; p_folder_id: string | null; p_values: Json; p_session_revision: number }; Returns: Json }
+      automation_stop_run: { Args: { p_run: string; p_session_revision: number }; Returns: undefined }
+      automation_activity: { Args: { p_session_revision: number; p_viewer_id: string; p_workflow?: string | null; p_contact?: string | null; p_type?: string | null; p_before_at?: string | null; p_before_run?: string | null }; Returns: Json }
+      automation_disposition_options: { Args: Record<PropertyKey, never>; Returns: Json }
+      automation_saved_messages: { Args: { p_type: string; p_search?: string; p_offset?: number }; Returns: Json }
+      automation_sms_requirements: { Args: { p_workflow_id: string }; Returns: Json }
+      inbound_callback_queue: { Args: Record<PropertyKey, never>; Returns: Json }
+      claim_inbound_callback: { Args: { p_callback: string }; Returns: Json }
+      release_inbound_callback: { Args: { p_callback: string }; Returns: Json }
+      complete_inbound_callback: { Args: { p_callback: string }; Returns: Json }
+      confirm_policy_issuance: { Args: { p_request_id: string; p_policy_id: string; p_issued_on: string }; Returns: Json }
+      get_policy_issuance: { Args: { p_client_id: string }; Returns: Json }
+      policy_issuance_available: { Args: Record<PropertyKey, never>; Returns: boolean }
+      get_my_communications_agreement: { Args: Record<PropertyKey, never>; Returns: Json }
+      accept_communications_agreement: {
+        Args: { p_version: string; p_expected_actor: string; p_expected_organization: string }
+        Returns: Json
+      }
+      automation_session_context: { Args: Record<PropertyKey, never>; Returns: Json }
+      automation_session_transition: { Args: { p_expected_revision: number; p_target_id: string | null }; Returns: Json }
+      contact_number_modes: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_contact_communication_channels: { Args: { p_org: string; p_contact: string; p_type: string }; Returns: Json }
+      record_contact_communication_opt_out: { Args: { p_org: string; p_contact: string; p_type: string; p_channel: string }; Returns: undefined }
+      preview_contact_numbers: { Args: { p_contact: string; p_type: string; p_campaign?: string | null }; Returns: Json }
+      contact_number_options: { Args: { p_contact: string; p_type: string }; Returns: Json }
+      change_contact_number: { Args: { p_contact: string; p_type: string; p_channel: string; p_number: string | null; p_generation: number; p_reason: string }; Returns: Json }
+      recover_contact_numbers: { Args: { p_contact: string; p_type: string }; Returns: boolean }
+      authorize_contact_call: { Args: { p_call: string; p_contact: string | null; p_type: string | null; p_phone: string; p_candidate: string; p_campaign?: string | null; p_member?: string | null; p_override?: string | null; p_unsaved?: boolean }; Returns: Json }
+
       clear_dashboard_attention_item: {
         Args: {
           p_expected_occurrence_at: string

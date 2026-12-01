@@ -1,3 +1,4 @@
+import { communicationsAgreementDenial } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { decodeToken, encodeToken, refreshGoogleAccessToken } from "../_shared/google-token.ts";
 
@@ -144,6 +145,8 @@ Deno.serve(async (req) => {
       });
       const { data: { user } } = await authClient.auth.getUser();
       if (!user) return json({ error: "Unauthorized" }, 401);
+      const denied = await communicationsAgreementDenial(req, corsHeaders);
+      if (denied) return denied;
       userIdFilter = user.id;
     } else if (cronSecret) {
       if (!requiredCronSecret || cronSecret !== requiredCronSecret) {

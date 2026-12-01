@@ -1,3 +1,5 @@
+import { authorizeLegacyMessage, WorkflowRecipientOptOut } from "./communications.ts";
+import { affinityGuard, isGuarded } from "../_shared/sms/affinity.ts";
 import { dispatch } from "../_shared/sms/dispatch.ts";
 import { policy, checked } from "../_shared/sms/consent.ts";
 import { contactScope, selectedSender } from "../_shared/sms/scope.ts";
@@ -137,7 +139,7 @@ Deno.serve(async (req) => {
         started_at: new Date().toISOString(),
       });
 
-      const contact = await loadContact(supabase, execution.contact_type, execution.contact_id);
+      const contact = await loadContact(supabase, execution.organization_id, execution.contact_type, execution.contact_id);
       const evalResult = evaluateCondition(node.config, contact);
 
       await supabase
@@ -161,7 +163,7 @@ Deno.serve(async (req) => {
         started_at: new Date().toISOString(),
       });
 
-      const contact = await loadContact(supabase, execution.contact_type, execution.contact_id);
+      const contact = await loadContact(supabase, execution.organization_id, execution.contact_type, execution.contact_id);
       const actionResult = await executeAction({
         supabase,
         execution,
@@ -313,11 +315,12 @@ async function failExecution(
 
 async function loadContact(
   supabase: SupabaseClient,
+  organizationId: string,
   contactType: "lead" | "client" | "recruit",
   contactId: string,
 ): Promise<Record<string, unknown> | null> {
   const table = contactType === "lead" ? "leads" : contactType === "client" ? "clients" : "recruits";
-  const { data, error } = await supabase.from(table).select("*").eq("id", contactId).maybeSingle();
+  const { data, error } = await supabase.from(table).select("*").eq("organization_id", organizationId).eq("id", contactId).maybeSingle();
   if (error) {
     console.error(`${FN} loadContact error:`, error.message);
     return null;
@@ -411,7 +414,7 @@ async function executeAction(args: {
       case "send_sms":
         return await actionSendSms({ supabase, execution, cfg, contact, nodeId: node.id });
       case "send_email":
-        return await actionSendEmail({ supabase, execution, cfg, contact });
+        return await actionSendEmail({ supabase, execution, cfg, contact, nodeId: node.id });
       case "update_stage":
         return await actionUpdateStage({ supabase, execution, cfg });
       case "add_tag":
@@ -438,6 +441,9 @@ async function executeAction(args: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof WorkflowRecipientOptOut || (err instanceof SmsError && err.code === "SMS_SUPPRESSED")) {
+      return { status: "skipped", output: { reason: msg } };
+    }
     console.error(`${FN} action ${node.action_type} threw:`, msg);
     return { status: "failed", output: { error: msg }, error: msg };
   }
@@ -458,9 +464,12 @@ async function actionSendSms(args: {
     return { status: "failed", output: { reason: "Contact has no phone" }, error: "Contact has no phone" };
   }
 
+  await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "sms", phone, "check");
+  const sticky = isGuarded((await affinityGuard(supabase, execution.organization_id)).sms);
   const smsPolicy = await policy(supabase, execution.organization_id);
+  if (sticky && !smsPolicy?.enforced) throw new SmsError("SMS_POLICY", "Agency texting needs review.");
   if (smsPolicy?.enforced) {
-    const current = checked(await supabase.from("workflow_executions").select("created_at").eq("id",execution.id).eq("organization_id",execution.organization_id).single());
+    const current = checked(await supabase.from("workflow_executions").select("created_at").eq("id",execution.id).eq("organization_id",execution.organization_id).maybeSingle());
     if (!current || !contact || contact.organization_id !== execution.organization_id || !smsPolicy.active_from || Date.parse(current.created_at) < Date.parse(smsPolicy.active_from)) throw new SmsError("WORKFLOW_REVIEW", "Review and re-enroll this workflow after SMS activation.");
   }
   const bodyOverride = typeof cfg.body === "string" ? cfg.body : typeof cfg.body_override === "string" ? cfg.body_override : "";
@@ -481,7 +490,18 @@ async function actionSendSms(args: {
   }
 
   if (smsPolicy?.enforced) {
-    const result = await dispatch(supabase, {org:execution.organization_id,key:`workflow:${execution.id}:${args.nodeId}`,to:phone,from:await selectedSender(supabase,smsPolicy),body,verifyRecipient:async()=>{await contactScope(supabase,execution.organization_id,execution.contact_id,execution.contact_type,phone);},purpose:cfg.purpose,contactId:execution.contact_id,contactType:execution.contact_type});
+    const result = await dispatch(supabase, {
+      org: execution.organization_id, key: `workflow:${execution.id}:${args.nodeId}`,
+      to: phone, from: await selectedSender(supabase, smsPolicy), body, purpose: cfg.purpose,
+      contactId: execution.contact_id, contactType: execution.contact_type,
+      verifyRecipient: async () => {
+        await contactScope(supabase, execution.organization_id, execution.contact_id, execution.contact_type, phone);
+      },
+      authorizeHandoff: async () => {
+        await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "sms", phone, "enrolled_sms");
+        return ""; // This route retains its existing provider callback settings.
+      },
+    });
     if (!result) throw new SmsError("SMS_POLICY","Texting policy changed.",503);
     return {status:"completed",output:{...result}};
   }
@@ -501,7 +521,7 @@ async function actionSendSms(args: {
     return { status: "failed", output: { reason: "No active phone number for org" }, error: "No active sender" };
   }
 
-  const registered = await registeredSender(supabase, execution.organization_id, toE164(from));
+  const registered = await registeredSender(supabase, execution.organization_id, toE164(from), undefined, "legacy-direct");
   const creds = registered ? { ok: true as const, creds: registered } : await loadSubaccountCreds(supabase, execution.organization_id);
   if (!creds.ok) {
     return { status: "failed", output: { reason: creds.error, code: creds.code }, error: creds.error };
@@ -515,6 +535,7 @@ async function actionSendSms(args: {
   if (registered) params.set("MessagingServiceSid", registered.messagingServiceSid);
 
   const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(creds.creds.accountSid)}/Messages.json`;
+  await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "sms", to, "legacy_sms");
   const res = await fetch(twilioUrl, {
     method: "POST",
     headers: {
@@ -523,9 +544,16 @@ async function actionSendSms(args: {
     },
     body: params.toString(),
   });
-  const payload = (await res.json().catch(() => ({}))) as { sid?: string; status?: string; message?: string };
+  const payload = (await res.json().catch(() => ({}))) as { sid?: string; status?: string; message?: string; code?: number };
 
   if (!res.ok) {
+    if (payload.code === 21610) {
+      const { error } = await supabase.rpc("sms_record_suppression", {
+        p_org: execution.organization_id, p_phone: to, p_reason: "provider_block", p_source: `workflow:${execution.id}:${args.nodeId}`,
+      });
+      if (error) throw new Error("The provider blocked this recipient. Saving the opt-out needs review.");
+      throw new WorkflowRecipientOptOut("The recipient opted out of text messages.");
+    }
     return {
       status: "failed",
       output: { twilio: payload, http_status: res.status },
@@ -551,6 +579,7 @@ async function actionSendSms(args: {
 
 // --- Email -----------------------------------------------------------------
 async function actionSendEmail(args: {
+  nodeId: string;
   supabase: SupabaseClient;
   execution: ExecutionRow;
   cfg: Record<string, unknown>;
@@ -562,7 +591,7 @@ async function actionSendEmail(args: {
     return { status: "failed", output: { reason: "RESEND_API_KEY not set" }, error: "Email not configured" };
   }
 
-  const to = (contact?.email ?? "") as string;
+  const to = String(contact?.email ?? "").trim().toLowerCase();
   if (!to) {
     return { status: "failed", output: { reason: "Contact has no email" }, error: "Contact has no email" };
   }
@@ -577,6 +606,7 @@ async function actionSendEmail(args: {
     const { data: tpl } = await supabase
       .from("message_templates")
       .select("subject, content")
+      .eq("organization_id", execution.organization_id)
       .eq("id", templateId)
       .maybeSingle();
     if (!subject) subject = (tpl?.subject as string) ?? "";
@@ -591,6 +621,9 @@ async function actionSendEmail(args: {
 
   const fromAddress = Deno.env.get("WORKFLOW_EMAIL_FROM") || "AgentFlow <noreply@fflagent.com>";
 
+  const origin = Deno.env.get("SUPABASE_URL")!.replace(/\/+$/, "");
+  const token = await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "email", to, "email");
+  const unsubscribe = origin + "/functions/v1/automation-provider-receipt?unsubscribe=" + token;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -601,7 +634,9 @@ async function actionSendEmail(args: {
       from: fromAddress,
       to: [to],
       subject,
-      html: body,
+      html: body + `<p><a href="${unsubscribe}">Unsubscribe from agency emails</a></p>`,
+      headers: { "List-Unsubscribe": `<${unsubscribe}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+      tags: [{ name: "legacy_workflow_email", value: token }],
     }),
   });
   const payload = (await res.json().catch(() => ({}))) as { id?: string; message?: string };

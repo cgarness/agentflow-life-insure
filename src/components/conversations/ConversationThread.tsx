@@ -16,6 +16,9 @@ import { isCallsRowInboundDirection } from "@/lib/webrtcInboundCaller";
 import { format } from "date-fns";
 
 interface ConversationThreadProps {
+  numberControl?: React.ReactNode;
+  smsReady?: boolean;
+  channelBlocks?: { sms: string | null; email: string | null };
   contactId: string;
   contactName: string;
   contactType: string;
@@ -92,6 +95,9 @@ const EMPTY_EXPANDED: Record<string, boolean> = {};
 
 const ConversationThread: React.FC<ConversationThreadProps> = ({
   contactId,
+  numberControl,
+  smsReady = true,
+  channelBlocks,
   contactName,
   contactType,
   templateMergeInput = { contact: null },
@@ -327,10 +333,10 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   }, []);
 
   const handleSend = async () => {
-    if (!messageText.trim() || readOnly) return;
+    if (!messageText.trim() || readOnly || channelBlocks?.[channel]) return;
     if (channel === "sms") {
       // Synchronous: the pending bubble renders from this same click, before anything is awaited.
-      if (!onSubmitSms || smsInFlight) return;
+      if (!onSubmitSms || smsInFlight || !smsReady) return;
       const started = onSubmitSms(messageText, {
         sinkId: smsDraft.sinkId,
         clear: () => {
@@ -448,7 +454,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
                 </div>
               )}
               <div className={cn("text-[10px] text-muted-foreground mt-1 px-1", isOutbound ? "text-right" : "text-left")}>
-                {timeStr}
+                {item.automation_message_id ? "Automation · " : ""}{timeStr}
               </div>
             </div>
           </div>
@@ -505,7 +511,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
               )}
             </div>
             <div className={cn("text-[10px] text-muted-foreground mt-1 px-1", isOutbound ? "text-right" : "text-left")}>
-              {timeStr}
+              {item.automation_message_id ? "Automation · " : ""}{timeStr}
             </div>
           </div>
         </div>
@@ -581,6 +587,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
       {/* Composer Area — replaced by a notice, not merely disabled, when read-only. An unmounted
           composer cannot hold a draft that a later re-render could submit. */}
       <div className="p-6 pt-0 shrink-0 bg-background/80 backdrop-blur-sm z-20">
+        {!readOnly && numberControl}
         {readOnly ? (
           <div
             data-testid="thread-readonly-notice"
@@ -591,7 +598,8 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
           </div>
         ) : (
           <MessageComposePanel
-            sendDisabled={!messageText.trim() || (channel === "sms" && (!onSubmitSms || smsInFlight))}
+            blockedReason={channelBlocks?.[channel]}
+            sendDisabled={!messageText.trim() || (channel === "sms" && (!onSubmitSms || smsInFlight || !smsReady))}
             channel={channel}
             onChannelChange={setChannel}
             messageText={messageText}

@@ -10,6 +10,7 @@
 const pw = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 const chromium = pw.chromium ?? pw.default.chromium; // ESM build, or a CommonJS path given by PLAYWRIGHT_MODULE
 import { mkdirSync, writeFileSync } from "node:fs";
+import { acceptedAgreementStatus } from "../communications-agreement/accepted-status.mjs";
 
 const BASE = process.env.DASH_BASE_URL ?? "http://127.0.0.1:5181";
 const OUT = process.argv[2];
@@ -99,6 +100,7 @@ async function route(r) {
   if (p.startsWith("/auth/v1/user")) return json(user);
   if (p.startsWith("/auth/v1/token")) return json({ access_token: JWT, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: exp, user });
   if (p.startsWith("/auth/v1/")) return json({});
+  if (p === "/rest/v1/rpc/get_my_communications_agreement") return json(acceptedAgreementStatus(USER, ORG));
   if (p === "/rest/v1/rpc/get_performance_summary") return json(summary(req.postDataJSON()));
   if (p === "/rest/v1/rpc/set_dashboard_milestone_review") {
     const a = req.postDataJSON();

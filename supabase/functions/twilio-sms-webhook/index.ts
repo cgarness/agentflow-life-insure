@@ -316,7 +316,7 @@ Deno.serve(async (req) => {
     const authToken = scopedToken ?? Deno.env.get("TWILIO_AUTH_TOKEN");
     if (!authToken || !await validateTwilioSignature(req, authToken, params)) return new Response(EMPTY_TWIML, {status:403,headers:twimlHeaders});
     // Critical durable opt-out occurs before contact lookup/history and must be retryable on failure.
-    if (scopedToken) await recordInboundStop(supabase, organizationId, params);
+    await recordInboundStop(supabase, organizationId, params);
 
     // ── Extract fields ──
     const fromNumber = params["From"] ?? "";
@@ -335,6 +335,14 @@ Deno.serve(async (req) => {
       console.warn(`${FN} Missing From or To`);
       return new Response(EMPTY_TWIML, { status: 200, headers: twimlHeaders });
     }
+
+    // Signature and account resolution have already succeeded. Observe before inserting
+    // history so the first ordinary inbound text is not mistaken for unreconciled history.
+    const observed = await supabase.rpc("observe_contact_inbound_sms", {
+      p_org: organizationId, p_from: fromNumber, p_to: toNumber,
+      p_sid: messageSid, p_account: params.AccountSid, p_body: body,
+    });
+    if (observed.error) throw new Error("Inbound number observation requires retry");
 
     // ── Resolve contact (leads → clients → recruits) ──
     let contactId: string | null = null;

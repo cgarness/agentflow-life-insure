@@ -123,7 +123,7 @@ export async function suppress(
   checked(
     await db.rpc("sms_record_suppression", {
       p_org: org,
-      p_phone: phone(recipient),
+      p_phone: recipient, // Canonical E.164 validation also covers legacy international numbers.
       p_reason: reason,
       p_source: sourceId,
     }),

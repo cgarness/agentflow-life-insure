@@ -11,6 +11,8 @@ import {
 } from "@/lib/impersonationProfile";
 import type { StoredImpersonationPointer } from "@/lib/impersonationProfile";
 
+import { useAutomationSession } from "@/hooks/useAutomationSession";
+
 export interface Profile {
   id: string;
   first_name: string;
@@ -54,6 +56,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   isBuildingOrganization: boolean;
+  automationSessionRevision: number | null;
+  automationSignInRequired: boolean;
   impersonatedUser: Profile | null;
   isImpersonating: boolean;
   login: (email: string, password: string) => Promise<SupabaseUser>;
@@ -77,7 +81,8 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 export const useAuth = () => useContext(AuthContext);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+// null is the public/session-only shell. A supplied actor binds CRM bootstrap to its approved identity.
+export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: string | null; signOutSession?: () => Promise<void> }> = ({ children, crmActorId, signOutSession }) => {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [impersonatedUser, setImpersonatedUser] = useState<Profile | null>(null);
@@ -156,6 +161,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [],
   );
   const [session, setSession] = useState<Session | null>(null);
+  const actor = session?.user.id ?? null;
+  const crmActor = crmActorId === undefined || actor === crmActorId ? actor : null;
+  const automation = useAutomationSession(crmActor, crmActor ? session?.access_token : undefined, profile?.is_super_admin === true);
   const [isLoading, setIsLoading] = useState(true);
   const [isBuildingOrganization, setIsBuildingOrganization] = useState(false);
 
@@ -203,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [applyRealProfile]);
 
   const fetchProfile = useCallback(async (userId: string) => {
+    if (crmActorId !== undefined && crmActorId !== userId) return;
     const applyRow = (row: Record<string, unknown>) => {
       if (row.status === "Inactive") {
         console.warn("User account is inactive. Logging out.");
@@ -264,7 +273,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (data) applyRow(data as Record<string, unknown>);
-  }, [applyRealProfile]);
+  }, [applyRealProfile, crmActorId]);
 
   useEffect(() => {
     // Read the stored POINTER only — never an impersonation.
@@ -276,7 +285,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // becomes an impersonation in the effect below, after the REAL database-backed profile has
     // loaded and proven `is_super_admin`, after the pointer has proven it was parked by THIS
     // operator, and after the target has been re-fetched from the server.
-    setPendingImpersonation(readStoredImpersonationTarget());
+    if (crmActorId !== null) setPendingImpersonation(readStoredImpersonationTarget());
 
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
@@ -341,7 +350,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => subscription.unsubscribe();
-  }, [fetchProfile, adoptSessionIdentity]);
+  }, [fetchProfile, adoptSessionIdentity, crmActorId]);
+
+  // Re-read the target through the normal tenant-scoped profile lookup after a server mode change.
+  useEffect(() => {
+    const ctx = automation.context;
+    if (!ctx || ctx.actor_id !== sessionUserIdRef.current) return;
+    if (!ctx.target_id) {
+      setPendingImpersonation(null);
+      setImpersonatedUser(null);
+    } else if (ctx.target_id !== impersonatedUser?.id) {
+      setPendingImpersonation({ ownerProfileId: ctx.actor_id, targetProfileId: ctx.target_id });
+    }
+  }, [automation.context, impersonatedUser?.id]);
 
   // ── Impersonation authority ───────────────────────────────────────────────────────────────────
   //
@@ -364,6 +385,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // profile. A demotion or an organization move therefore cannot be outlived by stale storage.
   useEffect(() => {
     if (!pendingImpersonation) return;
+    if (!automation.legacy && (!automation.context || automation.context.target_id !== pendingImpersonation.targetProfileId)) return;
     // Wait for the real profile; `null` here means "not loaded yet", not "not authorized".
     if (!profile) return;
 
@@ -467,7 +489,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     })();
 
     return () => { cancelled = true; };
-  }, [pendingImpersonation, profile]);
+  }, [pendingImpersonation, profile, automation.legacy, automation.context]);
 
   /**
    * A live impersonation is revoked when the TRUSTED REAL PROFILE STATE refreshes to a row that no
@@ -607,7 +629,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     // Inbound Calling v2 (§6.2): one keepalive write closes this tab's phone registration while the
     // access token is still valid; other tabs unregister on SIGNED_OUT and any straggler expires in 3 min.
-    flushPhonePresenceOnLogout();
+    if (!signOutSession) flushPhonePresenceOnLogout();
     sessionUserIdRef.current = null;
     // Supersede every in-flight activation and restore, and invalidate any bootstrap `getSession()`
     // still in flight so its (pre-logout) answer cannot resurrect the session that just ended.
@@ -620,9 +642,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingImpersonation(null);
     clearStoredImpersonation();
 
+    // Revoke the outer session synchronously too, even if the remote sign-out fails.
+    if (signOutSession) return signOutSession();
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
-  }, [applyRealProfile]);
+  }, [applyRealProfile, signOutSession]);
 
   const resetPassword = useCallback(async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -771,23 +795,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return refuse("the target is the signed-in account itself.");
     }
 
+    if (!await automation.transition(resolved.id)) return refuse("the server declined the session transition.");
+    if (authorityGenRef.current !== genAtStart || sessionUserIdRef.current !== sessionAtStart) return false;
     setImpersonatedUser(resolved);
     // Persisted only AFTER the server row validated, and only the two identifiers. Role and
     // organization are re-derived from the server on reload; the OWNER half records whose intent
     // this is, so no other account that later signs in on this browser can pick it up.
     writeStoredImpersonationTarget(profile.id, resolved.id);
     return true;
-  }, [profile]);
+  }, [profile, automation.transition]);
 
-  const stopImpersonation = useCallback(() => {
+  const stopImpersonation = useCallback(async () => {
     // Newer intent: anything still in flight must not be able to re-establish what this ends.
     authorityGenRef.current += 1;
+    if (!await automation.transition(null)) return;
     setImpersonatedUser(null);
     setPendingImpersonation(null);
     clearStoredImpersonation();
     // Return to Agencies (super-admin) dashboard
     window.location.href = "/super-admin";
-  }, []);
+  }, [automation.transition]);
 
   if (isBuildingOrganization) {
     return (
@@ -803,6 +830,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user, 
       profile: impersonatedUser || profile, 
       realProfile: profile,
+      automationSessionRevision: automation.context?.actor_id === user?.id ? automation.context?.revision ?? null : null,
+      automationSignInRequired: automation.signInRequired,
       impersonatedUser,
       isImpersonating: !!impersonatedUser,
       session, isAuthenticated: !!session, isLoading, isBuildingOrganization,

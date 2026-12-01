@@ -6,6 +6,7 @@
 // Responses are no-store; no credential is ever returned except the short-lived, scope-inspected Picker
 // access token. GOOGLE_SHEETS_ENABLED is read per request: unset → 503 for everything but status/disconnect.
 // =============================================================================
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { readConfig } from "../_shared/googleSheets/config.ts";
 import { DbError } from "../_shared/googleSheets/db.ts";
 import { GoogleApiError, sanitizeError } from "../_shared/googleSheets/errors.ts";
@@ -76,4 +77,7 @@ export async function handle(req: Request): Promise<Response> {
   }
 }
 
-if (import.meta.main) Deno.serve(handle);
+if (import.meta.main) {
+  Deno.serve(withCommunicationsAgreement(handle, (req) =>
+    corsHeaders(req.headers.get("Origin"), readConfig().allowedOrigins)));
+}

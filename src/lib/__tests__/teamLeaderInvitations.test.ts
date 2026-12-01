@@ -9,7 +9,12 @@ const other = '20000000-0000-4000-8000-000000000002';
 const baseProfile = { organization_id: org, role: 'Team Leader', is_super_admin: false };
 const payload = { firstName: 'New', lastName: 'Agent', email: 'agent@example.com', role: 'Agent', licensedStates: [], commissionLevel: '50%' };
 
-function setup(profile: any = baseProfile, invitationPatch: Record<string, unknown> = {}) {
+const compile = (source: string) => ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const agreementCode = compile(readFileSync('supabase/functions/_shared/communicationsAgreement.ts', 'utf8'));
+
+function setup(profile: any = baseProfile, invitationPatch: Record<string, unknown> = {}, accepted = true) {
   const invitation = { id: 'invite-1', email: 'agent@example.com', first_name: 'New', role: 'Agent',
     organization_id: org, status: 'Pending', token: 'test-token', invited_by: leader, upline_id: leader,
     expires_at: new Date(Date.now() + 86400000).toISOString(), ...invitationPatch };
@@ -30,20 +35,34 @@ function setup(profile: any = baseProfile, invitationPatch: Record<string, unkno
   function load(slug: string) {
     let handler: (req: Request) => Promise<Response>;
     const source = readFileSync(`supabase/functions/${slug}/index.ts`, 'utf8');
-    const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const code = compile(source);
+    const env: Record<string, string> = {
+      SUPABASE_URL: 'https://example.supabase.co', SUPABASE_ANON_KEY: 'test-anon',
+      SUPABASE_SERVICE_ROLE_KEY: 'isolated-test-only', RESEND_API_KEY: 'isolated-test-only',
+    };
+    const deno = { env: { get: (key: string) => env[key] } };
+    const agreement = {};
+    const agreementLookup = async (url: URL, options: RequestInit) => {
+      expect(url.href).toBe(env.SUPABASE_URL + '/rest/v1/rpc/get_my_communications_agreement');
+      expect(new Headers(options.headers).get('apikey')).toBe('test-anon');
+      return Response.json({ accepted, actor_id: leader, organization_id: org, version: 'fixture' });
+    };
+    // The handler runs on Deno. jsdom's AbortSignal lacks its timeout factory.
+    new Function('exports', 'Deno', 'fetch', 'AbortSignal', agreementCode)(
+      agreement, deno, agreementLookup, { timeout: () => new AbortController().signal },
+    );
     const require = (name: string) => {
       if (name.includes('/http/server.ts')) return { serve: (fn: typeof handler) => { handler = fn; } };
       if (name.includes('@supabase/supabase-js')) return { createClient: () => client };
       if (name.includes('resend@')) return { Resend: class { emails = { send }; } };
+      if (name.endsWith('/communicationsAgreement.ts')) return agreement;
       if (name.endsWith('/systemEmailAuth.ts')) return emailAuth;
       if (name.endsWith('/systemEmail.ts')) return { resolveSiteUrl: () => 'https://example.com', SYSTEM_EMAIL_FROM: 'test@example.com' };
       if (name.endsWith('/systemEmailTemplates.ts')) return { renderTeamInvitationEmail: () => ({ subject: 'Invitation', html: '<p>Invitation</p>', text: 'Invitation' }) };
       throw new Error(`Unexpected module: ${name}`);
     };
     const module = { exports: {} };
-    new Function('require', 'module', 'exports', 'Deno', code)(require, module, module.exports, {
-      env: { get: (key: string) => ({ SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'isolated-test-only', RESEND_API_KEY: 'isolated-test-only' })[key] },
-    });
+    new Function('require', 'module', 'exports', 'Deno', code)(require, module, module.exports, deno);
     return async (body: any, authorized = true) => {
       const res = await handler!(new Request('https://example.com', { method: 'POST', headers: {
         'Content-Type': 'application/json', ...(authorized ? { Authorization: 'Bearer test-jwt' } : {}),
@@ -53,6 +72,14 @@ function setup(profile: any = baseProfile, invitationPatch: Record<string, unkno
   }
   return { load, inserted, send, getUser, selected };
 }
+
+it.each(['invite-user', 'send-invite-email'])('blocks %s before sending when the caller has not accepted', async slug => {
+  const s = setup(baseProfile, {}, false);
+  expect((await s.load(slug)(payload)).status).toBe(403);
+  expect(s.getUser).not.toHaveBeenCalled();
+  expect(s.send).not.toHaveBeenCalled();
+  expect(s.inserted).toHaveLength(0);
+});
 
 describe('Team Leader initial invitations (actual handler)', () => {
   it('allows Agent invitation and derives org/upline server-side', async () => {

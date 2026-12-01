@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { z } from "https://deno.land/x/zod@v3.23.8/mod.ts";
 import { loadOutboundTwilioCreds } from "../_shared/twilioOutboundCreds.ts";
 import {
@@ -56,7 +57,7 @@ const BodySchema = z.object({
   tts_model: z.enum(["inworld-tts-1", "inworld-tts-2"]).optional(),
 });
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: aiTestingCorsHeaders });
   if (req.method !== "POST") return aiTestingJson({ success: false, error: "Method not allowed" }, 405);
 
@@ -287,4 +288,4 @@ Deno.serve(async (req) => {
     callSid,
     stack,
   });
-});
+}));

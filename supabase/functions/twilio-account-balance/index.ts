@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createTwilioBalanceHandler } from "./logic.ts";
 
@@ -34,4 +35,4 @@ const handler = createTwilioBalanceHandler({
   logger: console,
 });
 
-Deno.serve(handler);
+Deno.serve(withCommunicationsAgreement(handler));

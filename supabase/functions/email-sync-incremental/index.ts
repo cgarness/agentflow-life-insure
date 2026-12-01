@@ -7,8 +7,8 @@
 //   - Loads every connected Google inbox across all orgs.
 //   - Refreshes the access token if needed; on invalid_grant marks the
 //     connection needs_reconnect and skips it.
-//   - Bootstrap (no cursor): fetches the last 7 days of messages, then stores
-//     the current Gmail historyId for the next delta pass.
+//   - Bootstrap (no cursor): captures a history anchor, then reads up to 200
+//     messages from the last seven days. Later arrivals replay in the next delta.
 //   - Delta (cursor present): pulls users.history.list?startHistoryId=…
 //     and processes only messageAdded entries.
 //   - Inserts each new message into public.contact_emails with idempotent
@@ -265,13 +265,14 @@ const matchContactId = async (
 ): Promise<string | null> => {
   const tables: Array<"leads" | "clients" | "recruits"> = ["leads", "clients", "recruits"];
   for (const table of tables) {
-    const { data } = await admin
+    const { data, error } = await admin
       .from(table)
       .select("id")
       .eq("organization_id", organizationId)
       .ilike("email", fromEmail)
       .limit(1)
       .maybeSingle();
+    if (error) throw new Error("Contact lookup failed: " + error.message);
     if (data?.id) return data.id as string;
   }
   return null;
@@ -311,7 +312,15 @@ const collectBootstrapMessageIds = async (
 ): Promise<{ ids: string[]; latestHistoryId: string | null }> => {
   const ids: string[] = [];
   let pageToken: string | null = null;
-  let latestHistoryId: string | null = null;
+  // Snapshot before listing. A message that arrives during any page or write
+  // must still be visible to history.list on the next pass.
+  const profileRes = await gmailFetch("/users/me/profile", accessToken);
+  if (!profileRes.ok) throw new Error(`Gmail profile failed (${profileRes.status})`);
+  const profile = await profileRes.json();
+  if (typeof profile?.historyId !== "string" || !/^\d+$/.test(profile.historyId)) {
+    throw new Error("Gmail profile returned no usable history ID");
+  }
+  const latestHistoryId = profile.historyId;
 
   do {
     const params = new URLSearchParams({
@@ -331,11 +340,6 @@ const collectBootstrapMessageIds = async (
     }
     pageToken = payload.nextPageToken && ids.length < BOOTSTRAP_MAX_MESSAGES ? payload.nextPageToken : null;
   } while (pageToken);
-
-  // Anchor cursor at the current mailbox historyId.
-  const profileRes = await gmailFetch("/users/me/profile", accessToken);
-  const profile = await profileRes.json();
-  if (profileRes.ok && profile?.historyId) latestHistoryId = String(profile.historyId);
 
   return { ids, latestHistoryId };
 };
@@ -366,7 +370,10 @@ const collectDeltaMessageIds = async (
       throw new Error(`Gmail history.list failed (${res.status}): ${payload?.error?.message || JSON.stringify(payload)}`);
     }
 
-    if (payload?.historyId) latestHistoryId = String(payload.historyId);
+    if (typeof payload?.historyId !== "string" || !/^\d+$/.test(payload.historyId)) {
+      throw new Error("Gmail history.list returned no usable history ID");
+    }
+    latestHistoryId = payload.historyId;
 
     for (const entry of payload.history ?? []) {
       for (const added of entry.messagesAdded ?? []) {
@@ -382,12 +389,11 @@ const collectDeltaMessageIds = async (
 
 const fetchMessage = async (accessToken: string, messageId: string): Promise<GmailMessage | null> => {
   const res = await gmailFetch(`/users/me/messages/${encodeURIComponent(messageId)}?format=full`, accessToken);
+  // A message can disappear after the history page was read.
+  if (res.status === 404 || res.status === 410) return null;
+  if (!res.ok) throw new Error(`Gmail messages.get failed (${res.status})`);
   const payload = await res.json();
-  if (!res.ok) {
-    // Skip this message but don't kill the batch.
-    console.warn(`messages.get ${messageId} failed (${res.status}): ${payload?.error?.message || ""}`);
-    return null;
-  }
+  if (payload?.id !== messageId || !payload.payload) throw new Error("Incomplete Gmail message response");
   return payload as GmailMessage;
 };
 
@@ -427,6 +433,9 @@ const processConnection = async (
   let messageIds: string[] = [];
   let latestHistoryId: string | null = null;
 
+  // A successful fetch covers this observation time. Fetching messages can
+  // take longer, and later arrivals belong to the next history pass.
+  const observedAt = new Date().toISOString();
   if (cursor?.cursor_value) {
     const delta = await collectDeltaMessageIds(accessToken, cursor.cursor_value);
     if (delta.needsBootstrap) {
@@ -511,10 +520,7 @@ const processConnection = async (
       )
       .select("id");
 
-    if (insertError) {
-      summary.errors.push(`insert ${message.id}: ${insertError.message}`);
-      continue;
-    }
+    if (insertError) throw new Error(`Contact email insert failed: ${insertError.message}`);
 
     const wasNewInsert = Array.isArray(upserted) && upserted.length > 0;
     if (wasNewInsert) {
@@ -538,26 +544,26 @@ const processConnection = async (
     }
   }
 
-  if (latestHistoryId) {
-    const { error: cursorError } = await admin
-      .from("email_sync_cursors")
-      .upsert(
-        {
-          organization_id: connection.organization_id,
-          connection_id: connection.id,
-          provider: "google",
-          cursor_value: latestHistoryId,
-          cursor_updated_at: new Date().toISOString(),
-        },
-        { onConflict: "connection_id" },
-      );
-    if (cursorError) summary.errors.push(`cursor ${connection.id}: ${cursorError.message}`);
-  }
+  if (!latestHistoryId) throw new Error("Gmail history checkpoint unavailable");
+  const checkpoints = admin.from("email_sync_cursors");
+  const next = { cursor_value: latestHistoryId, cursor_updated_at: observedAt };
+  // Only advance the cursor this scan started from. Overlapping cron calls
+  // must not replace a newer cursor or attest to a scan they did not commit.
+  const write = cursor
+    ? checkpoints.update(next).eq("organization_id", connection.organization_id)
+      .eq("connection_id", connection.id).eq("cursor_value", cursor.cursor_value)
+    : checkpoints.upsert({ ...next, organization_id: connection.organization_id, connection_id: connection.id, provider: "google" },
+      { onConflict: "connection_id", ignoreDuplicates: true });
+  const { data: saved, error: cursorError } = await write.select("connection_id").maybeSingle();
+  if (cursorError) throw new Error("Could not save Gmail checkpoint: " + cursorError.message);
+  if (!saved) return;
 
-  await admin
+  const { error: syncError } = await admin
     .from("user_email_connections")
-    .update({ last_sync_at: new Date().toISOString(), last_error: null })
-    .eq("id", connection.id);
+    .update({ last_sync_at: observedAt, last_error: null })
+    .eq("organization_id", connection.organization_id).eq("id", connection.id).eq("status", "connected")
+    .or(`last_sync_at.is.null,last_sync_at.lte.${observedAt}`);
+  if (syncError) throw new Error("Could not record the Gmail sync time: " + syncError.message);
 };
 
 Deno.serve(async (req) => {

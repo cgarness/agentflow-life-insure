@@ -6,6 +6,7 @@
 // shared template as the initial send (invite-user), so the two paths cannot
 // diverge.
 
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@3.2.0";
@@ -45,7 +46,7 @@ interface InvitationRow {
   expires_at: string | null;
 }
 
-serve(async (req: Request) => {
+serve(withCommunicationsAgreement(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -198,4 +199,4 @@ serve(async (req: Request) => {
     console.error("send-invite-email error:", error);
     return jsonResponse(500, { success: false, error: "Internal server error" });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import {
   authorize,
   credentials,
@@ -46,4 +47,4 @@ export function createNumberSearchHandler(
   };
 }
 
-if (import.meta.main) Deno.serve(createNumberSearchHandler());
+if (import.meta.main) Deno.serve(withCommunicationsAgreement(createNumberSearchHandler()));

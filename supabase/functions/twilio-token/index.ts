@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -81,7 +82,7 @@ function generateIdentity(userId: string): string {
   return `agent_${prefix}_${suffix}`;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -263,4 +264,4 @@ Deno.serve(async (req) => {
     console.error("[twilio-token] Fatal error:", error instanceof Error ? error.message : "unknown");
     return json({ error: "Internal server error" }, 500);
   }
-});
+}));

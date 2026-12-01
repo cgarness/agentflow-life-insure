@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { z } from "https://deno.land/x/zod@v3.23.8/mod.ts";
 import { SUPER_ADMIN_EMAIL, MAX_CHECKS_PER_NUMBER_PER_UTC_DAY } from "./constants.ts";
@@ -85,7 +86,7 @@ function buildCarrierPanel(
   return out;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
@@ -396,4 +397,4 @@ Deno.serve(async (req) => {
     console.error("[twilio-reputation-check] unhandled", e);
     return jsonResponse({ error: "Internal error", detail: msg.slice(0, 800) }, 500);
   }
-});
+}));

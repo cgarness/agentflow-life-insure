@@ -23,6 +23,7 @@ import React from "react";
 import { act, render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { emailSupabaseApi } from "@/lib/supabase-email";
 import { formatInTimeZone } from "date-fns-tz";
 
 const { ORG, USER, CAMP, CL, LEAD, CLIENT, STAGE } = vi.hoisted(() => ({
@@ -55,6 +56,8 @@ const h = vi.hoisted(() => ({
   tableData: {} as Record<string, unknown[]>,
   /** Server Policies Sold for the agent-local Sold Date (get_trusted_today_dialer_stats_v2). */
   trustedPolicies: 0,
+  contactDnc: false,
+  emailOptOut: false,
   campaignType: "Personal",
   fetchAppointments: vi.fn(async (_opts?: { silent?: boolean }) => {}),
   toast: Object.assign(vi.fn(), {
@@ -109,6 +112,9 @@ vi.mock("@/integrations/supabase/client", () => ({
       h.events.push(`rpc:${name}`);
       if (name === "get_trusted_today_dialer_stats_v2") return Promise.resolve({data:[{calls_made:0,contacted_calls:0,total_talk_seconds:0,policies_sold:h.trustedPolicies,session_duration_seconds:0,closed_session_duration_seconds:0,active_session_id:null,active_session_started_at:null,
         policy_date_basis:"sold_date",policy_sale_date:args.p_sale_date}],error:null});
+      if (name === "get_contact_communication_channels") return Promise.resolve({
+        data: { email: h.emailOptOut ? "email_opt_out" : null, sms: h.contactDnc ? "dnc" : null, call: h.contactDnc ? "dnc" : null }, error: null,
+      });
       if (name === "check_dialer_dnc") return Promise.resolve({data:{blocked:false,match:null},error:null});
       if (name === "save_disposition_with_booking") {
         if (h.advancePending) return h.advancePending;
@@ -268,7 +274,7 @@ beforeEach(() => {
   stable.twilio.status="ready"; stable.twilio.makeCall.mockReset().mockResolvedValue(null);
   h.failAppointmentWhen = null; h.refreshMode = "resolve"; calendar.v = null;
   h.failCallWrite = false; h.emptyQueue = false; h.renewal = "owned";
-  h.tableData = {}; h.trustedPolicies = 0;
+  h.tableData = {}; h.trustedPolicies = 0; h.contactDnc = false; h.emailOptOut = false;
   stable.twilio.makeCall.mockClear();
   calendar.addAppointment.mockClear(); h.fetchAppointments.mockClear(); api.saveAppointmentSpy.mockClear();
   for (const k of ["error", "success", "loading", "dismiss", "info"] as const) h.toast[k].mockClear();
@@ -742,6 +748,47 @@ describe("P0 real Dialer page actions", () => {
     fireEvent.click(screen.getByRole("button",{name:"Skip"}));
     expect(screen.getByLabelText("Callback time")).toHaveValue("2:00 PM");
     expect(screen.getByText("Jane Probe")).toBeInTheDocument();
+  });
+  it("shows the agency DNC reason and never starts a call to a blocked contact", async () => {
+    h.contactDnc = true;
+    await mountOnLead();
+    await screen.findByText("This number is on the agency Do Not Call list.");
+    const call = screen.getByRole("button", { name: /^Call$/ });
+    expect(call).toBeDisabled();
+    fireEvent.click(call);
+    expect(stable.twilio.makeCall).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("honors the email opt-out (%s) from the dialer composer", async optedOut => {
+    h.emailOptOut = optedOut;
+    const connections = vi.spyOn(emailSupabaseApi, "getMyConnections").mockResolvedValue([{
+      id: CLIENT, provider: "google", provider_account_email: "agent@example.invalid",
+      provider_account_name: null, status: "connected", last_sync_at: null, last_error: null,
+      created_at: "", updated_at: "",
+    }]);
+    const send = vi.spyOn(emailSupabaseApi, "sendContactEmail").mockResolvedValue({ success: true });
+    try {
+      await mountOnLead();
+      fireEvent.click(screen.getByRole("button", { name: /^email$/i }));
+      fireEvent.change(screen.getByLabelText("Email subject"), { target: { value: "Your appointment" } });
+      fireEvent.change(screen.getByLabelText("Email message"), { target: { value: "Friday at 2 PM" } });
+      const sendButton = screen.getByTitle("Send Email");
+      if (optedOut) {
+        await screen.findByText("Email is blocked for this address.");
+        expect(sendButton).toBeDisabled();
+        fireEvent.click(sendButton);
+        expect(send).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() => expect(sendButton).toBeEnabled());
+        fireEvent.click(sendButton);
+        await waitFor(() => expect(send).toHaveBeenCalledWith({
+          contact_id: LEAD, contact_type: "lead", to_email: LEAD_ROW.email, connection_id: CLIENT,
+          subject: "Your appointment", body_text: "Friday at 2 PM",
+        }));
+      }
+    } finally {
+      connections.mockRestore();
+      send.mockRestore();
+    }
   });
   it("rapid Call clicks share one preflight and never write optimistic call telemetry", async () => {
     let resolve!: (v:unknown)=>void;h.sessionPending=new Promise(r=>{resolve=r;});

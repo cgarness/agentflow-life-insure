@@ -1,3 +1,5 @@
+import { manualGmailMessage } from "./message.ts";
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { decodeToken, encodeToken, refreshGoogleAccessToken } from "../_shared/google-token.ts";
@@ -7,14 +9,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-function toBase64Url(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-serve(async (req: Request) => {
+serve(withCommunicationsAgreement(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -66,50 +61,25 @@ serve(async (req: Request) => {
       });
     }
 
-    const contactType = typeof payload?.contact_type === "string" ? payload.contact_type.trim() : "";
-    let contactTable = "leads";
-    
-    if (contactType === "client") {
-      contactTable = "clients";
-    } else if (contactType === "recruit") {
-      contactTable = "recruits";
-    } else if (!contactType) {
-      const leadCheck = await admin.from("leads").select("id").eq("id", contactId).maybeSingle();
-      if (leadCheck.data) {
-        contactTable = "leads";
-      } else {
-        const clientCheck = await admin.from("clients").select("id").eq("id", contactId).maybeSingle();
-        if (clientCheck.data) {
-          contactTable = "clients";
-        } else {
-          const recruitCheck = await admin.from("recruits").select("id").eq("id", contactId).maybeSingle();
-          if (recruitCheck.data) {
-            contactTable = "recruits";
-          } else {
-            return new Response(JSON.stringify({ success: false, error: "Contact not found." }), { status: 400, headers });
-          }
-        }
+    // Only one envelope recipient is authorized. Headers must stay on a single line.
+    if (!/^[^\s@<>,;:]+@[^\s@<>,;:]+$/.test(toEmail) || /[\r\n]/.test(subject) || payload?.view_as === true) {
+      return new Response(JSON.stringify({ success: false, error: "Select a single contact email and valid subject." }), { status: 400, headers });
+    }
+    const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: authHeader } }, auth: { persistSession: false },
+    });
+    let contactType = typeof payload?.contact_type === "string" ? payload.contact_type.trim() : "";
+    if (!contactType) {
+      // Older callers omit the contact type. Resolve their contact under the actual user's RLS.
+      for (const [type, table] of [["lead", "leads"], ["client", "clients"], ["recruit", "recruits"]]) {
+        const { data, error } = await caller.from(table).select("id").eq("id", contactId)
+          .eq("organization_id", profile.organization_id).maybeSingle();
+        if (error) throw new Error("Could not verify contact access.");
+        if (data) { contactType = type; break; }
       }
     }
-
-    const { data: contact, error: contactError } = await admin
-      .from(contactTable)
-      .select("organization_id")
-      .eq("id", contactId)
-      .maybeSingle();
-
-    if (contactError || !contact) {
-      return new Response(JSON.stringify({ success: false, error: "Contact not found." }), { status: 400, headers });
-    }
-
-    if (contact.organization_id !== profile.organization_id) {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: "This contact does not belong to your organization.",
-        }),
-        { status: 400, headers }
-      );
+    if (!["lead", "client", "recruit"].includes(contactType)) {
+      return new Response(JSON.stringify({ success: false, error: "Contact unavailable." }), { status: 403, headers });
     }
 
     const requestedConnectionId = typeof payload?.connection_id === "string" ? payload.connection_id.trim() : "";
@@ -185,22 +155,34 @@ serve(async (req: Request) => {
 
         if (!accessToken) throw new Error("No Google access token available");
 
-        const rawMessage = [
-          `From: ${fromEmail}`,
-          `To: ${toEmail}`,
-          `Subject: ${subject}`,
-          "Content-Type: text/plain; charset=UTF-8",
-          "",
-          bodyText,
-        ].join("\r\n");
+        const permission = await caller.rpc("authorize_contact_email_send", {
+          p_org: profile.organization_id, p_contact: contactId, p_type: contactType, p_destination: toEmail,
+        });
+        if (permission.error || permission.data !== true) {
+          return new Response(JSON.stringify({ success: false, error: "Email is unavailable for this contact. Refresh their contact preferences." }), {
+            status: permission.error ? 503 : 403, headers,
+          });
+        }
 
+        const preference = await admin.rpc("prepare_manual_email_unsubscribe", {
+          p_org: profile.organization_id, p_actor: user.id, p_contact: contactId,
+          p_type: contactType, p_destination: toEmail,
+        });
+        if (preference.error || !preference.data) {
+          return new Response(JSON.stringify({ success: false, error: "Email is unavailable for this contact. Refresh their contact preferences." }), {
+            status: preference.error ? 503 : 403, headers,
+          });
+        }
+        const raw = manualGmailMessage({
+          id: externalMessageId, from: fromEmail, to: toEmail, subject, body: bodyText,
+        }, Deno.env.get("SUPABASE_URL")!, preference.data);
         const sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ raw: toBase64Url(rawMessage) }),
+          body: JSON.stringify({ raw }),
         });
         const sendJson = await sendRes.json();
         if (!sendRes.ok) {
@@ -295,4 +277,4 @@ serve(async (req: Request) => {
     const message = err instanceof Error ? err.message : "Unknown error";
     return new Response(JSON.stringify({ success: false, error: message }), { status: 500, headers });
   }
-});
+}));

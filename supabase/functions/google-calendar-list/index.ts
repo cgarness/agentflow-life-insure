@@ -1,3 +1,4 @@
+import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { decodeToken, encodeToken, refreshGoogleAccessToken } from "../_shared/google-token.ts";
 
@@ -59,7 +60,7 @@ const ensureFreshAccessToken = async (
   return refreshed.accessToken;
 };
 
-Deno.serve(async (req) => {
+Deno.serve(withCommunicationsAgreement(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -118,4 +119,4 @@ Deno.serve(async (req) => {
   }));
 
   return json({ calendars });
-});
+}));
