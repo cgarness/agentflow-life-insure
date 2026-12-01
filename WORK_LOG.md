@@ -1,5 +1,7 @@
 ## December 1, 2026 — Sheets and CSV field mapping prepared for draft review
 
+Draft PR #545's first repository-wide frontend comparison identified a missing expected entry in the strict custom-field message test. Added the unavailable-name guidance to the expected catalog. All 86 tests across the message, Sheets creation and CSV creation suites passed, as did root TypeScript, changed-test ESLint and the whitespace check. The CSV suite emitted React `act` warnings. Application code and the underlying field data were unchanged by this follow-up.
+
 Sheets displays authorized saved field UUIDs after the logical representative changes. Refresh, preview, and unrelated saves retain the selected target and ignored columns. The CSV and Sheets forms explain ownership, reuse, name conflicts, and authorized sharing. New mappings distinguish a beneficiary name from the contact’s Full Name. Contact Details retains its exact-key projection.
 
 The local receipt covers 344 focused Vitest cases, 122 desktop/mobile browser assertions, 16 Deno mapping tests, and the isolated SQL/RLS, PostgREST, review/sync, and push suites. Root TypeScript and whitespace checks passed. The explicit app-project typecheck matched all 78 base diagnostics. Changed-file ESLint reported zero errors and one inherited warning. Production details and recovery evidence are held privately. No frontend merge or release.
