@@ -77,4 +77,3 @@ Before edits, record exact-base root/app TypeScript and relevant regression test
 Browser verification uses real contact components with isolated synthetic data. Check desktop light/dark, picker/confirmation narrow width, no icon/caption/Change in details, ordinary assigned FROM, temporary call and SMS payload equality, confirmation never sends, cancel, permanent success/failure, stale choice, unreadiness, split assignment, pending/uncertain SMS identity and contact/phone/actor changes. The pre-existing whole-contact mobile clipping is tracked separately; do not claim it fixed.
 
 Independent review checks call selection leakage, exact sender handoff and stale asynchronous ownership. No real calls/texts. Run Supabase advisors only if backend changes occur (none planned). Finish implementation/verification/docs and publish exact changes to draft PR with expected-head protection; production frontend approval is requested only after a concrete reviewed pin exists.
-
