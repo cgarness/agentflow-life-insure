@@ -50,7 +50,7 @@ export function useGoogleSheets() {
   });
 
   const context = useQuery({
-    queryKey: [...key, "context"],
+    queryKey: [...key, "context", realProfile?.role ?? null, realProfile?.is_super_admin === true],
     enabled: ready && status.data?.eligible === true && status.data?.connection?.status === "connected",
     queryFn: () => sheetsApi<SheetsContext>("context"),
     staleTime: 60_000,

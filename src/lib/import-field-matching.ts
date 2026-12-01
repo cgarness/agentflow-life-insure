@@ -130,9 +130,13 @@ export function normalizeFieldName(raw: string): string {
   return raw.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/** These JSON keys have dedicated writers in the Lead import path. */
+export function isReservedImportCustomFieldName(name: string): boolean {
+  return ["full name", "tags", "additional_policies", "__agentflow"].includes(normalizeFieldName(name));
+}
+
 /**
- * Built-in field detection — byte-for-byte the original `fuzzyMatch` algorithm.
- * Moved here unmodified so existing auto-detection behaviour is provably unchanged.
+ * Exact built-in names and aliases take precedence over partial matches.
  */
 function matchBuiltInField(csvHeader: string): AgentFlowField | null {
   const h = csvHeader.toLowerCase().trim().replace(/[^a-z0-9]/g, " ");
@@ -153,7 +157,8 @@ function matchBuiltInField(csvHeader: string): AgentFlowField | null {
   for (const [field, variations] of Object.entries(FIELD_VARIATIONS)) {
     if (
       variations.some((v) => {
-        if (v.length <= 2) return h === v; // Don't partial match short codes like "st"
+        // A compound name (e.g. "Beneficiary Name") can identify someone other than the lead.
+        if (v.length <= 2 || v === "name") return false; // Exact aliases were handled above.
         return h.startsWith(v) || h.endsWith(v) || (h.includes(v) && v.length > 4);
       })
     ) {
@@ -344,7 +349,7 @@ export function classifyRequestedFieldName(
 /**
  * Auto-detects the field for a CSV header.
  *
- * Order: built-in detection first (unchanged behaviour), then custom fields by normalized
+ * Order: built-in detection first, then custom fields by normalized
  * exact name. Returns `null` — leaving the column unmapped for the user to choose — when
  * nothing matches or when the match is ambiguous.
  */

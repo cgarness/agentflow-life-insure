@@ -1,3 +1,11 @@
+## December 1, 2026 — Sheets and CSV field mapping prepared for draft review
+
+Sheets displays authorized saved field UUIDs after the logical representative changes. Refresh, preview, and unrelated saves retain the selected target and ignored columns. The CSV and Sheets forms explain ownership, reuse, name conflicts, and authorized sharing. New mappings distinguish a beneficiary name from the contact’s Full Name. Contact Details retains its exact-key projection.
+
+The local receipt covers 344 focused Vitest cases, 122 desktop/mobile browser assertions, 16 Deno mapping tests, and the isolated SQL/RLS, PostgREST, review/sync, and push suites. Root TypeScript and whitespace checks passed. The explicit app-project typecheck matched all 78 base diagnostics. Changed-file ESLint reported zero errors and one inherited warning. Production details and recovery evidence are held privately. No frontend merge or release.
+
+The nine authorized conversions were still pending home-agency Super Admin sign-in at draft publication. Preflight matched the approved nine rows and scope snapshots, and the private recovery preimage passed full-row comparison. Zero conversions were applied. The draft branch is excluded from automatic Vercel deployment.
+
 ## November 28, 2026 — Released the communications agreement and pilot Automations worker
 
 **Production.** AgentFlow serves `cd02cefdf3c781487a6ef069bb282bd6713ecc50` on the three production domains. All six migrations matched their Git bytes in the production ledger. All 44 deployed Edge packages and six retained packages were independently verified. The public terms rendered and signed-out Automations visits reached sign-in. All 15 existing DNC destinations blocked calls and texts.

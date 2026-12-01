@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { autoMap, customFieldOptions } from "../autoMap";
+import { autoMap } from "../autoMap";
+import { buildFieldCatalog } from "../fieldCatalog";
 import { identityDecisionsSchema, sourceDraftSchema, toPayload } from "../schema";
 import { resultSummary, sourceStatus, isBusy, reviewKind, syncToast, monitoringStatus, REVIEW_REASONS } from "../status";
 import type { SheetSourceRow } from "../schema";
@@ -28,7 +29,10 @@ describe("Google Sheets auto-mapping (CSV detection rules)", () => {
     ]);
   });
   it("custom fields shadowing a built-in are not offered", () => {
-    expect(customFieldOptions([{ id: "22222222-2222-2222-2222-222222222222", name: "Phone", created_by: null, created_at: null }])).toEqual([]);
+    const catalog = buildFieldCatalog({ custom_fields: [
+      { id: "22222222-2222-2222-2222-222222222222", name: "Phone", created_by: null, created_at: null },
+    ] }, null);
+    expect(catalog.options.filter((option) => option.value.startsWith("custom:") && !option.disabled)).toEqual([]);
   });
 });
 

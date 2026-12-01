@@ -1,6 +1,6 @@
-import { buildImportFieldOptions, normalizeFieldName } from "@/lib/import-field-matching";
+import { buildImportFieldOptions, isReservedImportCustomFieldName, normalizeFieldName } from "@/lib/import-field-matching";
 import { STANDARD_LEAD_FIELDS, standardFieldForName, type StandardLeadFieldKey } from "@/lib/standard-lead-fields";
-import { STANDARD_FIELDS, type CatalogField, type CustomFieldType, type SheetsContext } from "./schema";
+import { STANDARD_FIELDS, type CatalogField, type CustomFieldType, type SheetsContext, type MappingColumn } from "./schema";
 
 /**
  * Mapping v2 field catalog: every field the owner may map, grouped and searchable. Nothing is dropped silently — a
@@ -17,6 +17,8 @@ export interface CatalogOption {
   label: string;
   group: CatalogGroup;
   type?: CustomFieldType | null;
+  scopeLabel?: "Agency-wide" | "My personal field" | "Another user's personal field";
+  conflictingTypes?: boolean;
   disabled?: boolean;
   reason?: string;
   keywords: string[];
@@ -35,44 +37,62 @@ const STANDARD_GROUP: Record<string, CatalogGroup> = {
 
 const toMappable = (f: CatalogField) => ({ id: f.id, name: f.name, createdBy: f.created_by, createdAt: f.created_at });
 
-/** The type every visible row of a logical name agrees on, or null (the server keeps such values exactly). */
-function logicalType(fields: CatalogField[], name: string): CustomFieldType | null {
-  const rows = fields.filter((f) => normalizeFieldName(f.name) === normalizeFieldName(name));
-  const t = rows[0]?.type ?? null;
-  return rows.every((r) => (r.type ?? null) === t) ? t : null;
-}
-
 export function buildFieldCatalog(context: Pick<SheetsContext, "custom_fields">, viewerId: string | null): FieldCatalog {
   const fields = context.custom_fields ?? [];
   const options: CatalogOption[] = STANDARD_FIELDS.map((f) => ({
     value: f.key, label: f.label, group: STANDARD_GROUP[f.key], keywords: [f.label.toLowerCase(), f.key.replace(/_/g, " ")],
   }));
   const logical = buildImportFieldOptions(fields.map(toMappable)).filter((o) => o.kind === "custom" && o.customFieldId);
+  const byValue = new Map(options.map((o) => [o.value, o]));
+  const rowsById = new Map(fields.map((f) => [f.id, f]));
   const covered = new Set<StandardLeadFieldKey>();
   for (const o of logical) {
-    const rep = fields.find((f) => f.id === o.customFieldId)!;
+    const rep = rowsById.get(o.customFieldId!)!;
+    const memberIds = o.memberIds ?? [rep.id];
+    const definitions = memberIds.map((id) => rowsById.get(id)!);
+    const signatures = new Set(definitions.map((f) => JSON.stringify([f.type ?? null, f.type === "Dropdown" ? f.dropdown_options ?? [] : []])));
+    const conflictingTypes = signatures.size > 1;
     const std = standardFieldForName(o.canonicalName);
-    const reserved = ["full name", "tags", "additional_policies", "__agentflow"].includes(normalizeFieldName(o.canonicalName));
-    const base = { value: `custom:${o.customFieldId}`, label: o.canonicalName, type: logicalType(fields, o.canonicalName),
-                   keywords: [o.canonicalName.toLowerCase()] };
-    if (o.ambiguous || reserved) {
-      options.push({ ...base, group: "unavailable", disabled: true,
-        reason: reserved ? "Reserved by AgentFlow" : "Same name as a built-in field — rename it in Settings to use it" });
-      continue;
-    }
+    const reserved = isReservedImportCustomFieldName(o.canonicalName);
     const agency = rep.scope ? rep.scope === "agency" : rep.created_by === null;
     const own = rep.own ?? (viewerId !== null && rep.created_by === viewerId);
-    if (std && !covered.has(std.key)) {
+    const group = agency ? "agency" : own ? "mine" : "others";
+    const option: CatalogOption = {
+      value: `custom:${rep.id}`, label: o.canonicalName, keywords: [o.canonicalName.toLowerCase()], group,
+      scopeLabel: agency ? "Agency-wide" : own ? "My personal field" : "Another user's personal field",
+      type: conflictingTypes ? null : rep.type ?? null, conflictingTypes,
+    };
+    if (o.ambiguous || reserved) {
+      option.group = "unavailable";
+      option.disabled = true;
+      option.reason = reserved ? "Reserved by AgentFlow" : "Same name as a built-in field";
+    } else if (std && !covered.has(std.key)) {
       covered.add(std.key);
-      options.push({ ...base, group: "address", standardKey: std.key,
-        reason: agency ? undefined : own ? "Personal field — only you can use it until an Admin makes it agency-wide"
-          : "Another user's personal field" });
-      continue;
+      option.group = "address";
+      option.standardKey = std.key;
+      if (!agency) option.reason = own ? "Your personal field. An authorized Admin can review sharing in Contact Management."
+        : "Another user's personal field";
     }
-    options.push({ ...base, group: agency ? "agency" : own ? "mine" : "others" });
+    options.push(option);
+    // Older sources may target any visible member. Keep the physical ID in the draft.
+    for (const id of memberIds) byValue.set(`custom:${id}`, option);
   }
   const missingStandard = STANDARD_LEAD_FIELDS.filter((f) => !covered.has(f.key)).map((f) => ({ key: f.key, name: f.name }));
-  return { options, missingStandard, byValue: new Map(options.map((o) => [o.value, o])) };
+  return { options, missingStandard, byValue };
+}
+
+/** A saved member stays valid while visible. Multiple columns cannot write the same logical custom field. */
+export function mappedFieldIssue(columns: readonly MappingColumn[], catalog: FieldCatalog): string | null {
+  const usedBy = new Map<string, string>();
+  for (const { header, target } of columns) {
+    if (!target.startsWith("custom:")) continue;
+    const option = catalog.byValue.get(target);
+    if (!option || option.disabled) return `The field mapped to “${header}” is unavailable. Review this column.`;
+    const previous = usedBy.get(option.value);
+    if (previous !== undefined) return `“${previous}” and “${header}” both use “${option.label}”. Choose which column should use this field.`;
+    usedBy.set(option.value, header);
+  }
+  return null;
 }
 
 /** Case-insensitive search over labels and keywords (spaces and punctuation ignored). */

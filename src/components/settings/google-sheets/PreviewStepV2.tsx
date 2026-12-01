@@ -43,7 +43,7 @@ const PreviewStepV2: React.FC<Props> = ({ preview, draft, onChange, showExisting
   const data = preview.data;
   const optional = [...draft.columns.filter((c) => !CORE.has(c.target)).map((c) => ({ target: c.target, header: c.header })),
     ...(draft.columns.some((c) => c.target === "lead_source") ? [] : [{ target: "lead_source", header: "(default)" }])];
-  const label = (t: string) => LABELS.get(t) ?? catalog.byValue.get(t)?.label ?? "Removed field";
+  const label = (t: string) => LABELS.get(t) ?? catalog.byValue.get(t)?.label ?? "Unavailable field";
   const existing = Math.max(0, data.valid_rows - data.imported_before);
   const drift = data.unaccounted_headers ?? [];
 

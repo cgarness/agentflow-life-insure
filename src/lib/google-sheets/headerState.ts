@@ -66,13 +66,16 @@ export const IGNORE_TARGET = "__ignore__";
 export function reconcileIgnored<T extends MappingDraftV2>(draft: T, mappableHeaders: readonly string[]): T {
   const taken = new Set([...draft.columns.map((c) => c.header), ...(draft.idHeader ? [draft.idHeader] : [])].map(normalizeFieldName));
   const ignored = mappableHeaders.filter((h) => !taken.has(normalizeFieldName(h)));
-  const same = ignored.length === draft.ignored.length && ignored.every((h, i) => h === draft.ignored[i]);
-  return { ...draft, ignored, acknowledged: same && draft.acknowledged };
+  // Preserve the owner's exact saved spelling and order on reads, including when sheet columns reorder.
+  const previous = new Set(draft.ignored.map(normalizeFieldName));
+  if (ignored.length === draft.ignored.length && ignored.every((h) => previous.has(normalizeFieldName(h)))) return draft;
+  return { ...draft, ignored, acknowledged: false };
 }
 
 /** Sets one column's field (or Don't import). A field used by another column moves here; that column becomes ignored. */
 export function applyColumnChoice<T extends MappingDraftV2>(draft: T, header: string, target: string, mappableHeaders: readonly string[]): T {
-  const rest = draft.columns.filter((c) => c.header !== header && (target === IGNORE_TARGET || c.target !== target));
+  const headerKey = normalizeFieldName(header);
+  const rest = draft.columns.filter((c) => normalizeFieldName(c.header) !== headerKey && (target === IGNORE_TARGET || c.target !== target));
   const columns = target === IGNORE_TARGET ? rest : [...rest, { header, target }];
   return reconcileIgnored({ ...draft, columns }, mappableHeaders);
 }

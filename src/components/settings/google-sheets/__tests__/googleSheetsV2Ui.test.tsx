@@ -32,7 +32,7 @@ const catalog = (v2: boolean, extra: Record<string, unknown>[] = []) => ({
 });
 type Ctx = ReturnType<typeof catalog>;
 const ctxQuery = { data: catalog(true) as Ctx | undefined, isFetchedAfterMount: true, isSuccess: true, isError: false,
-  refetch: vi.fn(async () => ({ data: ctxQuery.data })) };
+  refetch: vi.fn(async () => ({ data: ctxQuery.data, isSuccess: true, isError: false, fetchStatus: "idle" })) };
 const sources: { data: unknown[] } = { data: [] };
 vi.mock("@/hooks/useGoogleSheets", () => ({
   useGoogleSheets: () => ({
@@ -80,7 +80,7 @@ const renderDialog = (source: SheetSourceRow | null, admin = false, extra: Parti
   render(<AddSheetDialogV2 source={source} context={ctxQuery as never} viewer={viewer(admin)} onClose={vi.fn()} onSaved={vi.fn()} onNeedsReview={vi.fn()} {...extra} />);
 async function pickTab() {
   pickSpreadsheet.mockResolvedValue({ id: "SHEET_ABCDEFGHIJ", name: "FB" });
-  fireEvent.click(screen.getByRole("button", { name: /choose spreadsheet/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /choose spreadsheet/i }));
   fireEvent.click(await screen.findByRole("button", { name: "Leads" }));
   await screen.findByLabelText("Field for Phone");
   await waitFor(() => expect(screen.getByLabelText("Field for Phone")).toHaveTextContent("Phone"));
@@ -89,7 +89,7 @@ async function pickTab() {
 beforeEach(() => {
   installComboboxDomStubs();
   sheetsApi.mockReset(); rpc.mockReset(); createField.mockReset(); pickSpreadsheet.mockReset();
-  ctxQuery.refetch.mockReset().mockImplementation(async () => ({ data: ctxQuery.data }));
+  ctxQuery.refetch.mockReset().mockImplementation(async () => ({ data: ctxQuery.data, isSuccess: true, isError: false, fetchStatus: "idle" }));
   Object.assign(ctxQuery, { data: catalog(true), isFetchedAfterMount: true, isSuccess: true, isError: false });
   Object.assign(auth.realProfile, { role: "Agent", is_super_admin: false }); sources.data = [];
   vi.stubEnv("VITE_GOOGLE_SHEETS_ENABLED", "true");
@@ -139,7 +139,7 @@ describe("mapping v2 editor", () => {
       viewer={viewer()} onClose={vi.fn()} onSaved={vi.fn()} onNeedsReview={vi.fn()} />);
     expect(screen.getByText(/Couldn't load your fields/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Field for Phone")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
     expect(ctxQuery.refetch).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
   });
@@ -297,7 +297,7 @@ describe("mapping v2 editor", () => {
     await pickTab();
     ctxQuery.refetch.mockImplementation(async () => {   // the server now has the agency-wide Address field
       ctxQuery.data = catalog(true, [{ id: "00000000-0000-4000-8000-000000000001", name: "Address", created_by: null, created_at: null, type: "Text", scope: "agency", own: false }]);
-      return { data: ctxQuery.data };
+      return { data: ctxQuery.data, isSuccess: true, isError: false, fetchStatus: "idle" };
     });
     fireEvent.click(screen.getByLabelText("Field for Mailing Address"));
     fireEvent.click(await screen.findByRole("option", { name: /Add Address standard field/ }));
@@ -306,17 +306,29 @@ describe("mapping v2 editor", () => {
     await waitFor(() => expect(screen.getByLabelText("Field for Mailing Address")).toHaveTextContent("Address"));
   });
 
-  it("inline creation: a personal field uses the shared rules and maps the new id", async () => {
+  it("a created personal field retries a failed catalog read without creating twice or using cached data", async () => {
     api();
-    createField.mockResolvedValue({ id: "00000000-0000-4000-8000-0000000000aa", name: "Notes Extra" });
+    const row = { id: "00000000-0000-4000-8000-0000000000aa", name: "Notes Extra", created_by: "u1",
+      created_at: null, type: "Text", scope: "personal", own: true };
+    createField.mockResolvedValue(row);
     renderDialog(null);
     await pickTab();
+    ctxQuery.refetch.mockResolvedValueOnce({ data: catalog(true, [row]), isSuccess: false, isError: true, fetchStatus: "idle" });
     fireEvent.click(screen.getByLabelText("Field for Notes"));
     fireEvent.click(await screen.findByRole("option", { name: /Create custom field/ }));
-    fireEvent.change(screen.getByLabelText("Field name"), { target: { value: "Notes Extra" } });
+    fireEvent.change(screen.getByLabelText("Field name"), { target: { value: row.name } });
     fireEvent.click(screen.getByRole("button", { name: "Create field" }));
-    await waitFor(() => expect(createField).toHaveBeenCalledWith(expect.objectContaining({ name: "Notes Extra", type: "Text", appliesTo: ["Leads"] }), "o1", { orgWide: false }));
+    expect(await screen.findByText(/was created.*Couldn't refresh/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Field for Notes")).toHaveTextContent("Notes");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+    expect(createField).toHaveBeenCalledWith(expect.objectContaining({ name: row.name, type: "Text", appliesTo: ["Leads"] }), "o1", { orgWide: false });
+    ctxQuery.data = catalog(true, [row]);
+    fireEvent.click(within(screen.getByRole("group", { name: "Create custom field" })).getByRole("button", { name: "Refresh fields" }));
+    await waitFor(() => expect(screen.getByLabelText("Field for Notes")).toHaveTextContent(row.name));
+    expect(createField).toHaveBeenCalledTimes(1);
   });
+
+
 });
 
 describe("review keeps the stored mapping version", () => {
@@ -357,6 +369,170 @@ const ack = () => fireEvent.click(screen.getByLabelText(/won't be imported into 
 const ALL_MAPPED = { v: 2 as const, ignored: ["Mailing Address"], columns: [{ header: "First Name", target: "first_name" }, { header: "Last Name", target: "last_name" },
   { header: "Phone", target: "phone" }, { header: "City", target: `custom:${CITY}` }, { header: "Zip", target: `custom:${ZIP}` },
   { header: "Amt Requested", target: `custom:${AMT}` }, { header: "Notes", target: "notes" }] };
+
+describe("saved custom field members", () => {
+  const historicalId = "00000000-0000-4000-8000-000000000057";
+  const historicalTarget = `custom:${historicalId}`;
+  const historicalRow = { id: historicalId, name: "Zip Code", created_by: "u1", created_at: "2026-01-01",
+    type: "Text", scope: "personal", own: true };
+  const mapping = { ...ALL_MAPPED, columns: ALL_MAPPED.columns.map((c) =>
+    c.header === "Zip" ? { ...c, target: historicalTarget } : c) };
+
+  it("labels and previews a saved member after a representative change, preserving its UUID on reselect and save", async () => {
+    ctxQuery.data = catalog(true, [historicalRow]);
+    ctxQuery.data.custom_fields = ctxQuery.data.custom_fields.filter((f) => f.id !== ZIP);
+    const original = { ...mapping, ignored: ["Notes", "Mailing Address"],
+      columns: mapping.columns.filter((c) => c.header !== "Notes") };
+    const source = v2Source("enabled", original);
+    api({ preview: () => ({ ...previewResult, rows: [{ ...previewResult.rows[0],
+      fields: [{ target: historicalTarget, value: "00123" }] }] }) });
+    const props = { source, context: ctxQuery as never, viewer: viewer(), onClose: vi.fn(), onNeedsReview: vi.fn(), onSaved: vi.fn() };
+    const view = render(<AddSheetDialogV2 {...props} />);
+    expect(await screen.findByLabelText("Field for Zip")).toHaveTextContent("Zip Code");
+    ctxQuery.data = catalog(true, [historicalRow]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    await waitFor(() => expect(ctxQuery.refetch).toHaveBeenCalledTimes(2));
+    view.rerender(<AddSheetDialogV2 {...props} />);
+    expect(screen.getByLabelText("Field for Zip")).toHaveTextContent("ZIP Code");
+    fireEvent.click(screen.getByLabelText("Field for Zip"));
+    const zip = screen.getByRole("option", { name: /ZIP Code/ });
+    expect(zip).toHaveTextContent("Agency-wide");
+    expect(zip).toHaveTextContent("Mapped to this column");
+    expect(screen.getAllByRole("option", { name: /ZIP Code/ })).toHaveLength(1);
+    fireEvent.click(zip);
+    expect(screen.getByLabelText("Field for Mailing Address")).toHaveTextContent("Don't import");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByRole("columnheader", { name: "ZIP Code" })).toBeInTheDocument();
+    expect(screen.getByText("00123")).toBeInTheDocument();
+    expect(calls("preview")[0].mapping).toEqual(original);
+    expect(calls("save")).toHaveLength(0);
+    ack();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls("save")).toHaveLength(1));
+    expect(calls("save")[0].payload.mapping).toEqual(original);
+  });
+
+  it("matches a changed header spelling and keeps the saved field and identity headers until explicitly edited", async () => {
+    ctxQuery.data = catalog(true, [historicalRow]);
+    const header = HEADER.map((h) => h === "Zip" ? "ZIP" : h === "Mailing Address" ? "MAILING   ADDRESS" : h);
+    api({ headers: () => headersResult(header) });
+    const saved = { ...mapping, ignored: [] };
+    const source = { ...v2Source("enabled", saved), identity_mode: "source_id" as const, id_header: "Mailing Address" };
+    renderDialog(source);
+    const field = await screen.findByLabelText("Field for ZIP");
+    expect(field).toHaveTextContent("ZIP Code");
+    expect(screen.queryByLabelText("Field for MAILING ADDRESS")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Lead ID column")).toHaveTextContent("MAILING ADDRESS");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(calls("preview")).toHaveLength(1));
+    expect(calls("preview")[0]).toMatchObject({ mapping: saved, id_header: "Mailing Address" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByLabelText("Field for ZIP"));
+    fireEvent.click(screen.getByRole("option", { name: "Email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(calls("preview")).toHaveLength(2));
+    const edited = calls("preview")[1].mapping.columns;
+    expect(edited).toHaveLength(saved.columns.length);
+    expect(edited).toContainEqual({ header: "ZIP", target: "email" });
+    expect(edited).not.toContainEqual({ header: "Zip", target: historicalTarget });
+  });
+
+  it("confirms moves for both picker selection and inline reuse, transferring the original UUID only on Move", async () => {
+    ctxQuery.data = catalog(true, [historicalRow]);
+    api();
+    renderDialog(v2Source("enabled", mapping));
+    const dest = await screen.findByLabelText("Field for Mailing Address");
+    fireEvent.click(dest);
+    const zip = screen.getByRole("option", { name: /ZIP Code/ });
+    expect(zip).toHaveTextContent("Used by “Zip”");
+    fireEvent.click(zip);
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(dest).toHaveTextContent("Don't import");
+    fireEvent.click(dest);
+    fireEvent.click(screen.getByRole("option", { name: /Create custom field/ }));
+    fireEvent.change(screen.getByLabelText("Field name"), { target: { value: "Zip Code" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add standard field" }));
+    expect(await screen.findByText(/is mapped to “Zip”/)).toBeInTheDocument();
+    expect(createField).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    expect(dest).toHaveTextContent("ZIP Code");
+    expect(screen.getByLabelText("Field for Zip")).toHaveTextContent("Don't import");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(calls("preview")).toHaveLength(1));
+    const afterMove = calls("preview")[0].mapping;
+    expect(afterMove.columns).toContainEqual({ header: "Mailing Address", target: historicalTarget });
+    expect(afterMove.columns).toHaveLength(mapping.columns.length);
+    expect(afterMove.ignored).toEqual(["Zip"]);
+    expect(calls("save")).toHaveLength(0);
+  });
+
+  it("keeps a newer manual choice when an earlier reuse request finishes on the same header", async () => {
+    api();
+    renderDialog(v2Source("enabled", ALL_MAPPED));
+    const dest = await screen.findByLabelText("Field for Mailing Address");
+    const slow = deferred<Awaited<ReturnType<typeof ctxQuery.refetch>>>();
+    ctxQuery.refetch.mockImplementationOnce(() => slow.promise);
+    fireEvent.click(dest);
+    fireEvent.click(screen.getByRole("option", { name: /Create custom field/ }));
+    fireEvent.change(screen.getByLabelText("Field name"), { target: { value: "City" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add standard field" }));
+    await waitFor(() => expect(ctxQuery.refetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(dest);
+    fireEvent.click(screen.getByRole("option", { name: "Email" }));
+    await act(async () => slow.resolve({ data: ctxQuery.data, isSuccess: true, isError: false, fetchStatus: "idle" }));
+    expect(dest).toHaveTextContent("Email");
+    expect(screen.getByLabelText("Field for City")).toHaveTextContent("City");
+    expect(screen.queryByRole("button", { name: "Move" })).not.toBeInTheDocument();
+  });
+
+  it("hides the previous owner’s fields on identity change and discards their outstanding refresh", async () => {
+    const privateRow = { id: historicalId, name: "Owner-specific interest", created_by: "u1", created_at: null, type: "Text",
+      scope: "personal", own: true };
+    const privateMapping = { ...mapping, columns: mapping.columns.filter((c) => c.header !== "Amt Requested") };
+    ctxQuery.data = catalog(true, [privateRow]);
+    api();
+    const source = v2Source("enabled", privateMapping);
+    const props = { source, viewer: viewer(), context: ctxQuery as never, onClose: vi.fn(), onSaved: vi.fn(), onNeedsReview: vi.fn() };
+    const view = render(<AddSheetDialogV2 {...props} />);
+    expect(await screen.findByLabelText("Field for Zip")).toHaveTextContent(privateRow.name);
+    const first = deferred<Awaited<ReturnType<typeof ctxQuery.refetch>>>();
+    const second = deferred<Awaited<ReturnType<typeof ctxQuery.refetch>>>();
+    ctxQuery.refetch.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    view.rerender(<AddSheetDialogV2 {...props} source={{ ...source, user_id: "u2" }} viewer={{ ...viewer(), id: "u2" }} />);
+    expect(screen.queryByText(privateRow.name)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Field for Zip")).not.toBeInTheDocument();
+    await act(async () => first.resolve({ data: catalog(true, [privateRow]), isSuccess: true, isError: false, fetchStatus: "idle" }));
+    expect(screen.queryByLabelText("Field for Zip")).not.toBeInTheDocument();
+    await act(async () => second.resolve({ data: catalog(true), isSuccess: true, isError: false, fetchStatus: "idle" }));
+    expect(await screen.findByLabelText("Field for Zip")).toHaveTextContent("Unavailable field");
+    expect(screen.queryByText(privateRow.name)).not.toBeInTheDocument();
+    expect(calls("save")).toHaveLength(0);
+  });
+
+  it("announces the v1 upgrade before an explicit save and previews the existing physical field ID", async () => {
+    ctxQuery.data = catalog(true, [historicalRow]);
+    api();
+    renderDialog(v2Source("enabled", { v: 1, columns: mapping.columns }));
+    expect(await screen.findByLabelText("Field for Zip")).toHaveTextContent("ZIP Code");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText(/Saving this preview upgrades the source to mapping v2/)).toBeInTheDocument();
+    await waitFor(() => expect(calls("preview")).toHaveLength(1));
+    expect(calls("preview")[0].mapping.columns).toEqual(mapping.columns);
+    expect(calls("save")).toHaveLength(0);
+  });
+
+  it("shows a saved inaccessible UUID for explicit review without resolving it by label", async () => {
+    api();
+    renderDialog(v2Source("enabled", mapping)); // The only visible ZIP row has a different ID.
+    expect(await screen.findByLabelText("Field for Zip")).toHaveTextContent("Unavailable field");
+    expect(screen.getByText(/This saved target is unavailable for Lead mapping/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(calls("preview")).toHaveLength(0);
+    expect(calls("save")).toHaveLength(0);
+  });
+});
 
 describe("preview gate: Save / Enable only on a successful preview of exactly this draft", () => {
   it("disabled while the preview loads and after it fails; Retry recovers; nothing is saved meanwhile", async () => {
