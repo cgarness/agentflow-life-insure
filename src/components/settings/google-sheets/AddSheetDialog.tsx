@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { sheetsApi, SheetsApiError } from "@/lib/google-sheets/api";
+import { buildFieldCatalog, mappedFieldIssue } from "@/lib/google-sheets/fieldCatalog";
+import { normalizeFieldName } from "@/lib/import-field-matching";
 import { autoMap } from "@/lib/google-sheets/autoMap";
 import { sourceDraftSchema, toPayload, type SheetSourceRow, type SheetsContext, type SourceDraft } from "@/lib/google-sheets/schema";
 import type { ReviewOverride } from "./SheetReviewDialog";
@@ -26,6 +28,7 @@ const fromSource = (s: SheetSourceRow): SourceDraft => ({
 
 /** Add / edit a sheet. The draft survives failed saves and activations; the saved source id is reused. */
 const AddSheetDialog: React.FC<Props> = ({ source, context, onClose, onSaved, onNeedsReview }) => {
+  const catalog = useMemo(() => buildFieldCatalog(context ?? { custom_fields: [] }, null), [context]);
   const active = source !== null && source.state !== "draft";
   const [step, setStep] = useState<"pick" | "map" | "preview">(source ? "map" : "pick");
   const [pick, setPick] = useState<PickResult | null>(source ? {
@@ -44,7 +47,10 @@ const AddSheetDialog: React.FC<Props> = ({ source, context, onClose, onSaved, on
   useEffect(() => {
     if (!source) return;
     sheetsApi<{ header: string[] }>("headers", { spreadsheet_id: source.spreadsheet_id, sheet_id: source.sheet_id })
-      .then((h) => { if (alive.current) setPick((p) => (p ? { ...p, headers: Array.from(new Set([...h.header, ...p.headers])) } : p)); })
+      .then(({ header }) => {
+        const live = new Set(header.map(normalizeFieldName));
+        if (alive.current) setPick((p) => p && { ...p, headers: [...new Set(header), ...p.headers.filter((saved) => !live.has(normalizeFieldName(saved)))] });
+      })
       .catch(() => undefined);
   }, [source]);
 
@@ -58,8 +64,11 @@ const AddSheetDialog: React.FC<Props> = ({ source, context, onClose, onSaved, on
 
   const validate = (): boolean => {
     const r = sourceDraftSchema.safeParse(draft);
-    setErrors(r.success ? [] : r.error.issues.map((i) => i.message));
-    return r.success;
+    const issues = r.success ? [] : r.error.issues.map((i) => i.message);
+    const fieldIssue = mappedFieldIssue(draft.columns, catalog);
+    if (fieldIssue) issues.push(fieldIssue);
+    setErrors(issues);
+    return issues.length === 0;
   };
 
   const save = async (): Promise<{ id: string; version: number } | null> => {
@@ -106,7 +115,7 @@ const AddSheetDialog: React.FC<Props> = ({ source, context, onClose, onSaved, on
       <DialogContent ref={contentRef} className="max-w-2xl max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>{source ? "Edit sheet" : "Add sheet"}</DialogTitle></DialogHeader>
         {step === "pick" && <SheetPickStep pick={sheetPick} />}
-        {step === "map" && pick && <SheetMappingStep headers={pick.headers} draft={draft} onChange={setDraft} context={context} errors={errors} />}
+        {step === "map" && pick && <SheetMappingStep headers={pick.headers} draft={draft} onChange={setDraft} context={context} catalog={catalog} errors={errors} />}
         {step === "preview" && pick && (
           <>
             <SheetPreviewStep pick={pick} draft={draft} onChange={setDraft} showExisting={!active} />

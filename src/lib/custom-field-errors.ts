@@ -37,6 +37,7 @@ export type CustomFieldOperation = "create" | "update" | "delete";
  * the user's own lack of permission.
  */
 export const CUSTOM_FIELD_MESSAGES = {
+  mappingUnavailable: "This name is already used in your agency and isn’t available for Lead mapping. Ask your agency Admin to review it, then refresh fields.",
   orgWideConflict: "A custom field with this name already exists in this agency.",
   ownerConflict: "A custom field with this name already exists.",
   denied: {

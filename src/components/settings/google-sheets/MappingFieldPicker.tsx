@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { type CatalogOption, type MissingStandardField } from "@/lib/google-sheets/fieldCatalog";
+import { type CatalogOption, type FieldCatalog, type MissingStandardField } from "@/lib/google-sheets/fieldCatalog";
 import { IGNORE_TARGET } from "@/lib/google-sheets/headerState";
 
 export const IGNORE = IGNORE_TARGET;
@@ -21,8 +21,7 @@ const matchKeywords = (_value: string, search: string, keywords?: string[]) => {
 interface Props {
   header: string;
   value: string;                       // target, or IGNORE
-  options: CatalogOption[];
-  missingStandard: MissingStandardField[];
+  catalog: FieldCatalog;
   usedBy: Map<string, string>;         // target → header currently using it
   onSelect: (target: string) => void;
   onCreate: (suggestedName: string) => void;
@@ -30,11 +29,12 @@ interface Props {
 }
 
 /** Compact A–Z field picker. Disabled options retain accessible reasons and cannot be selected. */
-const MappingFieldPicker: React.FC<Props> = ({ header, value, options, missingStandard, usedBy, onSelect, onCreate, disabled }) => {
+const MappingFieldPicker: React.FC<Props> = ({ header, value, catalog, usedBy, onSelect, onCreate, disabled }) => {
   const [open, setOpen] = useState(false);
-  const current = value === IGNORE ? null : options.find((o) => o.value === value);
+  const { options, missingStandard, byValue } = catalog;
+  const current = byValue.get(value);
   const pick = (v: string) => { setOpen(false); onSelect(v); };
-  const label = current?.label ?? (value === IGNORE ? "Don't import" : "Choose a field");
+  const label = current?.label ?? (value === IGNORE ? "Don't import" : disabled ? "Field list unavailable" : "Unavailable field");
   const entries = useMemo((): PickerEntry[] => {
     const all: PickerEntry[] = [
       ...options.map((option) => ({ kind: "field" as const, value: option.value, label: option.label, option })),
@@ -84,12 +84,15 @@ const MappingFieldPicker: React.FC<Props> = ({ header, value, options, missingSt
                 <CommandItem key={o.value} value={o.value} keywords={[o.label, ...o.keywords]}
                   disabled={o.disabled} title={o.reason ?? (elsewhere ? `Mapped to “${used}”` : undefined)}
                   onSelect={() => pick(o.value)}>
-                  <Check className={cn("mr-2 h-4 w-4 shrink-0", value === o.value ? "opacity-100" : "opacity-0")} aria-hidden />
+                  <Check className={cn("mr-2 h-4 w-4 shrink-0", current?.value === o.value ? "opacity-100" : "opacity-0")} aria-hidden />
                   <span className="min-w-0 flex-1 truncate text-sm">{o.label}</span>
+                  {o.scopeLabel && <span className="text-[11px] text-muted-foreground">{o.scopeLabel}</span>}
+                  {o.conflictingTypes && <span className="text-[11px] text-muted-foreground">Conflicting definitions</span>}
                   {o.type && o.type !== "Text" && <span className="shrink-0 text-[11px] text-muted-foreground">{o.type}</span>}
                   {o.disabled
                     ? <span className="shrink-0 text-[11px] text-muted-foreground">Unavailable</span>
                     : elsewhere && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground" aria-hidden>In use</span>}
+                  {current?.value === o.value && <span className="sr-only"> Mapped to this column</span>}
                   {o.reason && <span className="sr-only"> {o.reason}</span>}
                   {elsewhere && <span className="sr-only"> Used by “{used}”</span>}
                 </CommandItem>

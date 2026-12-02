@@ -58,7 +58,7 @@ describe("field catalog", () => {
     expect(c.options.find((o) => o.label === "Notes 2")?.group).toBe("others");
     expect(c.missingStandard.map((m) => m.name)).toEqual(["Address", "City"]);
     const mine = buildFieldCatalog({ custom_fields: [f(ID(8), "City")] }, ME);
-    expect(mine.options.find((o) => o.label === "City")?.reason).toMatch(/only you can use it/);
+    expect(mine.options.find((o) => o.label === "City")?.reason).toMatch(/Your personal field/);
   });
 
   it("an older catalog (no typed keys) still groups by ownership", () => {

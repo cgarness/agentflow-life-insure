@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 
 const { state } = vi.hoisted(() => ({
   state: {
@@ -9,6 +9,7 @@ const { state } = vi.hoisted(() => ({
     /** When set, getAll() returns this promise instead of resolving immediately. */
     deferredGetAll: null as null | Promise<any[]>,
     getAllCalls: 0,
+    failFieldRead: false,
     /** Every create() call's full argument list: [data, organizationId, options]. */
     createArgs: [] as any[][],
     /** What useAuth().isImpersonating reports ("View As"). */
@@ -41,6 +42,7 @@ vi.mock("@/lib/supabase-settings", () => ({
   customFieldsSupabaseApi: {
     getAll: () => {
       state.getAllCalls += 1;
+      if (state.failFieldRead) return Promise.reject(new Error("temporarily offline"));
       return state.deferredGetAll ?? Promise.resolve(state.customFields);
     },
     create: (d: any, organizationId?: any, options?: any) => {
@@ -134,6 +136,7 @@ beforeEach(() => {
   state.createImpl = null;
   state.deferredGetAll = null;
   state.getAllCalls = 0;
+  state.failFieldRead = false;
   state.createArgs.length = 0;
   state.impersonating = false;
   state.realRole = "Admin";
@@ -165,7 +168,7 @@ describe("Custom field creation during mapping", () => {
     await waitFor(() => expect(mappingSelect(container, 3).value).toBe("custom:cf-1"));
   });
 
-  it("renders the dropdown option with the (Custom) display suffix", async () => {
+  it("labels the field scope and type while keeping the stable option value", async () => {
     state.customFields.push(cf("cf-x", "New Field"));
     const { container } = renderModal();
     await uploadAndMap(container, csvWith("Unrelated Column"));
@@ -175,7 +178,7 @@ describe("Custom field creation during mapping", () => {
     const custom = opts.find((o) => o.value === "custom:cf-x")!;
     expect(custom).toBeTruthy();
     // The "(Custom)" decoration now lives on the GROUP heading, not on every row.
-    expect(custom.textContent).toBe("New Field");
+    expect(custom.textContent).toBe("New Field · My personal field · Text");
     expect(custom.parentElement).toBeInstanceOf(HTMLOptGroupElement);
     expect((custom.parentElement as HTMLOptGroupElement).label).toBe("Custom Fields");
     // ...while the value stays undecorated and id-based.
@@ -318,9 +321,8 @@ describe("Reuse before create — one logical name per agency", () => {
 
     // And the reason persists on the row after the toast is gone.
     const notice = await screen.findByRole("alert");
-    expect(notice.textContent).toMatch(/already exists in this agency/i);
-    expect(notice.textContent).toMatch(/isn't available to your account/i);
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Ask an Admin/i));
+    expect(notice.textContent).toBe(CUSTOM_FIELD_MESSAGES.mappingUnavailable);
+    expect(toast.error).toHaveBeenCalledWith(CUSTOM_FIELD_MESSAGES.mappingUnavailable);
   });
 
   it("clears the blocked-field notice once the user maps that column themselves", async () => {
@@ -520,6 +522,113 @@ describe("Reopen/loading race (item 6)", () => {
     await uploadAndMap(container, csvWith("New Field"));
     await waitFor(() => expect(mappingSelect(container, 3).value).toBe("custom:cf-x"));
     expect(state.getAllCalls).toBe(1);
+  });
+});
+
+describe("CSV field refresh", () => {
+  it("keeps the selected physical ID, its exact key and leading zeros when sharing changes the representative", async () => {
+    state.customFields.push(cf("mine", "Postal code"));
+    const { container } = renderModal();
+    await uploadAndMap(container, "First Name,Last Name,Phone,Postal code,Ignored\nJane,Doe,5551112222,00701,hello\n");
+    await waitFor(() => expect(mappingSelect(container, 3).value).toBe("custom:mine"));
+    state.customFields.push(cf("shared", "POSTAL CODE", { scope: "agency", createdBy: null }), cf("ignored", "Ignored"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    await waitFor(() => expect(mappingSelect(container, 3).querySelector('option[value="custom:shared"]')?.textContent).toContain("Agency-wide"));
+    expect(mappingSelect(container, 3).value).toBe("custom:mine");
+    expect(mappingSelect(container, 4).value).toBe("Do Not Import");
+    fireEvent.change(mappingSelect(container, 4), { target: { value: "custom:shared" } });
+    expect(continueToReview().disabled).toBe(true);
+    fireEvent.change(mappingSelect(container, 4), { target: { value: "Do Not Import" } });
+    fireEvent.click(continueToReview());
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 503 }));
+    try {
+      fireEvent.click(await screen.findByText(/^Import 1 Leads$/));
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      const body = JSON.parse(String(request.mock.calls[0][1]?.body));
+      expect(body.contactData[0].customFields).toEqual({ "Postal code": "00701" });
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("offers the built-in Full Name and excludes reserved, inactive and non-Lead definitions from CSV", async () => {
+    state.customFields.push(cf("full", "Full Name"), cf("tags", "tags"), cf("policies", "additional_policies"),
+      cf("meta", "__agentflow"), cf("inactive", "Dormant", { active: false }), cf("client", "Client only", { appliesTo: ["Clients"] }));
+    const { container } = renderModal();
+    await uploadAndMap(container, csvWith("Full Name"));
+    await waitFor(() => expect(mappingSelect(container, 3).value).toBe("Full Name"));
+    expect(Array.from(mappingSelect(container, 3).options).some(o => o.value.startsWith("custom:"))).toBe(false);
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "__create_new__" } });
+    fireEvent.change(screen.getByPlaceholderText("Field name"), { target: { value: "additional_policies" } });
+    fireEvent.click(screen.getByText("Create & Map Field"));
+    expect(await screen.findByText(/uses this name for import metadata/)).toBeTruthy();
+    expect(state.createCalls).toHaveLength(0);
+  });
+
+  it("holds an unavailable choice for review when a field stops applying to Leads", async () => {
+    state.customFields.push(cf("mine", "Hobby"));
+    const { container } = renderModal();
+    await uploadAndMap(container, csvWith("Hobby"));
+    await waitFor(() => expect(mappingSelect(container, 3).value).toBe("custom:mine"));
+    state.customFields[0] = cf("mine", "Hobby", { appliesTo: ["Clients"] });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    await screen.findByRole("option", { name: /Unavailable field/ });
+    expect(continueToReview().disabled).toBe(true);
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "Do Not Import" } });
+    expect(continueToReview().disabled).toBe(false);
+  });
+
+  it("retries a conflict read without another create or changing existing manual choices", async () => {
+    const { container } = renderModal();
+    await uploadAndMap(container, csvWith("Hobby"));
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "Email" } });
+    state.createImpl = async () => {
+      state.failFieldRead = true;
+      throw Object.assign(new Error("already exists in this organization"), { code: "23505" });
+    };
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "__create_new__" } });
+    fireEvent.click(await screen.findByText("Create & Map Field"));
+    expect((await screen.findByRole("alert")).textContent).toContain("check whether it is available");
+    expect(mappingSelect(container, 3).value).toBe("Email");
+    state.failFieldRead = false;
+    state.customFields.push(cf("shared", "Hobby", { scope: "agency", createdBy: null }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    await waitFor(() => expect(mappingSelect(container, 3).querySelector('option[value="custom:shared"]')).toBeTruthy());
+    expect(mappingSelect(container, 3).value).toBe("Email");
+    expect(state.createCalls).toHaveLength(1);
+  });
+
+  it("requires deliberate selection when the requested type differs from a visible definition", async () => {
+    state.customFields.push(cf("existing", "Requested amount", { type: "Number" }));
+    const { container } = renderModal();
+    await uploadAndMap(container, csvWith("Unrelated Column"));
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "__create_new__" } });
+    fireEvent.change(await screen.findByDisplayValue("Unrelated Column"), { target: { value: "Requested amount" } });
+    fireEvent.click(screen.getByText("Create & Map Field"));
+    expect((await screen.findByRole("alert")).textContent).toContain("Number");
+    expect(mappingSelect(container, 3).value).toBe("Do Not Import");
+    fireEvent.change(mappingSelect(container, 3), { target: { value: "custom:existing" } });
+    expect(mappingSelect(container, 3).value).toBe("custom:existing");
+    expect(state.createCalls).toHaveLength(0);
+  });
+
+  it("drops a late first-agent refresh after a same-agency switch", async () => {
+    state.realRole = "Agent";
+    state.customFields.push(cf("mine", "Favorite hobby"));
+    const { container, rerender } = renderModal({ viewerRole: "Agent" });
+    await uploadAndMap(container, csvWith("Favorite hobby"));
+    let finish!: (rows: ReturnType<typeof cf>[]) => void;
+    state.deferredGetAll = new Promise(resolve => { finish = resolve; });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fields" }));
+    state.deferredGetAll = null;
+    state.customFields = [cf("second", "Preferred hobby", { createdBy: "second-agent" })];
+    rerender(<ImportLeadsModal open renderAsPage onClose={vi.fn()} existingLeads={[]}
+      currentUserId="second-agent" viewerRole="Agent" organizationId="org-1"
+      onPersistImportHistory={vi.fn()} onFinalizeImport={vi.fn()} />);
+    await uploadAndMap(container, csvWith("Preferred hobby"));
+    await act(async () => finish([cf("mine", "Favorite hobby")]));
+    expect(mappingSelect(container, 3).value).toBe("custom:second");
+    expect(mappingSelect(container, 3).querySelector('option[value="custom:mine"]')).toBeNull();
   });
 });
 
@@ -732,7 +841,7 @@ describe("Standard lead fields (Address, City, ZIP Code) behind the mapping v2 f
     vi.stubEnv("VITE_GOOGLE_SHEETS_MAPPING_V2", "true");
     const { container } = renderModal();
     await createFor(container, "ZIP Code");
-    await waitFor(() => expect(screen.getByText(/exists as someone's personal field\. Make it agency-wide/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(CUSTOM_FIELD_MESSAGES.mappingUnavailable)).toBeTruthy());
     expect(state.createCalls).toHaveLength(0);
     expect(mappingSelect(container, 3).value).toBe("Do Not Import");
   });

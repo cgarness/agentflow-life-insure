@@ -85,6 +85,61 @@ describe("Settings → Google Sheets", () => {
 });
 
 describe("Add / edit dialog", () => {
+  it("keeps a v1 member UUID on an unrelated save and blocks an unavailable target", async () => {
+    const oldId = "11111111-1111-4111-8111-111111111111";
+    const sharedId = "22222222-2222-4222-8222-222222222222";
+    const source = { ...draftSource, state: "enabled" as const, mapping: { v: 1 as const, columns: [
+      ...draftSource.mapping.columns, { header: "Ad", target: `custom:${oldId}` },
+    ] } };
+    const context = { duplicate_action: "flag", default_status: "New", lead_sources: [], has_lead_created_workflows: false,
+      custom_fields: [ { id: oldId, name: "Ad", created_by: "owner", created_at: "2024-01-01" },
+        { id: sharedId, name: "Ad", created_by: null, created_at: "2025-01-01" } ] };
+    sheetsApi.mockImplementation(async (action: string) =>
+      action === "headers" ? { header: ["Name", "Phone", "Ad"] } : { source_id: source.id, config_version: 3 });
+    const props = { source, onClose: vi.fn(), onSaved: vi.fn(), onNeedsReview: vi.fn() };
+    const view = render(<AddSheetDialog {...props} context={context} />);
+    expect(screen.getByRole("combobox", { name: "Field for Ad" })).toHaveTextContent("Ad");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Updated source label" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(props.onSaved).toHaveBeenCalledOnce());
+    expect(sheetsApi.mock.calls.find(([action]) => action === "save")?.[1].payload.mapping).toEqual(source.mapping);
+    view.rerender(<AddSheetDialog {...props} context={{ ...context, custom_fields: context.custom_fields.slice(1) }} />);
+    expect(screen.getByRole("combobox", { name: "Field for Ad" })).toHaveTextContent("Field unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(sheetsApi.mock.calls.filter(([action]) => action === "save")).toHaveLength(1);
+  });
+
+  it("moves the legacy UUID only after confirmation, even with a changed header spelling", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const source = { ...draftSource, state: "enabled" as const, mapping: { v: 1 as const, columns: [
+      ...draftSource.mapping.columns, { header: "Ad", target: `custom:${id}` },
+    ] } };
+    const context = { duplicate_action: "flag", default_status: "New", lead_sources: [], has_lead_created_workflows: false,
+      custom_fields: [{ id, name: "Ad", created_by: "owner", created_at: null },
+        { id: "22222222-2222-4222-8222-222222222222", name: "Ad", created_by: null, created_at: null }] };
+    sheetsApi.mockImplementation(async (action: string) => action === "headers"
+      ? { header: ["Name", "Phone", "ad", "Campaign ad"] } : { source_id: source.id, config_version: 3 });
+    render(<AddSheetDialog source={source} context={context} onClose={vi.fn()} onSaved={vi.fn()} onNeedsReview={vi.fn()} />);
+    const second = await screen.findByRole("combobox", { name: "Field for Campaign ad" });
+    const old = screen.getByRole("combobox", { name: "Field for ad" });
+    expect(old).toHaveTextContent("Ad");
+    // Radix scrolls the focused option into view; JSDOM has no scrolling implementation.
+    HTMLElement.prototype.scrollIntoView ??= vi.fn();
+    const selectAd = async () => {
+      fireEvent.keyDown(second, { key: "Enter" });
+      fireEvent.click(await screen.findByRole("option", { name: /Ad Shared/ }));
+    };
+    await selectAd();
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(old).toHaveTextContent("Ad");
+    expect(second).toHaveTextContent("Don't import");
+    await selectAd();
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sheetsApi.mock.calls.find(([action]) => action === "save")?.[1].payload.mapping.columns)
+      .toEqual([...draftSource.mapping.columns, { header: "Campaign ad", target: `custom:${id}` }]));
+  });
+
   it("preview and draft save create nothing; a failed save keeps the draft", async () => {
     sheetsApi.mockImplementation(async (action: string) => {
       if (action === "headers") return { header: ["Name", "Phone"] };

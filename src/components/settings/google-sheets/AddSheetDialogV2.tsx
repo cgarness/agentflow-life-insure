@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { sheetsApi, SheetsApiError } from "@/lib/google-sheets/api";
 import { autoMapV2 } from "@/lib/google-sheets/autoMap";
-import { buildFieldCatalog } from "@/lib/google-sheets/fieldCatalog";
+import { buildFieldCatalog, mappedFieldIssue } from "@/lib/google-sheets/fieldCatalog";
 import { buildHeaderState, reconcileIgnored } from "@/lib/google-sheets/headerState";
 import { serverSupportsMappingV2 } from "@/lib/google-sheets/mappingGate";
 import { acknowledgementToken, isColumnsError, needsAcknowledgement, saveBlockers } from "@/lib/google-sheets/previewGate";
@@ -18,6 +18,7 @@ import MappingDialogFooter from "./MappingDialogFooter";
 import type { ReviewOverride } from "./SheetReviewDialog";
 import SheetPickStep from "./SheetPickStep";
 import { usePreviewV2 } from "./usePreviewV2";
+import { useMappingCatalog } from "./useMappingCatalog";
 import { useSheetHeaders } from "./useSheetHeaders";
 import { useSheetPick, type PickResultWithHeaders } from "./useSheetPick";
 
@@ -35,20 +36,29 @@ interface Props {
  * v2 does the v2 editor run. Otherwise the legacy editor runs unchanged — and a v2 mapping is never opened by it.
  */
 const AddSheetDialogV2: React.FC<Props> = (props) => {
-  const { context, source } = props;
-  useEffect(() => { void context.refetch(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (context.isFetchedAfterMount && context.isSuccess && !serverSupportsMappingV2(context.data)) {
-    if (source?.mapping?.v === 2) return <UnavailableNotice onClose={props.onClose} />;
-    return <AddSheetDialog source={source} context={context.data} onClose={props.onClose} onSaved={props.onSaved} onNeedsReview={props.onNeedsReview} />;
+  const { source, viewer } = props;
+  if (!viewer.id || !viewer.organizationId || viewer.isImpersonating
+    || (source && (source.user_id !== viewer.id || source.organization_id !== viewer.organizationId))) {
+    return <UnavailableNotice onClose={props.onClose} message="Open this sheet from the source owner’s account and agency." />;
   }
-  return <MappingDialogV2 {...props} />;
+  const identity = [viewer.organizationId, viewer.id, viewer.canManageAgency, source?.id ?? "new"].join(":");
+  return <ScopedDialog key={identity} {...props} />;
 };
 
-export const UnavailableNotice: React.FC<{ onClose: () => void }> = ({ onClose }) => (
+const ScopedDialog: React.FC<Props> = (props) => {
+  const { catalog, refresh } = useMappingCatalog(props.context);
+  if (catalog.status === "ready" && !catalog.refreshFailed && !serverSupportsMappingV2(catalog.context)) {
+    if (props.source?.mapping?.v === 2) return <UnavailableNotice onClose={props.onClose} />;
+    return <AddSheetDialog {...props} context={catalog.context} />;
+  }
+  return <MappingDialogV2 {...props} catalog={catalog} refresh={refresh} />;
+};
+
+export const UnavailableNotice: React.FC<{ onClose: () => void; message?: string }> = ({ onClose, message }) => (
   <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
     <DialogContent className="max-w-md" aria-describedby={undefined}>
       <DialogHeader><DialogTitle>Edit sheet</DialogTitle></DialogHeader>
-      <p className="text-sm text-muted-foreground">This sheet uses the updated column mapping, which is temporarily unavailable. It keeps importing as saved.</p>
+      <p className="text-sm text-muted-foreground">{message ?? "This sheet uses the updated column mapping, which is temporarily unavailable. It keeps importing as saved."}</p>
       <DialogFooter><Button size="sm" onClick={onClose}>Close</Button></DialogFooter>
     </DialogContent>
   </Dialog>
@@ -59,7 +69,8 @@ const fromSource = (s: SheetSourceRow): SourceDraftV2 => ({
   columns: s.mapping?.columns ?? [], ignored: s.mapping?.v === 2 ? s.mapping.ignored : [], includeExisting: s.include_existing, acknowledged: false,
 });
 
-const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, onSaved, onNeedsReview }) => {
+type MappingProps = Omit<Props, "context"> & { catalog: CatalogState; refresh: () => Promise<SheetsContext | null> };
+const MappingDialogV2: React.FC<MappingProps> = ({ source, catalog, refresh, viewer, onClose, onSaved, onNeedsReview }) => {
   const active = source !== null && source.state !== "draft";
   const [step, setStep] = useState<"pick" | "map" | "preview">(source ? "map" : "pick");
   const [pick, setPick] = useState<PickResultWithHeaders | null>(source ? { spreadsheetId: source.spreadsheet_id, spreadsheetName: source.spreadsheet_name,
@@ -76,10 +87,11 @@ const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, on
   const headersApi = useSheetHeaders(pick ? { spreadsheetId: pick.spreadsheetId, sheetId: pick.sheetId } : null, pick?.headerInfo);
   const headers = headersApi.state;
 
-  const catalog = useMemo<CatalogState>(() => (!context.isFetchedAfterMount ? { status: "loading" }
-    : context.isError || !context.data ? { status: "error" } : { status: "ready", context: context.data }),
-  [context.isFetchedAfterMount, context.isError, context.data]);
-  const fc = useMemo(() => (catalog.status === "ready" ? buildFieldCatalog(catalog.context, viewer.id) : null), [catalog, viewer.id]);
+  const refreshCatalog = async () => {
+    const fresh = await refresh();
+    return fresh && serverSupportsMappingV2(fresh) ? fresh.custom_fields : null;
+  };
+  const fc = useMemo(() => (catalog.status === "ready" && !catalog.refreshFailed ? buildFieldCatalog(catalog.context, viewer.id) : null), [catalog, viewer.id]);
   const savedMapping = source ? { columns: source.mapping?.columns ?? [], ignored: source.mapping?.v === 2 ? source.mapping.ignored : undefined } : null;
   const hs = headers.status === "ready" ? buildHeaderState(headers.data, savedMapping, draft.columns) : null;
   const mappable = hs?.mappableHeaders ?? [];
@@ -123,6 +135,8 @@ const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, on
   const validate = (needAck: boolean): boolean => {
     const r = sourceDraftV2Schema(mappable, { notImportable: outsideNeedsAck }).safeParse(draft);
     const issues = r.success ? [] : r.error.issues.filter((i) => needAck || i.path[0] !== "acknowledged").map((i) => i.message);
+    const fieldIssue = fc ? mappedFieldIssue(draft.columns, fc) : "Refresh your fields before continuing.";
+    if (fieldIssue) issues.unshift(fieldIssue);
     if (hs?.duplicatedMapped.length) issues.unshift(`Rename the repeated column in Google Sheets: ${hs.duplicatedMapped.join(", ")}`);
     setErrors(issues);
     return issues.length === 0;
@@ -130,17 +144,18 @@ const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, on
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try { await fn(); } catch (e) {
+      if (!contentRef.current) return;
       setErrors([e instanceof SheetsApiError ? (e.code.startsWith("header:duplicate") ? "A mapped column appears more than once in the sheet." : e.message)
         : "Couldn't save. Your changes are kept."]);
       // The sheet no longer matches what was previewed: show it as it is now (nothing was written).
       if (e instanceof SheetsApiError && (isColumnsError(e.code) || e.code === "inspection_incomplete")) void preview.retry();
-    } finally { setBusy(false); }
+    } finally { if (contentRef.current) setBusy(false); }
   };
   const save = async () => {
     const res = await sheetsApi<{ source_id: string; config_version: number }>("save", {
       source_id: saved?.id ?? null, expected_version: saved?.version ?? null, payload: toPayloadV2(draft, pick!), not_importable_ack: ackToken });
     const next = { id: res.source_id, version: res.config_version };
-    setSaved(next);
+    if (contentRef.current) setSaved(next);
     return next;
   };
   const saveActive = () => run(async () => {
@@ -151,13 +166,16 @@ const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, on
       return;
     }
     await save();
+    if (!contentRef.current) return;
     toast.success("Mapping saved");
     onSaved(); onClose();
   });
   const enable = () => run(async () => {
     if (blockers.length || !validate(true)) return;
     const s = await save();
+    if (!contentRef.current) return;
     const r = await sheetsApi<{ outcome: string }>("activate", { source_id: s.id, expected_version: s.version, not_importable_ack: ackToken });
+    if (!contentRef.current) return;
     toast.success(r.outcome === "already_active" ? "Already enabled" : draft.includeExisting ? "Enabled · importing existing rows" : "Enabled · watching for new rows");
     onSaved(); onClose();
   });
@@ -166,19 +184,25 @@ const MappingDialogV2: React.FC<Props> = ({ source, context, viewer, onClose, on
     <Dialog open={!sheetPick.picking} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <DialogContent ref={contentRef} className="max-h-[90vh] max-w-3xl overflow-y-auto" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>{source ? "Edit sheet" : "Add sheet"}</DialogTitle></DialogHeader>
-        {step === "pick" && <SheetPickStep pick={sheetPick} />}
+        {step === "pick" && (catalog.status === "ready" && !catalog.refreshFailed ? <SheetPickStep pick={sheetPick} />
+          : catalog.status === "loading" ? <p className="text-sm text-muted-foreground">Loading your fields…</p>
+          : <div role="alert" className="space-y-2 text-sm"><p>Couldn't load your fields.</p><Button size="sm" variant="outline" onClick={() => void refresh()}>Retry</Button></div>)}
         {step === "map" && pick && (
           <MappingStepV2 draft={draft} onChange={setDraft} headers={headers} onRetryHeaders={headersApi.retry} catalog={catalog}
-            onRetryCatalog={() => void context.refetch()} refreshCatalog={async () => (await context.refetch()).data?.custom_fields ?? null}
+            onRetryCatalog={() => void refreshCatalog()} refreshCatalog={refreshCatalog}
             saved={savedMapping} viewer={viewer} errors={errors} />
         )}
         {step === "preview" && pick && fc && (
           <>
+            {source?.mapping?.v === 1 && <p className="text-sm text-muted-foreground">Saving this preview upgrades the source to mapping v2. Unchanged selections keep their field IDs.</p>}
             <PreviewStepV2 preview={preview.state} draft={draft} onChange={setDraft} showExisting={!active} catalog={fc}
               newColumns={[...(hs?.columns.filter((c) => c.status === "new").map((c) => c.header) ?? []), ...driftSeen]}
               onRetry={() => void preview.retry()} onReviewColumns={reviewColumns} />
             {errors.length > 0 && <p className="text-xs text-destructive" role="alert">{errors[0]}</p>}
           </>
+        )}
+        {step === "preview" && !fc && (
+          <p className="text-xs text-destructive" role="alert">Go back to mapping and refresh your fields before saving.</p>
         )}
         <MappingDialogFooter step={step} active={active} busy={busy} canPreview={!!hs && !!fc} blockers={blockers}
           onBack={() => { setErrors([]); setStep("map"); }} onPreview={() => { if (validate(false)) setStep("preview"); }}

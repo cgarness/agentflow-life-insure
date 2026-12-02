@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { normalizeFieldName } from "@/lib/import-field-matching";
 import { buildFieldCatalog, unmappedRequiredFields } from "@/lib/google-sheets/fieldCatalog";
 import { applyColumnChoice, buildHeaderState, dropMissing, IGNORE_TARGET, reconcileIgnored, type HeaderState } from "@/lib/google-sheets/headerState";
 import type { CatalogField, SheetsContext, SourceDraftV2 } from "@/lib/google-sheets/schema";
@@ -24,7 +25,7 @@ function summary(ignored: number, hs: HeaderState): string {
   const n = ignored + outside;
   return `${n ? `${n} column${n === 1 ? "" : "s"} won't be imported` : "Some columns may not be imported"}${unchecked ? " (columns past the checked range included)" : ""} — you'll confirm on the next step.`;
 }
-export type CatalogState = { status: "loading" } | { status: "error" } | { status: "ready"; context: SheetsContext };
+export type CatalogState = { status: "loading" } | { status: "error" } | { status: "ready"; context: SheetsContext; refreshFailed?: boolean };
 
 interface Props {
   draft: SourceDraftV2;
@@ -41,6 +42,7 @@ interface Props {
 
 /** Mapping v2: the CURRENT sheet's columns, each imported into a field or explicitly not imported. */
 const MappingStepV2: React.FC<Props> = ({ draft, onChange, headers, onRetryHeaders, catalog, onRetryCatalog, refreshCatalog, saved, viewer, errors }) => {
+  const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState<{ header: string; name: string } | null>(null);
   const [pendingMove, setPendingMove] = useState<{ header: string; target: string; from: string } | null>(null);
   const ready = catalog.status === "ready" && headers.status === "ready";
@@ -56,12 +58,50 @@ const MappingStepV2: React.FC<Props> = ({ draft, onChange, headers, onRetryHeade
   if (!ready || !fc || !hs) return null;
 
   const mappable = hs.mappableHeaders;
-  const targetOf = (h: string) => draft.columns.find((c) => c.header === h)?.target ?? IGNORE_TARGET;
-  const usedBy = new Map(draft.columns.map((c) => [c.target, c.header]));
-  const choose = (header: string, target: string) => {
-    const from = usedBy.get(target);
-    if (target !== IGNORE_TARGET && from && from !== header) { setPendingMove({ header, target, from }); return; }
+  const currentHeaders = new Map(mappable.map((h) => [normalizeFieldName(h), h]));
+  const displayedHeader = (saved: string) => currentHeaders.get(normalizeFieldName(saved)) ?? saved;
+  const idHeader = draft.idHeader ? displayedHeader(draft.idHeader) : null;
+  const targetOf = (header: string) => draft.columns.find((c) => displayedHeader(c.header) === header)?.target ?? IGNORE_TARGET;
+  const usedBy = new Map(draft.columns.map((c) => [fc.byValue.get(c.target)?.value ?? c.target, displayedHeader(c.header)]));
+
+  const choose = (header: string, target: string, fields?: CatalogField[]): boolean => {
+    setPendingMove(null);
+    const currentCatalog = fields ? buildFieldCatalog({ custom_fields: fields }, viewer.id) : fc;
+    const option = currentCatalog.byValue.get(target);
+    if ((catalog.refreshFailed && !fields) || (target !== IGNORE_TARGET && (!option || option.disabled))) return false;
+    const occupants = option ? draft.columns.filter((c) => currentCatalog.byValue.get(c.target)?.value === option.value) : [];
+    // Keep a saved sibling UUID even if its representative changed after a promotion.
+    if (occupants.some((c) => displayedHeader(c.header) === header)) return true;
+    if (occupants.length > 1) {
+      toast.error("Several columns use this field. Review their mappings before moving it.");
+      return false;
+    }
+    if (occupants.length === 1) {
+      const from = occupants[0];
+      setPendingMove({ header, target: from.target, from: displayedHeader(from.header) });
+      return false;
+    }
     onChange(applyColumnChoice(draft, header, target, mappable));
+    return true;
+  };
+  const confirmMove = () => {
+    if (!pendingMove) return;
+    const option = fc.byValue.get(pendingMove.target);
+    const users = draft.columns.filter((c) => fc.byValue.get(c.target)?.value === option?.value);
+    setPendingMove(null);
+    if (!option || option.disabled || users.length !== 1 || displayedHeader(users[0].header) !== pendingMove.from || users[0].target !== pendingMove.target) {
+      toast.error("The field mapping changed. Review the column again.");
+      return;
+    }
+    onChange(applyColumnChoice(draft, pendingMove.header, pendingMove.target, mappable));
+  };
+  const refreshFields = async () => {
+    setRefreshing(true);
+    try {
+      if (await refreshCatalog()) toast.success("Field list refreshed");
+    } finally {
+      setRefreshing(false);
+    }
   };
   const required = unmappedRequiredFields(catalog.context, draft.columns.map((c) => c.target));
   const sources = Array.from(new Set(["Google Sheets", ...catalog.context.lead_sources]));
@@ -83,14 +123,23 @@ const MappingStepV2: React.FC<Props> = ({ draft, onChange, headers, onRetryHeade
       </div>
       <div className="space-y-1">
         <Label className="text-xs">Lead ID column</Label>
-        <Select value={draft.idHeader ?? NONE} onValueChange={(v) => onChange(reconcileIgnored({ ...draft, idHeader: v === NONE ? null : v,
-          columns: draft.columns.filter((c) => c.header !== v) }, mappable))}>
+        <Select value={idHeader ?? NONE} onValueChange={(v) => {
+          if (v === (idHeader ?? NONE)) return;
+          onChange(reconcileIgnored({ ...draft, idHeader: v === NONE ? null : v,
+            columns: draft.columns.filter((c) => displayedHeader(c.header) !== v) }, mappable));
+        }}>
           <SelectTrigger aria-label="Lead ID column"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>None — use row order</SelectItem>
             {mappable.map((h) => <SelectItem key={h} value={h}>{h}</SelectItem>)}
           </SelectContent>
         </Select>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {catalog.refreshFailed && <p role="alert" className="text-xs text-destructive">Couldn’t refresh the field list. Retry to review your mappings.</p>}
+        <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={refreshFields}>
+          {refreshing ? "Refreshing fields…" : "Refresh fields"}
+        </Button>
       </div>
       <HeaderIssues state={hs} />
       {hs.missing.length > 0 && (
@@ -99,17 +148,23 @@ const MappingStepV2: React.FC<Props> = ({ draft, onChange, headers, onRetryHeade
         </Button>
       )}
       <div className="space-y-3">
-        {hs.columns.filter((c) => c.mappable && c.header !== draft.idHeader).map((c) => (
-          <MappingColumnRow key={c.key} column={c} value={targetOf(c.header)} catalog={fc} usedBy={usedBy}
+        {hs.columns.filter((c) => c.mappable && c.header !== idHeader).map((c) => (
+          <MappingColumnRow key={c.key} column={c} value={targetOf(c.header)} catalog={fc} usedBy={usedBy} catalogUnavailable={catalog.refreshFailed}
             pendingMove={pendingMove?.header === c.header ? { target: pendingMove.target, from: pendingMove.from } : null}
-            onSelect={(t) => choose(c.header, t)}
-            onConfirmMove={() => { onChange(applyColumnChoice(draft, c.header, pendingMove!.target, mappable)); setPendingMove(null); }}
+            onSelect={(target) => {
+              if (creating?.header === c.header) setCreating(null);
+              choose(c.header, target);
+            }}
+            onConfirmMove={confirmMove}
             onCancelMove={() => setPendingMove(null)}
-            onCreate={(name) => setCreating({ header: c.header, name })}
+            onCreate={(name) => { setPendingMove(null); setCreating({ header: c.header, name }); }}
             createForm={creating?.header === c.header ? (
-              <CreateCustomFieldForm suggestedName={creating.name} fields={catalog.context.custom_fields} viewer={viewer} refreshCatalog={refreshCatalog}
+              <CreateCustomFieldForm key={creating.name} suggestedName={creating.name} fields={catalog.context.custom_fields} catalogUnavailable={catalog.refreshFailed} viewer={viewer} refreshCatalog={refreshCatalog}
                 onCancel={() => setCreating(null)}
-                onMapped={(target, message) => { setCreating(null); if (target) { onChange(applyColumnChoice(draft, c.header, target, mappable)); toast.success(message); } }} />
+                onMapped={(target, message, fields?: CatalogField[]) => {
+                  setCreating(null);
+                  if (target && choose(c.header, target, fields)) toast.success(message);
+                }} />
             ) : null} />
         ))}
       </div>

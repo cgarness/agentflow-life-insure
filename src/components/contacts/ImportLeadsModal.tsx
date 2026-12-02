@@ -20,6 +20,8 @@ import {
   classifyRequestedFieldName,
   customFieldOptionValue,
   findOptionByFieldName,
+  isCustomFieldMapping,
+  isReservedImportCustomFieldName,
   matchCsvHeaderToField,
   normalizeFieldName,
   resolveMappingToCanonicalName,
@@ -224,7 +226,25 @@ interface ImportLeadsModalProps {
   onViewLeads?: () => void;
 }
 
-const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
+// A new viewer starts with their own settings and mapping state, including on a same-agency switch.
+const ImportLeadsModal: React.FC<ImportLeadsModalProps> = props => {
+  const { user, realProfile, isImpersonating } = useAuth();
+  const scope = JSON.stringify([props.organizationId, props.currentUserId, user?.id, realProfile?.id,
+    realProfile?.role, realProfile?.is_super_admin, props.viewerRole, props.viewerIsSuperAdmin, isImpersonating]);
+  return <ScopedImportLeadsModal key={scope} {...props} />;
+};
+
+async function getLeadMappingFields(organizationId: string | null) {
+  const fields = await customFieldsApi.getAll(organizationId);
+  return fields.filter(f => f.active && f.appliesTo?.includes("Leads") && !isReservedImportCustomFieldName(f.name));
+}
+
+function fieldScopeLabel(field: CustomField, viewerId: string | undefined) {
+  if (field.scope === "agency" || field.createdBy === null) return "Agency-wide";
+  return field.createdBy && field.createdBy !== viewerId ? "Another user’s personal field" : "My personal field";
+}
+
+const ScopedImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   open,
   onClose,
   existingLeads,
@@ -268,6 +288,9 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   // for a definition this account cannot see. Keyed by column index; rendered beside the
   // column's select so the explanation outlives the toast.
   const [blockedFieldNotices, setBlockedFieldNotices] = useState<Record<number, string>>({});
+  const [fieldBusy, setFieldBusy] = useState(false);
+  const [fieldLoadError, setFieldLoadError] = useState(false);
+  const fieldSession = useRef(0);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   /** Guards auto-detection so it runs once per uploaded file, never on every rerender. */
   const autoDetectedKeyRef = useRef<string | null>(null);
@@ -342,7 +365,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
 
   const reset = () => {
     setStep(1); setFile(null); setParsing(false); setCsvHeaders([]); setCsvRows([]);
-    setMappings({}); setCreatingFieldForCol(null);
+    setMappings({}); setCreatingFieldForCol(null); setBlockedFieldNotices({});
     // `activeLeadCustomFields` is deliberately NOT cleared: it is still valid for this org and
     // session, and `loadSettings` only re-runs on an `open`/org change — clearing it here (as an
     // earlier revision did) left "Import Another File" with an empty field list and no reload.
@@ -370,37 +393,44 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   useEffect(() => {
     // Each opening starts a fresh load; auto-detection waits for THIS opening's authoritative
     // custom-field result before it runs.
+    const session = ++fieldSession.current;
+    setActiveLeadCustomFields([]);
+    setBlockedFieldNotices({});
+    setFieldLoadError(false);
+    setFieldBusy(false);
     setSettingsLoaded(false);
-    autoDetectedKeyRef.current = null;
 
     async function loadSettings() {
       try {
         const [stages, sources, fields, settings] = await Promise.all([
           pipelineSupabaseApi.getLeadStages(organizationId),
           leadSourcesSupabaseApi.getAll(organizationId),
-          customFieldsApi.getAll(organizationId),
+          getLeadMappingFields(organizationId).catch(() => {
+            if (fieldSession.current === session) setFieldLoadError(true);
+            return [];
+          }),
           contactManagementSettingsSupabaseApi.getSettings(organizationId),
         ]);
+        if (fieldSession.current !== session) return;
         setPipelineStages(stages);
         setLeadSources(sources);
-        const leadCustomFields = fields.filter(
-          (f) => f.active && Array.isArray(f.appliesTo) && f.appliesTo.includes("Leads"),
-        );
-        setActiveLeadCustomFields(leadCustomFields);
+        setActiveLeadCustomFields(fields);
         setCmsSettings(settings ?? null);
         if (stages.length > 0) {
           const defaultStage = stages.find(s => s.isDefault) || stages[0];
           setImportStatus(defaultStage.name);
         }
       } catch (err) {
+        if (fieldSession.current !== session) return;
         console.error("Error loading settings in ImportLeadsModal:", err);
       } finally {
         // Unblocks auto-detection either way — a failed settings load must not leave the
         // mapper permanently unmapped.
-        setSettingsLoaded(true);
+        if (fieldSession.current === session) setSettingsLoaded(true);
       }
     }
-    if (open) loadSettings();
+    if (open) void loadSettings();
+    return () => { fieldSession.current = session + 1; };
   }, [open, organizationId]);
 
   // Keep Lead Status select valid when pipeline stages load or change (avoids blank <select>).
@@ -454,6 +484,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
           setParsing(false);
           return;
         }
+        setBlockedFieldNotices({});
         setCsvHeaders(headers);
         setCsvRows(rows);
         // Auto-detection deliberately does NOT run here: it must see the loaded custom
@@ -502,20 +533,27 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   // Physical rows sharing one normalized name collapse to ONE logical option here. The
   // scope/createdBy/createdAt fields feed the deterministic representative rule; they are
   // never used as identity.
-  const fieldOptions = useMemo(
-    () =>
-      buildImportFieldOptions(
-        activeLeadCustomFields.map((f) => ({
-          id: f.id,
-          name: f.name,
-          scope: f.scope,
-          createdBy: f.createdBy,
-          createdAt: f.createdAt,
-        })),
-      ),
-    [activeLeadCustomFields],
-  );
-  const customOptions = useMemo(() => fieldOptions.filter((o) => o.kind === "custom"), [fieldOptions]);
+  const fieldOptions = useMemo(() => buildImportFieldOptions(activeLeadCustomFields), [activeLeadCustomFields]);
+  const customOptions = useMemo(() => fieldOptions.filter(o => o.kind === "custom"), [fieldOptions]);
+  const fieldsByValue = useMemo(() => new Map(activeLeadCustomFields.map(f => [customFieldOptionValue(f.id), f])), [activeLeadCustomFields]);
+  const optionLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const option of customOptions) {
+      const field = fieldsByValue.get(option.value)!;
+      const members = (option.memberIds ?? []).map(id => fieldsByValue.get(customFieldOptionValue(id))!);
+      const signatures = new Set(members.map(f => JSON.stringify([f.type, f.type === "Dropdown" ? f.dropdownOptions : null])));
+      const typeLabel = signatures.size > 1 ? "Conflicting types or choices" : field.type;
+      labels.set(option.value, `${option.canonicalName} · ${fieldScopeLabel(field, currentUserId)} · ${typeLabel}`);
+    }
+    return labels;
+  }, [customOptions, fieldsByValue, currentUserId]);
+  const optionsByValue = useMemo(() => {
+    const byValue = new Map(fieldOptions.map(option => [option.value, option]));
+    for (const option of customOptions) {
+      for (const id of option.memberIds ?? []) byValue.set(customFieldOptionValue(id), option);
+    }
+    return byValue;
+  }, [fieldOptions, customOptions]);
 
   const runAutoDetect = useCallback(
     (headers: string[], options: readonly ImportFieldOption[]) => {
@@ -555,9 +593,9 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   const duplicateMappings = useMemo(() => {
     const vals = Object.entries(mappings).filter(([, v]) => v !== DO_NOT_IMPORT);
     const counts: Record<string, number[]> = {};
-    vals.forEach(([i, v]) => { (counts[v] ??= []).push(Number(i)); });
+    vals.forEach(([i, v]) => { (counts[optionsByValue.get(v)?.value ?? v] ??= []).push(Number(i)); });
     return Object.entries(counts).filter(([, indices]) => indices.length > 1).flatMap(([, indices]) => indices);
-  }, [mappings]);
+  }, [mappings, optionsByValue]);
 
   const unmappedRequiredCustomFields = useMemo(() => {
     // Matched by CANONICAL NAME, not by physical id. A required field with several
@@ -591,6 +629,8 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   }, [mappings, cmsSettings]);
 
   const canContinueStep2 =
+    settingsLoaded && !fieldBusy && !fieldLoadError &&
+    !Object.values(mappings).some(v => isCustomFieldMapping(v) && !fieldsByValue.has(v)) &&
     phoneIsMapped &&
     nameIsMapped &&
     duplicateMappings.length === 0 &&
@@ -616,11 +656,32 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     setMappings(prev => ({ ...prev, [colIdx]: value }));
   };
 
+  const refreshFields = async (session: number) => {
+    const fields = await getLeadMappingFields(organizationId);
+    if (session !== fieldSession.current) return null;
+    setActiveLeadCustomFields(fields);
+    setFieldLoadError(false);
+    return fields;
+  };
+
+  const refreshMappingFields = async () => {
+    const session = fieldSession.current;
+    setFieldBusy(true);
+    try {
+      if (await refreshFields(session)) setBlockedFieldNotices({});
+    } catch {
+      if (fieldSession.current === session) setFieldLoadError(true);
+    } finally {
+      if (fieldSession.current === session) setFieldBusy(false);
+    }
+  };
+
   const handleCreateCustomField = async () => {
+    const session = fieldSession.current;
     if (!newFieldLabel.trim() || creatingFieldForCol === null) return;
     // The INSERT stamps created_by = auth.uid() — the REAL operator — so under "View As" the field would
     // belong to the operator, not to the user being viewed. Refuse before classification or any network
-    // call; the column keeps its current mapping and Cancel still returns it to Do Not Import.
+    // call and keep the original column mapping.
     if (isImpersonating) {
       setNewFieldError(CUSTOM_FIELD_MESSAGES.viewAs);
       toast.error(CUSTOM_FIELD_MESSAGES.viewAs);
@@ -628,6 +689,11 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     }
     const trimmedName = newFieldLabel.trim();
     const targetCol = creatingFieldForCol;
+
+    if (isReservedImportCustomFieldName(trimmedName) && normalizeFieldName(trimmedName) !== "full name") {
+      setNewFieldError("AgentFlow uses this name for import metadata. Choose a different name.");
+      return;
+    }
 
     // The canonical name is never decorated: "(Custom)" is UI-only and must not be typed
     // into or persisted as part of a field name.
@@ -671,29 +737,53 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     const verdict = classifyRequestedFieldName(trimmedName, activeLeadCustomFields,
       mappingV2FlagOn() ? { standardNames: STANDARD_LEAD_FIELD_NAMES } : undefined);
 
+    const showNotice = (notice: string) => {
+      setBlockedFieldNotices(prev => ({ ...prev, [targetCol]: notice }));
+      setCreatingFieldForCol(null);
+      setNewFieldError("");
+      toast.error(notice);
+    };
+    const reuse = (option: ImportFieldOption, rows: CustomField[]) => {
+      const members = rows.filter(f => option.memberIds?.includes(f.id));
+      const differentType = members.some(f => f.type !== parsed.data.type ||
+        (f.type === "Dropdown" && JSON.stringify(f.dropdownOptions ?? []) !== JSON.stringify(dropdownOptions)));
+      if (differentType) {
+        const types = [...new Set(members.map(f => f.type))].join(" and ");
+        showNotice(`${option.canonicalName} already exists (${types}). Its type or choices differ from this request. Select the existing field from the list to use it.`);
+        return;
+      }
+      setMapping(targetCol, option.value);
+      setCreatingFieldForCol(null);
+      setNewFieldError("");
+      toast.success(`${option.canonicalName} already exists and was selected.`);
+    };
+    const refreshAfterOperation = async (failure: string) => {
+      try {
+        return await refreshFields(session);
+      } catch {
+        if (fieldSession.current === session) {
+          setFieldLoadError(true);
+          showNotice(failure);
+        }
+        return null;
+      }
+    };
     if (verdict.kind === "standard") {
       const canAdd = realProfile?.role === "Admin" || realProfile?.is_super_admin === true;
-      const blocked = (notice: string) => {
-        setMappings(prev => ({ ...prev, [targetCol]: DO_NOT_IMPORT }));
-        setBlockedFieldNotices(prev => ({ ...prev, [targetCol]: notice }));
-        setCreatingFieldForCol(null);
-        setNewFieldError("");
-        toast.error(notice);
-      };
-      if (!canAdd) { blocked(`${verdict.name} is a standard field shared by your agency. Ask an Admin to add it, then map this column.`); return; }
+      if (!canAdd) { showNotice(`${verdict.name} is a standard field shared by your agency. Ask an Admin to add it, then refresh fields.`); return; }
+      setFieldBusy(true);
       try {
         await provisionStandardLeadFields(false);
-        const refreshed = (await customFieldsApi.getAll(organizationId))
-          .filter((f) => f.active && Array.isArray(f.appliesTo) && f.appliesTo.includes("Leads"));
-        setActiveLeadCustomFields(refreshed);
-        const added = refreshed.find((f) => normalizeFieldName(f.name) === normalizeFieldName(verdict.name));
-        if (!added) { blocked(`${verdict.name} exists as someone's personal field. Make it agency-wide in Settings → Contact Management first.`); return; }
-        setMappings(prev => ({ ...prev, [targetCol]: customFieldOptionValue(added.id) }));
-        setCreatingFieldForCol(null);
-        setNewFieldError("");
-        toast.success(`${added.name} was added for your agency.`);
+        if (session !== fieldSession.current) return;
+        const refreshed = await refreshAfterOperation("Standard field setup finished. Refresh fields to see which definitions are available.");
+        if (!refreshed) return;
+        const option = findOptionByFieldName(verdict.name, buildImportFieldOptions(refreshed), "custom");
+        if (!option) { showNotice(CUSTOM_FIELD_MESSAGES.mappingUnavailable); return; }
+        reuse(option, refreshed);
       } catch (err) {
-        setNewFieldError(err instanceof Error ? err.message : "The field was not created. Try again.");
+        if (session === fieldSession.current) setNewFieldError(err instanceof Error ? err.message : "Standard field setup failed.");
+      } finally {
+        if (session === fieldSession.current) setFieldBusy(false);
       }
       return;
     }
@@ -702,7 +792,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     if (verdict.kind === "builtin") {
       const builtIn = findOptionByFieldName(verdict.builtInName, fieldOptions, "standard");
       if (builtIn) {
-        setMappings((prev) => ({ ...prev, [targetCol]: builtIn.value }));
+        setMapping(targetCol, builtIn.value);
         setCreatingFieldForCol(null);
         setNewFieldError("");
         toast.success(`'${builtIn.canonicalName}' is a built-in AgentFlow field — this column was mapped to it.`);
@@ -716,15 +806,13 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         (o) => o.kind === "custom" && o.memberIds?.includes(verdict.field.id),
       );
       if (existingCustom) {
-        setMappings((prev) => ({ ...prev, [targetCol]: existingCustom.value }));
-        setCreatingFieldForCol(null);
-        setNewFieldError("");
-        toast.success(`${existingCustom.canonicalName} already exists and was selected.`);
+        reuse(existingCustom, activeLeadCustomFields);
         return;
       }
     }
 
     setNewFieldError("");
+    setFieldBusy(true);
     try {
       // Use the RETURNED row: its id is the stable mapping identity and its name is the
       // canonical server-side value (never the local input string).
@@ -738,6 +826,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         dropdownOptions,
       }, organizationId);
 
+      if (fieldSession.current !== session) return;
       if (!created?.id) {
         // No authoritative row => no mapping. Never leave a false selection behind.
         setNewFieldError("The field was not created. Try again.");
@@ -747,72 +836,29 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
       // Add to the option list and map the originating column in the SAME commit, so no
       // render can observe the field without its mapping.
       setActiveLeadCustomFields(prev => [...prev, created]);
-      setMappings(prev => ({ ...prev, [targetCol]: customFieldOptionValue(created.id) }));
+      setMapping(targetCol, customFieldOptionValue(created.id));
       setCreatingFieldForCol(null);
       toast.success(`Custom field '${created.name}' created`);
-    } catch (err: any) /* eslint-disable-line @typescript-eslint/no-explicit-any */ {
+    } catch (err) {
+      if (session !== fieldSession.current) return;
       if (isOrganizationWideCustomFieldConflict(err)) {
-        // The database refused the INSERT because this normalized name is already taken
-        // somewhere in the organization. Refetch once: the existing definition may simply
-        // not have been loaded yet.
-        let refreshed: CustomField[] = activeLeadCustomFields;
-        try {
-          const fields = await customFieldsApi.getAll(organizationId);
-          refreshed = fields.filter(
-            (f) => f.active && Array.isArray(f.appliesTo) && f.appliesTo.includes("Leads"),
-          );
-          setActiveLeadCustomFields(refreshed);
-        } catch {
-          // Keep the list we already have; the fail-closed branch below still applies.
-        }
-
-        const refreshedOptions = buildImportFieldOptions(
-          refreshed.map((f) => ({
-            id: f.id,
-            name: f.name,
-            scope: f.scope,
-            createdBy: f.createdBy,
-            createdAt: f.createdAt,
-          })),
-        );
-        const nowVisible = findOptionByFieldName(trimmedName, refreshedOptions, "custom");
-        if (nowVisible) {
-          setMappings(prev => ({ ...prev, [targetCol]: nowVisible.value }));
-          setCreatingFieldForCol(null);
-          setNewFieldError("");
-          toast.success(`${nowVisible.canonicalName} already exists and was selected.`);
-          return;
-        }
-
-        // FAIL CLOSED. The definition exists in this agency but `custom_fields_select`
-        // does not expose it to this account — it belongs to another user's personal
-        // scope. Mapping the column by NAME alone would import values into a field the
-        // importer could never see or manage afterwards through the normal contact-field
-        // read path, which is exactly what must not happen. The column is returned to
-        // Do Not Import and the reason is stated plainly. This is a TEMPORARY limitation
-        // of the personal-field visibility model, tracked as the Custom Field Ownership /
-        // Visibility Canonicalization follow-up.
-        const notice =
-          `A field named '${trimmedName}' already exists in this agency, but it isn't available ` +
-          `to your account. Ask an Admin to make the field available before importing this column.`;
-        setMappings(prev => ({ ...prev, [targetCol]: DO_NOT_IMPORT }));
-        setBlockedFieldNotices(prev => ({ ...prev, [targetCol]: notice }));
-        setCreatingFieldForCol(null);
-        setNewFieldError("");
-        toast.error(notice);
+        const refreshed = await refreshAfterOperation("This name already exists. Refresh fields to check whether it is available for Lead mapping.");
+        if (!refreshed) return;
+        const option = findOptionByFieldName(trimmedName, buildImportFieldOptions(refreshed), "custom");
+        if (option) reuse(option, refreshed);
+        else showNotice(CUSTOM_FIELD_MESSAGES.mappingUnavailable);
         return;
       }
-
       // Creation failed: the column keeps whatever it had. No false mapping.
-      toast.error(err.message || "Failed to create custom field");
-      setNewFieldError(err?.message || "Failed to create custom field");
+      const message = err instanceof Error ? err.message : "Failed to create custom field";
+      toast.error(message);
+      setNewFieldError(message);
+    } finally {
+      if (session === fieldSession.current) setFieldBusy(false);
     }
   };
 
   const cancelCreateField = () => {
-    if (creatingFieldForCol !== null) {
-      setMappings(prev => ({ ...prev, [creatingFieldForCol]: DO_NOT_IMPORT }));
-    }
     setCreatingFieldForCol(null);
     setNewFieldError("");
   };
@@ -969,7 +1015,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   }, [effectiveImportAssign, campaignMode, selectedCampaignId, newCampaignName]);
 
   const canStartImportStep3 =
-    importableCount > 0 && assignmentSelectionValid && optionalCampaignBlockValid;
+    canContinueStep2 && importableCount > 0 && assignmentSelectionValid && optionalCampaignBlockValid;
 
   // ---- Provenance + finalize (Contacts Build 3) ----
   // Persists the import_history row (real inserted IDs), tags campaign queue rows with that history id,
@@ -1095,6 +1141,12 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
       return;
     }
 
+    if (!canContinueStep2) {
+      setStep(2);
+      toast.error("Review your field mappings before importing.");
+      return;
+    }
+
     let resolvedCampaignId: string | undefined;
 
     // Submit-time re-validation. The picker already filters, but a stale UI (or a client
@@ -1168,7 +1220,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         Object.entries(mappings).forEach(([idx, value]) => {
           if (value === DO_NOT_IMPORT) return;
           if ((AGENTFLOW_FIELDS as readonly string[]).includes(value)) return;
-          const canonical = resolveMappingToCanonicalName(value, fieldOptions);
+          const canonical = fieldsByValue.get(value)?.name;
           if (!canonical || canonical === "Full Name") return;
           const val = r.row[Number(idx)]?.trim();
           if (val) customFieldsData[canonical] = val;
@@ -1361,16 +1413,20 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   // ---- Step 2 UI: Field Mapping ----
   const renderStep2 = () => (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm">
           <span className={autoMatchedCount === csvHeaders.length ? "text-green-500" : "text-yellow-500"}>
             {autoMatchedCount} of {csvHeaders.length} columns auto-matched
           </span>
         </p>
-        <button onClick={autoDetectAgain} className="text-sm text-primary hover:underline flex items-center gap-1">
+        <button type="button" onClick={refreshMappingFields} disabled={fieldBusy || !settingsLoaded}
+          className="text-sm text-primary hover:underline disabled:opacity-50">Refresh fields</button>
+        <button disabled={fieldBusy || !settingsLoaded} onClick={autoDetectAgain} className="text-sm text-primary hover:underline flex items-center gap-1">
           <RefreshCw className="w-3 h-3" /> Auto-detect again
         </button>
       </div>
+
+      {fieldLoadError && <p role="status" className="text-sm text-destructive">Fields could not be loaded. Select Refresh fields to retry.</p>}
 
       {!phoneIsMapped && (
         <div className="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/20 rounded-lg text-sm text-destructive">
@@ -1406,10 +1462,11 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         <div className="border border-primary/30 bg-muted/50 rounded-lg p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-foreground">Create Custom Field</h4>
-            <button onClick={cancelCreateField} className="text-muted-foreground hover:text-foreground transition-colors duration-150">
+            <button onClick={cancelCreateField} disabled={fieldBusy} className="text-muted-foreground hover:text-foreground transition-colors duration-150">
               <X className="w-4 h-4" />
             </button>
           </div>
+          <p className="text-xs text-muted-foreground">New custom fields are personal. {mappingV2FlagOn() && "An Admin can add standard fields for the agency. "}An Admin can share their own personal field, and a Super Admin can share another owner’s field in this agency.</p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">Field Label *</label>
@@ -1457,12 +1514,12 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
             </label>
           </div>
           <div className="flex justify-end gap-2">
-            <button onClick={cancelCreateField} className="h-8 px-3 rounded-md border border-border bg-background text-muted-foreground text-sm hover:bg-accent transition-colors duration-150">
+            <button onClick={cancelCreateField} disabled={fieldBusy} className="h-8 px-3 rounded-md border border-border bg-background text-muted-foreground text-sm hover:bg-accent transition-colors duration-150">
               Cancel
             </button>
             <button
               onClick={handleCreateCustomField}
-              disabled={!newFieldLabel.trim()}
+              disabled={!newFieldLabel.trim() || fieldBusy || !settingsLoaded || fieldLoadError}
               className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors duration-150 disabled:opacity-40"
             >
               Create & Map Field
@@ -1471,7 +1528,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         </div>
       )}
 
-      <div className="overflow-auto border rounded-lg scrollbar-thin scrollbar-thumb-muted-foreground/20" style={{ maxHeight: creatingFieldForCol !== null ? "250px" : "450px" }}>
+      <div className={cn("overflow-auto border rounded-lg scrollbar-thin scrollbar-thumb-muted-foreground/20", creatingFieldForCol !== null ? "max-h-[250px]" : "max-h-[450px]")}>
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-card z-10">
             <tr className="border-b">
@@ -1484,14 +1541,15 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
           <tbody>
             {csvHeaders.map((header, i) => {
               const mapped = mappings[i];
-              const mappedOption = fieldOptions.find((o) => o.value === mapped);
-              const isStandardField = mappedOption?.kind === "standard";
+              const mappedOption = optionsByValue.get(mapped);
+              const selectedField = fieldsByValue.get(mapped);
+              const unavailable = mapped && isCustomFieldMapping(mapped) && !selectedField;
+              const historicalMember = !!selectedField && mappedOption?.value !== mapped;
               // Auto-matched applies to custom fields too now that they participate in detection.
               const isAutoMatched =
                 mapped !== DO_NOT_IMPORT &&
                 !!mappedOption &&
                 matchCsvHeaderToField(header, fieldOptions)?.value === mapped;
-              const isCustomField = mappedOption?.kind === "custom";
               const isDuplicate = duplicateMappings.includes(i);
               const rawPreview = csvRows.find(r => r[i]?.trim())?.[i]?.trim() || "";
               const previewVal =
@@ -1508,13 +1566,17 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                   <td className="p-3">
                     <div className="flex items-center gap-2">
                       <select
-                        value={mapped}
+                        aria-label={`Map ${header}`}
+                        disabled={fieldBusy || !settingsLoaded}
+                        value={mapped ?? DO_NOT_IMPORT}
                         onChange={e => setMapping(i, e.target.value)}
                         className={`h-8 px-2 rounded-md bg-muted text-foreground text-sm border focus:ring-2 focus:ring-primary/50 focus:outline-none transition-colors duration-150 ${
                           isDuplicate ? "border-destructive" : "border-border"
                         }`}
                       >
                         <option value={DO_NOT_IMPORT}>{DO_NOT_IMPORT}</option>
+                        {historicalMember && <option value={mapped} hidden>{selectedField.name} · {fieldScopeLabel(selectedField, currentUserId)} · {selectedField.type}</option>}
+                        {unavailable && <option value={mapped} disabled>Unavailable field — choose a mapping</option>}
                         {/* value = stable identity, rendered text = display only. Custom
                             options are ONE PER LOGICAL NAME: several physical rows that
                             normalize identically are collapsed upstream, so the same field
@@ -1529,9 +1591,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                         </optgroup>
                         {customOptions.length > 0 && (
                           <optgroup label="Custom Fields">
-                            {customOptions.map(o => (
-                              <option key={o.value} value={o.value}>{o.canonicalName}</option>
-                            ))}
+                            {customOptions.map(o => <option key={o.value} value={o.value}>{optionLabels.get(o.value)}</option>)}
                           </optgroup>
                         )}
                         <option value={CREATE_NEW_FIELD} className="text-primary">➕ Create as new custom field...</option>
@@ -1539,10 +1599,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                       {isAutoMatched && (
                         <span className="text-xs px-1.5 py-0.5 bg-green-500/10 text-green-500 rounded-full whitespace-nowrap">Auto-matched</span>
                       )}
-                      {isCustomField && (
-                        <span className="text-xs px-1.5 py-0.5 bg-green-500/10 text-green-500 rounded-full whitespace-nowrap">Custom field</span>
-                      )}
-                      {!isAutoMatched && !isCustomField && mapped === "Do Not Import" && (
+                      {!isAutoMatched && mapped === DO_NOT_IMPORT && (
                         <span className="text-xs px-1.5 py-0.5 bg-yellow-500/10 text-yellow-500 rounded-full whitespace-nowrap">Review needed</span>
                       )}
                       {isDuplicate && (
@@ -1553,7 +1610,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                       // Outlives the toast: the column stays unmapped until the user acts.
                       <p
                         role="alert"
-                        className="mt-1.5 text-xs text-yellow-500 max-w-[420px] leading-relaxed"
+                        className="mt-1.5 text-xs text-badge-warning-text max-w-[420px] leading-relaxed"
                       >
                         {blockedFieldNotices[i]}
                       </p>
@@ -2196,7 +2253,7 @@ const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         )}>
           <div className="flex items-center gap-3">
             {step > 1 && step < 4 && (
-              <button onClick={() => setStep(step - 1)} className="text-muted-foreground hover:text-foreground transition-colors duration-150">
+              <button onClick={() => setStep(step - 1)} disabled={fieldBusy} className="text-muted-foreground hover:text-foreground transition-colors duration-150">
                 <ArrowLeft className="w-5 h-5" />
               </button>
             )}

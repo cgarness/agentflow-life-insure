@@ -182,6 +182,8 @@ describe("CUSTOM_FIELD_MESSAGES — the approved wording (D-5), pinned verbatim"
   it("matches the approved table exactly", () => {
     expect(CUSTOM_FIELD_MESSAGES).toEqual({
       orgWideConflict: "A custom field with this name already exists in this agency.",
+      mappingUnavailable:
+        "This name is already used in your agency and isn’t available for Lead mapping. Ask your agency Admin to review it, then refresh fields.",
       ownerConflict: "A custom field with this name already exists.",
       denied: {
         create:
