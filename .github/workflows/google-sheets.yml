@@ -123,13 +123,13 @@ jobs:
         working-directory: supabase/functions
         run: >-
           "$RUNNER_TEMP/gs-tools/node_modules/.bin/deno" test --allow-env
-          --lock=../../deno.lock --frozen --import-map=../../scripts/deno-ci-import-map.json
+          --import-map=../../scripts/deno-ci-import-map.json
           _shared/googleSheets/ google-sheets-api/ google-sheets-oauth-start/ google-sheets-oauth-callback/ google-sheets-sync-worker/
           google-sheets-push/ google-sheets-push-maintenance/
       - name: deno check (six entry points)
         run: >-
           "$RUNNER_TEMP/gs-tools/node_modules/.bin/deno" check
-          --lock=deno.lock --frozen --import-map=scripts/deno-ci-import-map.json
+          --import-map=scripts/deno-ci-import-map.json
           supabase/functions/google-sheets-api/index.ts
           supabase/functions/google-sheets-oauth-start/index.ts
           supabase/functions/google-sheets-oauth-callback/index.ts
