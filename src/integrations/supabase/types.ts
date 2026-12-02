@@ -6002,6 +6002,10 @@ export type Database = {
       contact_number_modes: { Args: Record<PropertyKey, never>; Returns: Json }
       get_contact_communication_channels: { Args: { p_org: string; p_contact: string; p_type: string }; Returns: Json }
       record_contact_communication_opt_out: { Args: { p_org: string; p_contact: string; p_type: string; p_channel: string }; Returns: undefined }
+      quick_call_visible_phone_matches: {
+        Args: { p_phone: string | null; p_organization_id: string; p_search?: string | null }
+        Returns: Json
+      }
       preview_contact_numbers: { Args: { p_contact: string; p_type: string; p_campaign?: string | null }; Returns: Json }
       contact_number_options: { Args: { p_contact: string; p_type: string }; Returns: Json }
       change_contact_number: { Args: { p_contact: string; p_type: string; p_channel: string; p_number: string | null; p_generation: number; p_reason: string }; Returns: Json }

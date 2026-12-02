@@ -5,6 +5,7 @@ on:
       - 'src/**'
       - 'supabase/**'
       - 'scripts/run_dialer_dnc_tests.sh'
+      - 'scripts/sticky-numbers/*quick-call*.mjs'
       - 'scripts/tests/dialer-reliability/**'
       - 'docs/plans/2026-11-04-dialer-reliability/**'
       - '.github/workflows/dialer-dnc-backend.yml'
@@ -53,7 +54,47 @@ jobs:
           npx vitest run dialer twilio teamOpen teamCampaign dncCheck
           useTeamOpen caller-id-selection convertLeadModalPolicyFields
           leadDisposition outboundPathPinned
+          src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx
       - run: npx tsc --noEmit
       - name: Remove disposable PostgreSQL
         if: always()
         run: docker rm --force agentflow-dnc-postgres
+
+  quick-call-postgrest:
+    name: Quick Call visibility through authenticated PostgREST
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare disposable PostgreSQL and pinned PostgREST
+        run: |
+          docker run -d --name quick-call-pg -p 127.0.0.1:55439:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
+          for attempt in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 55439 -U postgres; then break; fi
+            sleep 1
+          done
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output postgrest.tar.xz \
+            https://github.com/PostgREST/postgrest/releases/download/v13.0.7/postgrest-v13.0.7-linux-static-x86-64.tar.xz
+          echo '4153f81ccc40e7b735edc89cd84b49da25ba27eb37d57c7f6a82c9005a0b762b  postgrest.tar.xz' | sha256sum -c -
+          tar -xJf postgrest.tar.xz
+      - name: Compare visible contacts and grants under agent JWTs
+        env:
+          QUICK_CALL_TEST_ADMIN_URL: postgresql://postgres@127.0.0.1:55439/postgres
+          STICKY_TEST_URL: postgresql://postgres@127.0.0.1:55439/quick_call_candidate
+          STICKY_POSTGREST: ${{ runner.temp }}/postgrest
+        run: |
+          node scripts/sticky-numbers/prepare-quick-call-test-db.mjs
+          node scripts/sticky-numbers/quick-call-visible-phone-tests.mjs
+      - name: Remove disposable PostgreSQL
+        if: always()
+        run: docker rm -f quick-call-pg
