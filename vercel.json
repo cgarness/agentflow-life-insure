@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "fix/login-workspace-transition": false,
       "fix/login-agency-profile": false,
       "fix/manual-quick-call": false,
       "plan/sheets-field-visibility": false,

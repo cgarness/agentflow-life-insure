@@ -1,16 +1,16 @@
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import Logo from "@/components/shared/Logo";
 import { ONBOARDING_CARD_CLASS, ONBOARDING_HAIRLINE_CLASS } from "@/components/onboarding/onboardingTheme";
 
 /**
- * Branded loading screen for `/onboarding` — the same black page and dark navy
- * card as the wizard itself, with visible status text instead of a bare spinner.
+ * Shared loading screen for workspace verification and onboarding.
  *
  * The status text lives in a `role="status"` live region so assistive technology
  * announces it; the spinner is decorative and never the only signal.
  */
-const OnboardingLoadingState: React.FC = () => {
+const OnboardingLoadingState = ({ onSignOut }: { onSignOut?: () => Promise<void> }) => {
   useEffect(() => {
     document.body.classList.add("bg-black");
     return () => document.body.classList.remove("bg-black");
@@ -31,6 +31,12 @@ const OnboardingLoadingState: React.FC = () => {
             </p>
           </div>
         </div>
+        {onSignOut && (
+          <div className="absolute inset-x-0 bottom-0 flex translate-y-1/2 justify-center">
+            <Button variant="ghost" className="min-h-11 text-slate-300"
+              onClick={() => void onSignOut().catch(() => undefined)}>Sign out</Button>
+          </div>
+        )}
       </main>
     </div>
   );

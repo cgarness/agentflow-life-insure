@@ -1,3 +1,13 @@
+## December 2, 2026 — Keep the workspace loader visible across overlapping login checks
+
+Chris reported the agency-profile recovery screen still appeared just before “Preparing your workspace…” on iPhone. Mobile WebKit on the published PR #547 bundle reproduced that exact order with a simulated transient profile failure and a session recheck. A separate overlap between a session refresh and a newer agreement read displayed a similar agency-verification error even when all reads succeeded. Production logs showed successful reads during the inspected period. They do not establish which sequence occurred on the reported device.
+
+The agreement and session checks now use the shared workspace loader. A superseded refresh cannot display recovery while the current check is pending. An initial CRM profile read retries once after 250 ms for a transport failure, timeout or server error. The current session, agent and agency must still verify before CRM content mounts. A confirmed denial or missing profile offers recovery immediately. An already-verified workspace stays mounted during a temporary background failure.
+
+**Files.** Updated `src/components/auth/CommunicationsAgreementGate.tsx`, `src/components/onboarding/OnboardingLoadingState.tsx`, `src/contexts/AuthContext.tsx`, their agreement and identity regression tests, the root implementation plan and the review branch exclusion in `vercel.json`.
+
+**Verification and release.** All 337 focused tests passed. On a local production build with synthetic responses, mobile WebKit exercised fresh and restored sessions, overlapping checks, temporary and sustained failures, and manual recovery. Desktop Chromium exercised password sign-in. The browser recorded zero premature protected contact or dashboard reads. The production build and root TypeScript passed. Application TypeScript reported the same 77 diagnostics as PR #547, and changed-file lint reported three existing warnings. Prepared for review on `fix/login-workspace-transition`. Release to the primary frontend is pending. This change requires no backend action.
+
 ## December 2, 2026 — Keep the workspace loader visible while verifying an agency profile
 
 The CRM waits for the current real-profile lookup after sign-in. A successful match opens the workspace. A finished lookup with a missing or conflicting profile offers retry and sign-out. An older session snapshot or superseded profile request cannot complete the current check. A routine token refresh keeps an already-verified workspace mounted. The accepted actor and agency are checked before a profile can start another claims refresh.

@@ -24,6 +24,7 @@
 import React from "react";
 import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 import { CrmProfileGate } from "@/components/auth/CrmProfileGate";
+import { PROFILE_FETCH_FALLBACK_SELECT } from "@/lib/profile-fetch-columns";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,7 +35,7 @@ const SUPER_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const TARGET = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const TARGET_2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
-interface Deferred { kind: "profile" | "target"; id: string; release: () => void }
+interface Deferred { kind: "profile" | "target"; id: string; columns: string; release: () => void }
 
 const dbState = vi.hoisted(() => ({
   profiles: [] as Record<string, unknown>[],
@@ -68,7 +69,7 @@ const storageState = vi.hoisted(() => ({ raw: null as string | null }));
 
 vi.mock("@/integrations/supabase/client", () => {
   function makeBuilder(table: string) {
-    const rec = { eq: {} as Record<string, unknown> };
+    const rec = { eq: {} as Record<string, unknown>, columns: "" };
 
     const settle = () => {
       if (table !== "profiles") return { data: null, error: null };
@@ -88,7 +89,10 @@ vi.mock("@/integrations/supabase/client", () => {
       if (table !== "profiles") return Promise.resolve(settle());
       const id = typeof rec.eq.id === "string" ? rec.eq.id : "";
       const isTarget = typeof rec.eq.organization_id === "string";
-      if (!isTarget && dbState.profileThrow) return Promise.reject(new Error("Offline"));
+      if (!isTarget && dbState.profileThrow) {
+        dbState.queries.push({ id });
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
       // Scoped to the target read on purpose: throwing for the PROFILE read too would stop the
       // profile ever loading, so the restore would never start and the test would pass vacuously.
       if (isTarget && dbState.targetThrow) {
@@ -104,6 +108,7 @@ vi.mock("@/integrations/supabase/client", () => {
         return new Promise((res) => {
           (dbState.pending as Deferred[]).push({
             kind: isTarget ? "target" : "profile",
+            columns: rec.columns,
             id,
             release: () => res(settle()),
           });
@@ -113,7 +118,7 @@ vi.mock("@/integrations/supabase/client", () => {
     };
 
     const b: Record<string, unknown> = {
-      select() { return b; },
+      select(columns: string) { rec.columns = columns; return b; },
       eq(col: string, val: unknown) { rec.eq[col] = val; return b; },
       maybeSingle() { return resolveRead(); },
       single() { return resolveRead(); },
@@ -1365,16 +1370,80 @@ describe("agency profile screen during login", () => {
     expect(await screen.findByText("Verified workspace")).toBeVisible();
   });
 
-  it.each(["missing", "database error", "transport error", "another agency"])(
+  it("keeps the workspace loader visible through a 503 and a successful retry", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    dbState.holdProfile.add(SUPER_A);
+    dbState.profileError = "Temporarily unavailable";
+    dbState.profileErrorStatus = 503;
+    renderWorkspace();
+    await awaitPending("profile", SUPER_A);
+    await act(() => pending()[0].release());
+    expectPending();
+    await waitFor(() => expect(pending()).toHaveLength(2));
+    expectPending();
+    dbState.profileError = null;
+    await act(() => pending()[1].release());
+    expect(await screen.findByText("Verified workspace")).toBeVisible();
+    expect(dbState.queries).toHaveLength(2);
+  });
+
+  it("retries the explicit fallback columns after a temporary fallback failure", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    dbState.holdProfile.add(SUPER_A);
+    dbState.profileError = "column does not exist";
+    dbState.profileErrorStatus = 400;
+    renderWorkspace();
+    await awaitPending("profile", SUPER_A);
+    await act(() => pending()[0].release());
+    await waitFor(() => expect(pending()).toHaveLength(2));
+    dbState.profileError = "Request timeout";
+    dbState.profileErrorStatus = 408;
+    await act(() => pending()[1].release());
+    expectPending();
+    await waitFor(() => expect(pending()).toHaveLength(3));
+    expect(pending().map(request => request.columns)).toEqual(["*", PROFILE_FETCH_FALLBACK_SELECT, PROFILE_FETCH_FALLBACK_SELECT]);
+    dbState.profileError = null;
+    await act(() => pending()[2].release());
+    expect(await screen.findByText("Verified workspace")).toBeVisible();
+  });
+
+  it("discards a scheduled retry when the agent signs out", async () => {
+    vi.useFakeTimers();
+    try {
+      dbState.sessionUserId = SUPER_A;
+      dbState.profiles = [superRow(SUPER_A)];
+      dbState.profileError = "Temporarily unavailable";
+      dbState.profileErrorStatus = 503;
+      renderWorkspace();
+      await act(async () => {});
+      expect(dbState.queries).toHaveLength(1);
+      expectPending();
+      await act(() => fireAuth("SIGNED_OUT", null));
+      await act(() => vi.runOnlyPendingTimersAsync());
+      expect(dbState.queries).toHaveLength(1);
+      expect(screen.getByText("Signed out")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["missing", "database error", "transport error", "another agency", "denied", "rate limited"])(
     "offers recovery after a completed lookup reports %s", async outcome => {
       dbState.sessionUserId = SUPER_A;
       dbState.sessionOrganization = ORG;
       dbState.profiles = outcome === "missing" ? []
         : [superRow(SUPER_A, { organization_id: outcome === "another agency" ? OTHER_ORG : ORG })];
-      if (outcome === "database error") dbState.profileError = "Unavailable";
+      if (["database error", "denied", "rate limited"].includes(outcome)) {
+        dbState.profileError = "Unavailable";
+        dbState.profileErrorStatus = { denied: 403, "rate limited": 429 }[outcome] ?? 503;
+      }
       dbState.profileThrow = outcome === "transport error";
       renderWorkspace();
       expect(await screen.findByText(failure)).toBeVisible();
+      const retryable = outcome === "database error" || outcome === "transport error";
+      expect(dbState.queries).toHaveLength(retryable ? 2 : 1);
       expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
       expect(screen.queryByText("Verified workspace")).toBeNull();
@@ -1392,6 +1461,24 @@ describe("agency profile screen during login", () => {
     expect(screen.getByText("Verified workspace")).toBe(workspace);
     await act(() => pendingFor("profile", SUPER_A)!.release());
     expect(screen.getByText("Verified workspace")).toBe(workspace);
+  });
+
+  it("keeps a verified workspace mounted without retrying a background outage", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    renderWorkspace();
+    const workspace = await screen.findByText("Verified workspace");
+    vi.useFakeTimers();
+    try {
+      dbState.profileError = "Temporarily unavailable";
+      dbState.profileErrorStatus = 503;
+      await act(() => fireAuth("TOKEN_REFRESHED", SUPER_A));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(dbState.queries).toHaveLength(2);
+      expect(screen.getByText("Verified workspace")).toBe(workspace);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes a verified workspace if a later read explicitly denies access", async () => {
