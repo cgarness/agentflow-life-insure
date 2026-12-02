@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import {
   Phone, X, Mic, Pause, Voicemail,
   PhoneOff, Search, Delete, Loader2,
@@ -13,6 +13,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useOrganization } from "@/hooks/useOrganization";
 import { useFloatingDialerDispositions } from "@/hooks/useFloatingDialerDispositions";
 import { useQuickCallNumberSelection, type QuickCallNumberAttempt } from "@/hooks/useQuickCallNumberSelection";
+import { lookupQuickCallContacts, searchQuickCallContacts } from "@/lib/quick-call-contact-lookup";
+import { normalizePhoneNumber } from "@/utils/phoneUtils";
 import type { QuickCallDetail } from "@/lib/quick-call";
 import { saveCall } from "@/lib/dialer-api";
 import ConvertLeadModal from "@/components/contacts/ConvertLeadModal";
@@ -30,6 +32,7 @@ import {
 } from "@/lib/caller-id-selection";
 import { DateInput } from "@/components/shared/DateInput";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { InboundCallIdentity } from "@/components/layout/InboundCallIdentity";
 import { DialerCallPhaseLabel } from "@/components/layout/DialerCallPhaseLabel";
 import {
@@ -41,17 +44,10 @@ import {
   buildRecentCallDisplay,
   collectLinkedContactRefs,
   quickCallContactFromRecent,
+  type QuickCallContact as ContactResult,
   type RecentCallDisplayRow,
   type RecentCallsSourceRow,
 } from "@/lib/dialerRecentCalls";
-
-interface ContactResult {
-  id: string;
-  first_name: string;
-  last_name: string;
-  phone: string;
-  type?: "lead" | "client" | "recruit";
-}
 
 type RecentCall = RecentCallDisplayRow;
 
@@ -76,43 +72,16 @@ function dialStringFromRaw(raw: string): string {
   return raw.replace(/[^\d*#+]/g, "");
 }
 
-/** Last 10 digits for NANP-style equality (strips leading country 1 when 11+ digits). */
-function corePhoneDigitsForMatch(s: string): string {
-  const d = digitsOnly(s);
-  if (d.length >= 11 && d.startsWith("1")) return d.slice(-10);
-  if (d.length > 10) return d.slice(-10);
-  return d;
-}
-
-function phonesMatch(a: string, b: string): boolean {
-  const ca = corePhoneDigitsForMatch(a);
-  const cb = corePhoneDigitsForMatch(b);
-  return ca.length >= 10 && cb.length >= 10 && ca === cb;
-}
-
 /** True when the field is only phone-friendly characters (digits, spacing, +, dial symbols). */
 const PHONE_ENTRY_LIKE_RE = /^[+\d\s().*#-]*$/;
 
-function mapLeadRowToContact(l: {
-  id: string;
-  first_name: string;
-  last_name: string;
+type CallIntent = {
   phone: string;
-  status: string | null;
-}): ContactResult {
-  // R8: a leads-table row is a lead — its pipeline status never invents another contact type.
-  return {
-    id: l.id,
-    first_name: l.first_name,
-    last_name: l.last_name,
-    phone: l.phone,
-    type: "lead",
-  };
-}
-
-function sanitizeIlikeFragment(s: string): string {
-  return s.replace(/%/g, "").replace(/_/g, "");
-}
+  contact: ContactResult | null;
+  callerNumber: string;
+  selection: QuickCallNumberAttempt | null;
+  isCurrent: () => boolean;
+};
 
 const FloatingDialer: React.FC = () => {
   const navigate = useNavigate();
@@ -200,7 +169,32 @@ const FloatingDialer: React.FC = () => {
     contact: selectedContact,
     open,
   });
-  const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputVersion = useRef(0);
+  const exactRequest = useRef<Promise<ContactResult[]> | null>(null);
+  const startingCall = useRef<number | null>(null);
+  const manualSelection = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const [retryLookup, setRetryLookup] = useState<(() => void) | null>(null);
+  const [chooseToCall, setChooseToCall] = useState(false);
+  const lookupAllowed = !!organizationId && !!user?.id && profile?.id === user.id && !isImpersonating;
+  const contactScope = JSON.stringify([organizationId, user?.id, profile?.id, profile?.role, profile?.is_super_admin, isImpersonating]);
+  const cancelLookup = useCallback(() => {
+    inputVersion.current++;
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+  }, []);
+  const invalidateInput = useCallback(() => {
+    cancelLookup();
+    exactRequest.current = null;
+    startingCall.current = null;
+    setStarting(false);
+    setSearchResults([]);
+    setShowDropdown(false);
+    setSearchLoading(false);
+    setChooseToCall(false);
+    setRetryLookup(null);
+    setPendingCall(null);
+  }, [cancelLookup]);
 
   // --- Open animation ---
   const [isVisible, setIsVisible] = useState(false);
@@ -211,24 +205,16 @@ const FloatingDialer: React.FC = () => {
   const lastUsedCallerId = useRef<string>("");
 
   // --- Caller ID warning modal state ---
-  const [showCallerIdWarning, setShowCallerIdWarning] = useState(false);
-  const [pendingCall, setPendingCall] = useState<{
-    leadPhone: string;
-    contactId: string | null;
-    proposedNumber: string;
-    previousNumber: string;
-  } | null>(null);
+  const [pendingCall, setPendingCall] = useState<(CallIntent & { previousNumber: string }) | null>(null);
 
   // --- Keypad state ---
   const [dialedNumber, setDialedNumber] = useState("");
-
-  // --- From Number Selection ---
-  const [displayedFromNumber, setDisplayedFromNumber] = useState<string>("");
 
   // --- Call state ---
   const [onCall, setOnCall] = useState(false);
   const onCallRef = useRef(false);
   const [callSeconds, setCallSeconds] = useState(0);
+  const [callContact, setCallContact] = useState<ContactResult | null>(null);
   const [currentCallId, setCurrentCallId] = useState<string | null>(null);
   const [callScope, setCallScope] = useState<string | null>(null);
   const callScopeMatches = !!callScope && callScope === dispositionConfig.scopeKey;
@@ -254,6 +240,17 @@ const FloatingDialer: React.FC = () => {
   const selectedDisp = dispositions.find((d) => d.id === selectedDispId) ?? null;
   useEffect(() => { setDispSelection(null); }, [dispositionConfig.version]);
 
+  // Invalidate both late results and already-rendered choices across identity changes (including A → B → A).
+  useLayoutEffect(() => {
+    invalidateInput();
+    setSelectedContact(null);
+    setSearchTerm("");
+    setDialedNumber("");
+    return cancelLookup;
+  }, [contactScope, invalidateInput, cancelLookup]);
+
+  useLayoutEffect(() => { if (!open) invalidateInput(); }, [open, invalidateInput]);
+
   // Listen for toggle event from TopBar
   useEffect(() => {
     const handler = () => {
@@ -272,10 +269,12 @@ const FloatingDialer: React.FC = () => {
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<QuickCallDetail>).detail;
-      if (detail?.phone) {
+      if (detail?.phone && lookupAllowed) {
         if (detail.expectedCallerNumber !== undefined) {
           if (!captureQuickSelection(detail)) return;
         } else clearQuickSelection();
+        invalidateInput();
+        manualSelection.current = false;
         oneCallNumberRef.current = detail.expectedCallerNumber === undefined && detail.oneCallNumberId ? {id:detail.oneCallNumberId,contact:detail.contactId,phone:detail.phone}:null;
         const nameParts = (detail.name || "").split(" ");
         setSelectedContact({
@@ -297,7 +296,7 @@ const FloatingDialer: React.FC = () => {
     };
     window.addEventListener("quick-call", handler);
     return () => window.removeEventListener("quick-call", handler);
-  }, [captureQuickSelection, clearQuickSelection, setSelectedCallerNumber]);
+  }, [captureQuickSelection, clearQuickSelection, invalidateInput, lookupAllowed, setSelectedCallerNumber]);
 
   // Call timer
   useEffect(() => {
@@ -334,21 +333,6 @@ const FloatingDialer: React.FC = () => {
       setMinimized(false);
     }
   }, [open, twilioInitialize]);
-
-  // Resolve the "best" number to display when contact or override changes
-  useEffect(() => {
-    if (quickSelection) {
-      setDisplayedFromNumber(quickSelection.expectedCallerNumber);
-      return;
-    }
-    let cancelled = false;
-    const resolve = async () => {
-      const smartId = await getSmartCallerId(selectedContact?.phone || searchTerm, selectedContact?.id, { contactType: selectedContact?.type });
-      if (!cancelled) setDisplayedFromNumber(smartId);
-    };
-    void resolve().catch(() => { if (!cancelled) setDisplayedFromNumber(""); });
-    return () => { cancelled = true; };
-  }, [selectedContact, searchTerm, selectedCallerNumber, getSmartCallerId, quickSelection]);
 
   // Fetch recent calls when Recent tab is selected.
   // R8: the calls row is authoritative — linked rows (contact_id) resolve their CRM name BY ID from
@@ -424,151 +408,76 @@ const FloatingDialer: React.FC = () => {
     }
   }, [activeTab, fetchRecentCalls]);
 
-  // --- Search with debounce ---
-  const doSearch = useCallback(async (term: string, digitString: string, phoneMode: boolean) => {
-    const safeTerm = sanitizeIlikeFragment(term.trim());
-    const safeDigits = sanitizeIlikeFragment(digitString);
-    if (safeTerm.length < 2 && safeDigits.length < 2) {
-      setSearchResults([]);
-      setShowDropdown(false);
-      return;
-    }
+  // Debounced suggestions and the Call button share an in-flight exact lookup.
+  // Only share pending work. A later deliberate call rechecks current visibility.
+  const exactContacts = (phone: string) => {
+    if (exactRequest.current) return exactRequest.current;
+    if (!organizationId || !lookupAllowed) throw new Error("Contact access is unavailable.");
+    const request = lookupQuickCallContacts({ phone, organizationId }).finally(() => {
+      if (exactRequest.current === request) exactRequest.current = null;
+    });
+    exactRequest.current = request;
+    return request;
+  };
+
+  const searchContacts = async (term: string, phone: string) => {
+    const version = inputVersion.current;
+    if (!organizationId || !lookupAllowed || term.trim().length < 2) return;
     setSearchLoading(true);
+    setRetryLookup(null);
     try {
-      if (phoneMode && safeDigits.length >= 10) {
-        const probe =
-          safeDigits.length >= 11 && safeDigits.startsWith("1")
-            ? safeDigits.slice(1, 11)
-            : safeDigits.slice(-10);
-        const { data } = await supabase
-          .from("leads")
-          .select("id, first_name, last_name, phone, status")
-          .ilike("phone", `%${probe}%`)
-          .limit(25);
-
-        const rows = (data || []).map(mapLeadRowToContact);
-        const exact = rows.filter((r) => phonesMatch(r.phone, safeDigits));
-        if (exact.length === 1) {
-          const m = exact[0];
-          setSelectedContact(m);
-          setDialedNumber(dialStringFromRaw(m.phone));
-          setSearchTerm(`${m.first_name} ${m.last_name}`.trim());
-          setSearchResults([]);
-          setShowDropdown(false);
-          return;
-        }
-        if (exact.length > 1) {
-          setSearchResults(exact.slice(0, 5));
-          setShowDropdown(true);
-          return;
-        }
-        setSearchResults(rows.slice(0, 5));
-        setShowDropdown(rows.length > 0);
-        return;
-      }
-
-      const phonePart = phoneMode && safeDigits.length >= 2 ? safeDigits : safeTerm;
-      const { data } = await supabase
-        .from("leads")
-        .select("id, first_name, last_name, phone, status")
-        .or(
-          `first_name.ilike.%${safeTerm}%,last_name.ilike.%${safeTerm}%,phone.ilike.%${phonePart}%`
-        )
-        .limit(5);
-
-      setSearchResults((data || []).map(mapLeadRowToContact));
-      setShowDropdown(true);
+      const rows = digitsOnly(phone).length >= 10
+        ? await exactContacts(phone)
+        : await searchQuickCallContacts({ term: term.trim(), organizationId });
+      if (inputVersion.current !== version || startingCall.current !== null) return;
+      setSearchResults(rows);
+      setShowDropdown(rows.length > 0 || !phone);
     } catch {
-      setSearchResults([]);
+      if (inputVersion.current === version && startingCall.current === null) setRetryLookup(() => () => void searchContacts(term, phone));
     } finally {
-      setSearchLoading(false);
+      if (inputVersion.current === version) setSearchLoading(false);
     }
-  }, []);
-
-  const handleSearchChange = (val: string) => {
-    const hadContact = selectedContact;
-    if (hadContact) {
-      const displayName = `${hadContact.first_name} ${hadContact.last_name}`.trim();
-      if (val !== displayName) {
-        setSelectedContact(null);
-      }
-    }
-
-    setSearchTerm(val);
-    const trimmed = val.trim();
-    const digitString = digitsOnly(val);
-    const phoneMode = trimmed === "" || PHONE_ENTRY_LIKE_RE.test(val);
-
-    if (phoneMode) {
-      setDialedNumber(dialStringFromRaw(val));
-    } else {
-      setDialedNumber("");
-    }
-
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (trimmed.length < 2 && digitString.length < 2) {
-      setSearchResults([]);
-      setShowDropdown(false);
-      return;
-    }
-    searchTimerRef.current = setTimeout(() => void doSearch(trimmed, digitString, phoneMode), 300);
   };
 
-  const handleManualDialChange = (val: string) => {
-    const cleaned = dialStringFromRaw(val);
-    setSelectedContact(null);
-    setDialedNumber(cleaned);
-    setSearchTerm(cleaned);
-    const trimmed = cleaned.trim();
-    const digitString = digitsOnly(cleaned);
-    const phoneMode = trimmed === "" || /^[+\d*#]*$/.test(cleaned);
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (trimmed.length < 2 && digitString.length < 2) {
-      setSearchResults([]);
-      setShowDropdown(false);
-      return;
-    }
-    searchTimerRef.current = setTimeout(() => void doSearch(trimmed, digitString, phoneMode), 300);
-  };
-
-  const handleSelectContact = (c: ContactResult) => {
-    setSelectedContact(c);
-    setDialedNumber(dialStringFromRaw(c.phone));
-    setShowDropdown(false);
-    setSearchTerm(`${c.first_name} ${c.last_name}`.trim());
-  };
-
-  const clearSearch = () => {
-    setSearchTerm("");
-    setSearchResults([]);
-    setShowDropdown(false);
-    setSelectedContact(null);
-    setDialedNumber("");
-  };
-
-  // --- Keypad (keeps top field in sync when no contact card is showing a name) ---
-  const handleKeyPress = (key: string) => {
-    if (selectedContact) {
+  const changeInput = (term: string, phone: string) => {
+    invalidateInput();
+    manualSelection.current = true;
+    const sameContact = selectedContact && phone &&
+      normalizePhoneNumber(selectedContact.phone) === normalizePhoneNumber(phone);
+    if (!sameContact) {
       setSelectedContact(null);
-      setDialedNumber(key);
-      setSearchTerm(key);
-      return;
+      clearQuickSelection();
+      oneCallNumberRef.current = null;
     }
-    setDialedNumber((prev) => {
-      const next = prev + key;
-      setSearchTerm(next);
-      return next;
-    });
+    setSearchTerm(term);
+    setDialedNumber(phone);
+    if (!sameContact && lookupAllowed && term.trim().length >= 2) {
+      searchTimerRef.current = setTimeout(() => void searchContacts(term, phone), 300);
+    }
   };
 
-  const handleBackspace = () => {
-    setSelectedContact(null);
-    setDialedNumber((prev) => {
-      const next = prev.slice(0, -1);
-      setSearchTerm(next);
-      return next;
-    });
+  const handleSearchChange = (value: string) => {
+    changeInput(value, PHONE_ENTRY_LIKE_RE.test(value) ? dialStringFromRaw(value) : "");
   };
+
+  const handleManualDialChange = (value: string) => {
+    const phone = dialStringFromRaw(value);
+    changeInput(phone, phone);
+  };
+
+  const handleSelectContact = (contact: ContactResult) => {
+    invalidateInput();
+    manualSelection.current = true;
+    clearQuickSelection();
+    oneCallNumberRef.current = null;
+    setSelectedContact(contact);
+    setDialedNumber(dialStringFromRaw(contact.phone));
+    setSearchTerm(`${contact.first_name} ${contact.last_name}`.trim());
+  };
+
+  const clearSearch = () => changeInput("", "");
+  const handleKeyPress = (key: string) => handleManualDialChange((selectedContact ? "" : dialedNumber) + key);
+  const handleBackspace = () => handleManualDialChange(dialedNumber.slice(0, -1));
 
   // --- Call logic ---
   const formatTime = (s: number) => {
@@ -577,94 +486,154 @@ const FloatingDialer: React.FC = () => {
     return `${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
   };
 
-  const proceedWithCall = async (destinationNumber: string, callerNumber: string, contactId?: string | null, selection?: QuickCallNumberAttempt | null) => {
-    if (!twilioIsReady || showDisposition || dispositionSavingRef.current) return;
-    if (selection && !selection.isAttemptCurrent()) { toast.error("The FROM number changed. Review it before calling."); return; }
-    lastUsedCallerId.current = callerNumber;
+  const proceedWithCall = async (intent: CallIntent) => {
+    const { phone, contact, callerNumber, selection, isCurrent } = intent;
+    if (!twilioIsReady || showDisposition || dispositionSavingRef.current || !isCurrent()) return;
+    const override = oneCallNumberRef.current;
     const opts: MakeCallOptions = {
-      contactId: contactId || selectedContact?.id || null,
-      contactName: selectedContact ? `${selectedContact.first_name} ${selectedContact.last_name}` : null,
-      contactPhone: destinationNumber,
-      contactType: selectedContact?.type || null,
+      contactId: contact?.id || null,
+      contactName: contact ? `${contact.first_name} ${contact.last_name}`.trim() : null,
+      contactPhone: phone,
+      contactType: contact?.type || null,
       applyOutboundRingTimeout: false,
-      oneCallNumberId: selection ? selection.oneCallNumberId : oneCallNumberRef.current?.contact === selectedContact?.id && digitsOnly(oneCallNumberRef.current?.phone ?? "") === digitsOnly(destinationNumber) ? oneCallNumberRef.current?.id : undefined,
+      oneCallNumberId: selection ? selection.oneCallNumberId
+        : override && override.contact === contact?.id && normalizePhoneNumber(override.phone) === normalizePhoneNumber(phone)
+          ? override.id : undefined,
       expectedCallerNumber: selection?.expectedCallerNumber,
-      isAttemptCurrent: selection?.isAttemptCurrent,
+      isAttemptCurrent: isCurrent,
     };
-    const callId = await twilioMakeCall(destinationNumber, callerNumber || undefined, opts);
+    const callId = await twilioMakeCall(phone, callerNumber || undefined, opts);
     if (!callId) return;
+    lastUsedCallerId.current = callerNumber;
     oneCallNumberRef.current = null;
+    setCallContact(contact);
+    onCallRef.current = true;
     setCallScope(dispositionConfig.scopeKey);
     setCurrentCallId(callId);
     setOnCall(true);
     setCallSeconds(0);
   };
 
-  const initiateCall = async (destinationNumber: string, contactId: string | null) => {
-    const leadPhone = dialedNumber.trim() || destinationNumber;
-    if (!leadPhone) return;
-
-    const selection = captureQuickAttempt(destinationNumber, contactId ?? selectedContact?.id);
-    if (quickSelection && (!selection || !selection.isAttemptCurrent())) { toast.error("The FROM number changed. Review it before calling."); return; }
-    let finalCallerId = selection?.expectedCallerNumber ?? selectedCallerNumber ?? "";
-    if (!finalCallerId) {
-      finalCallerId = await getSmartCallerId(leadPhone, contactId ?? undefined, { contactType: selectedContact?.type });
-    }
-    if (!finalCallerId) {
-      // Fallback must stay within automatic-eligible Agency numbers (Pass 2) — never a Personal
-      // or ineligible number. If none exist, leave empty; TwilioContext.makeCall blocks cleanly.
-      const autoPool = filterAutomaticCallerIdPool(availableNumbers || []);
-      finalCallerId = autoPool.find((n) => n.is_default)?.phone_number || autoPool[0]?.phone_number || "";
-    }
-
-    // Consolidated call creation: TwilioContext.makeCall handles call record creation.
-    if (!contactId) {
-      void proceedWithCall(destinationNumber, finalCallerId, contactId, selection);
+  const initiateCall = async (phone: string, contact: ContactResult | null, version: number) => {
+    const selection = captureQuickAttempt(phone, contact?.id);
+    const isCurrent = () => inputVersion.current === version && (!selection || selection.isAttemptCurrent());
+    if (quickSelection && (!selection || !selection.isAttemptCurrent())) {
+      toast.error("The FROM number changed. Review it before calling.");
       return;
     }
+    let callerNumber = selection?.expectedCallerNumber || selectedCallerNumber;
+    // The selector handles the signed-in user's global preference and the resolved contact's
+    // sticky caller together. A contact screen's deliberate one-call override stays bound.
+    const resolveManualCaller = contact && manualSelection.current && !selection && !oneCallNumberRef.current;
+    if (!callerNumber || resolveManualCaller) {
+      callerNumber = await getSmartCallerId(phone, contact?.id, { contactType: contact?.type });
+      if (!isCurrent()) return;
+    }
+    if (!callerNumber) {
+      const autoPool = filterAutomaticCallerIdPool(availableNumbers || []);
+      callerNumber = autoPool.find((n) => n.is_default)?.phone_number || autoPool[0]?.phone_number || "";
+    }
 
-    if (!selectedCallerNumber && !selection) {
+    const intent = { phone, contact, callerNumber, selection, isCurrent };
+    if (contact?.id && !selectedCallerNumber && !selection) {
       try {
         const { data } = await supabase
           .from("calls")
           .select("caller_id_used")
-          .eq("contact_id", contactId)
+          .eq("organization_id", organizationId)
+          .eq("contact_id", contact.id)
           .in("direction", [...OUTBOUND_CALL_DIRECTIONS])
           .gte("duration", CALLER_ID_STICKY_MIN_DURATION_SEC)
           .not("caller_id_used", "is", null)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
+        if (!isCurrent()) return;
         const previousNumber = data?.caller_id_used;
-        if (previousNumber) {
-          const prevRecord = availableNumbers.find((n) => n.phone_number === previousNumber);
-          if (prevRecord?.spam_status === "Flagged" && previousNumber !== finalCallerId) {
-            setPendingCall({
-              leadPhone: destinationNumber,
-              contactId,
-              proposedNumber: finalCallerId,
-              previousNumber,
-            });
-            setShowCallerIdWarning(true);
-            return;
-          }
+        const previous = availableNumbers.find((n) => n.phone_number === previousNumber);
+        if (previousNumber && previous?.spam_status === "Flagged" && previousNumber !== callerNumber) {
+          setPendingCall({ ...intent, previousNumber });
+          return;
         }
       } catch (err) {
         console.warn("[FloatingDialer] flagged-caller check failed", err);
       }
     }
-
-    void proceedWithCall(destinationNumber, finalCallerId, contactId, selection);
+    await proceedWithCall(intent);
   };
 
-  const handleCallFromContact = () => {
-    if (!selectedContact) return;
-    initiateCall(selectedContact.phone, selectedContact.id || null);
+  const startCall = async (phone: string, explicit: ContactResult | null = null) => {
+    if (startingCall.current !== null || onCallRef.current || pendingCall || !lookupAllowed || !twilioIsReady || showDisposition) return;
+    const version = inputVersion.current;
+    startingCall.current = version;
+    setStarting(true);
+    setRetryLookup(null);
+    setShowDropdown(false);
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    try {
+      let contact = explicit?.id ? explicit : null;
+      if (!contact || manualSelection.current) {
+        let matches: ContactResult[];
+        try {
+          matches = await exactContacts(phone);
+        } catch {
+          if (inputVersion.current === version) setRetryLookup(() => () => void startCall(phone, explicit));
+          return;
+        }
+        if (inputVersion.current !== version) return;
+        if (contact) {
+          contact = matches.find(row => row.id === contact.id && row.type === contact.type) ?? null;
+          if (!contact) {
+            invalidateInput();
+            setSelectedContact(null);
+            setSearchTerm(phone);
+            toast.error("The selected contact changed. Check the number and choose again.");
+            return;
+          }
+        } else if (matches.length > 1) {
+          setSearchResults(matches);
+          setChooseToCall(true);
+          setShowDropdown(true);
+          return;
+        } else {
+          contact = matches[0] ?? null;
+        }
+      }
+      setChooseToCall(false);
+      setShowDropdown(false);
+      await initiateCall(phone, contact, version);
+    } catch (err) {
+      if (inputVersion.current === version) toast.error(err instanceof Error ? err.message : "The call could not start.");
+    } finally {
+      if (startingCall.current === version) {
+        startingCall.current = null;
+        setStarting(false);
+      }
+    }
   };
 
   const handleCallFromKeypad = () => {
     if (digitsOnly(dialedNumber).length < 10) return;
-    initiateCall(dialedNumber, null);
+    const sameContact = selectedContact && normalizePhoneNumber(selectedContact.phone) === normalizePhoneNumber(dialedNumber);
+    void startCall(dialedNumber, sameContact ? selectedContact : null);
+  };
+
+  const confirmCallerNumber = async () => {
+    if (!pendingCall || startingCall.current !== null) return;
+    const version = inputVersion.current;
+    startingCall.current = version;
+    setStarting(true);
+    setPendingCall(null);
+    try {
+      await proceedWithCall(pendingCall);
+    } catch (err) {
+      if (pendingCall.isCurrent()) toast.error(err instanceof Error ? err.message : "The call could not start.");
+    } finally {
+      if (startingCall.current === version) {
+        startingCall.current = null;
+        setStarting(false);
+      }
+    }
   };
 
   const handleHangUp = useCallback(() => {
@@ -710,6 +679,7 @@ const FloatingDialer: React.FC = () => {
     setDialedNumber("");
     setCallSeconds(0);
     setCurrentCallId(null);
+    setCallContact(null);
     setCallScope(null);
     conversionCallRef.current = null;
     convertedCallRef.current = null;
@@ -738,20 +708,20 @@ const FloatingDialer: React.FC = () => {
     const converting = isConvertedDisposition(disp, pipelineStagesForConversion);
     if (convertedClientId) convertedCallRef.current = { callId, clientId: convertedClientId };
     const converted = convertedCallRef.current?.callId === callId ? convertedCallRef.current.clientId : undefined;
-    const clientId = converted ?? (converting && selectedContact?.type === "client" ? selectedContact.id : undefined);
+    const clientId = converted ?? (converting && callContact?.type === "client" ? callContact.id : undefined);
     dispositionSavingRef.current = true;
     try {
-      if (converting && !converted && selectedContact?.type === "client") {
-        const client = await clientsSupabaseApi.getById(selectedContact.id);
+      if (converting && !converted && callContact?.type === "client") {
+        const client = await clientsSupabaseApi.getById(callContact.id);
         if (!isCurrentVisit()) return;
-        setPolicyClient({ id: selectedContact.id, callId, version: dispositionConfig.version, dispositionId: disp.id,
+        setPolicyClient({ id: callContact.id, callId, version: dispositionConfig.version, dispositionId: disp.id,
           primary: !client.primaryPolicyId && !hasClientPolicyEvidence(client) });
         return;
       }
       if (converting && !clientId) {
-        if (selectedContact?.type !== "lead") throw new Error("Select a lead to convert before saving this disposition.");
+        if (callContact?.type !== "lead") throw new Error("Select a lead to convert before saving this disposition.");
         const { data, error } = await supabase.from("leads").select("*")
-          .eq("id", selectedContact.id).eq("organization_id", organizationId).maybeSingle();
+          .eq("id", callContact.id).eq("organization_id", organizationId).maybeSingle();
         if (error || !data) throw new Error("Unable to load the complete lead for conversion. Please retry.");
         if (!isCurrentVisit()) return;
         conversionCallRef.current = { callId, version: dispositionConfig.version, dispositionId: disp.id };
@@ -759,10 +729,10 @@ const FloatingDialer: React.FC = () => {
         return;
       }
       const persisted = await saveCall({
-        id: callId, master_lead_id: clientId ?? selectedContact?.id ?? "", agent_id: user.id,
+        id: callId, master_lead_id: clientId ?? callContact?.id ?? "", agent_id: user.id,
         duration_seconds: twilioCallDuration || callSeconds, disposition: disp.name, disposition_id: disp.id,
         notes: callNotes.trim(), outcome: disp.name, caller_id_used: lastUsedCallerId.current || undefined,
-        contact_type: clientId ? "client" : selectedContact?.type, converted_client_id: clientId,
+        contact_type: clientId ? "client" : callContact?.type, converted_client_id: clientId,
         callback_due_at: disp.callback_scheduler ? new Date(`${callbackDate}T${callbackTime}`).toISOString() : null,
       }, organizationId);
       if (!isCurrentVisit()) return;
@@ -783,9 +753,10 @@ const FloatingDialer: React.FC = () => {
   const inboundLines = useInboundCallerDisplayLines({ onCall });
   const pendingConversion = conversionCallRef.current;
 
+  const displayedContact = callScopeMatches ? callContact : null;
   const callDisplayName =
-    selectedContact
-      ? `${selectedContact.first_name} ${selectedContact.last_name}`
+    displayedContact
+      ? `${displayedContact.first_name} ${displayedContact.last_name}`
       : crmContactName ||
         usefulIncomingSdkDisplayName(incomingCallerName, incomingCallerNumber) ||
         incomingCallerNumber ||
@@ -800,7 +771,7 @@ const FloatingDialer: React.FC = () => {
   const shouldPulse = twilioStatus === 'ready' || twilioStatus === 'connecting';
 
   /** Outbound calls are blocked until the voice client is registered (matches TwilioContext.makeCall gates). */
-  const canPlaceCall = twilioIsReady && twilioStatus !== 'error';
+  const canPlaceCall = twilioIsReady && twilioStatus !== 'error' && lookupAllowed && !starting;
 
   return (
     <>
@@ -834,7 +805,7 @@ const FloatingDialer: React.FC = () => {
           conversionCallRef.current = null;
           void handleSaveDisposition(clientId);
         }} />
-      {showCallerIdWarning && pendingCall && (
+      {pendingCall && (
         <div className="fixed inset-0 bg-black/50 z-[1001] flex items-center justify-center">
           <div className="bg-card border border-warning/50 rounded-xl p-6 max-w-sm w-full mx-4 space-y-4">
             <div className="flex items-start gap-3">
@@ -847,13 +818,13 @@ const FloatingDialer: React.FC = () => {
                   but that number is now <span className="text-destructive font-medium">Flagged</span>.
                 </p>
                 <p className="text-sm text-muted-foreground mt-2">
-                  Calling from <span className="font-mono text-foreground">{pendingCall.proposedNumber}</span> instead.
+                  Calling from <span className="font-mono text-foreground">{pendingCall.callerNumber}</span> instead.
                 </p>
               </div>
             </div>
             <div className="flex gap-3">
               <button
-                onClick={() => { setShowCallerIdWarning(false); setPendingCall(null); }}
+                onClick={() => setPendingCall(null)}
                 className="flex-1 py-2 rounded-lg bg-accent text-foreground text-sm font-medium hover:bg-accent/80"
               >
                 Cancel
@@ -861,17 +832,7 @@ const FloatingDialer: React.FC = () => {
               <button
                 disabled={!canPlaceCall}
                 title={!canPlaceCall ? "Wait until the dialer shows Ready" : undefined}
-                onClick={() => {
-                  setShowCallerIdWarning(false);
-                  if (pendingCall) {
-                    void proceedWithCall(
-                      pendingCall.leadPhone,
-                      pendingCall.proposedNumber,
-                      pendingCall.contactId
-                    );
-                  }
-                  setPendingCall(null);
-                }}
+                onClick={() => void confirmCallerNumber()}
                 className="flex-1 py-2 rounded-lg bg-warning text-warning-foreground text-sm font-medium hover:bg-warning/90 disabled:opacity-50 disabled:pointer-events-none"
               >
                 Call Anyway
@@ -916,7 +877,7 @@ const FloatingDialer: React.FC = () => {
               <div className="flex items-center gap-2">
                 {onCall && <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />}
                 <span className="text-sm font-semibold text-foreground">
-                  {onCall ? (selectedContact ? `${selectedContact.first_name} ${selectedContact.last_name}` : dialedNumber) : 'Dialer'}
+                  {onCall ? (displayedContact ? `${displayedContact.first_name} ${displayedContact.last_name}` : dialedNumber) : 'Dialer'}
                 </span>
                 {onCall && <span className="text-xs text-muted-foreground font-mono">{formatTime(callSeconds)}</span>}
               </div>
@@ -1045,6 +1006,10 @@ const FloatingDialer: React.FC = () => {
                         onClick={() => {
                           // R8: quick-call carries the row's TRUE contact identity (id + type);
                           // unlinked rows dial untyped instead of inventing "lead".
+                          invalidateInput();
+                          manualSelection.current = false;
+                          clearQuickSelection();
+                          oneCallNumberRef.current = null;
                           setSelectedContact(quickCallContactFromRecent(call));
                           setDialedNumber(dialStringFromRaw(call.phone));
                           setSearchTerm(call.display_name);
@@ -1144,8 +1109,8 @@ const FloatingDialer: React.FC = () => {
                       }
                       nameClassName="text-lg"
                     />
-                    {selectedContact && (
-                      <button onClick={() => { navigate(`/contacts?contact=${selectedContact.id}`); setOpen(false); }} className="text-sm text-teal-500 hover:text-teal-600 hover:underline">View Full Contact &rarr;</button>
+                    {displayedContact && (
+                      <button onClick={() => { navigate(`/contacts?contact=${displayedContact.id}`); setOpen(false); }} className="text-sm text-teal-500 hover:text-teal-600 hover:underline">View Full Contact &rarr;</button>
                     )}
                     {lastUsedCallerId.current && <p className="text-xs text-muted-foreground">Calling from: {lastUsedCallerId.current}</p>}
                     <p className="text-3xl font-mono text-foreground">{formatTime(twilioCallDuration || callSeconds)}</p>
@@ -1246,7 +1211,7 @@ const FloatingDialer: React.FC = () => {
 
                 {!onCall && !showDisposition && twilioCallState !== "incoming" && (
                   <div className="space-y-2">
-                    {!canPlaceCall && twilioStatus !== 'error' && (
+                    {!twilioIsReady && twilioStatus !== 'error' && (
                       <p className="text-[11px] text-muted-foreground rounded-md border border-border bg-muted/40 px-2.5 py-1.5 leading-snug">
                         Wait for <span className="font-medium text-foreground">Ready</span> in the header before placing a call.
                       </p>
@@ -1258,7 +1223,11 @@ const FloatingDialer: React.FC = () => {
                           aria-label="Calling from"
                           value={quickSelection?.expectedCallerNumber ?? selectedCallerNumber}
                           disabled={!!quickSelection}
-                          onChange={(e) => { if (!quickSelection) setSelectedCallerNumber(e.target.value); }}
+                          onChange={(e) => {
+                            if (quickSelection) return;
+                            invalidateInput();
+                            setSelectedCallerNumber(e.target.value);
+                          }}
                           className="bg-transparent border-none text-xs font-bold focus:ring-0 p-0 h-auto cursor-pointer w-full text-foreground leading-tight"
                         >
                           {quickSelection ? <option value={quickSelection.expectedCallerNumber}>{quickSelection.expectedCallerNumber}</option> : <><option value="">AI Local Presence</option>
@@ -1282,30 +1251,39 @@ const FloatingDialer: React.FC = () => {
                       />
                       {searchTerm && <button onClick={clearSearch} className="absolute right-2.5 top-1/2 -translate-y-1/2"><X className="w-3.5 h-3.5" /></button>}
                       
-                      {showDropdown && (
+                      {lookupAllowed && showDropdown && (
                         <div className="absolute top-full mt-1 w-full bg-card border rounded-lg shadow-lg z-10 py-1 max-h-60 overflow-y-auto">
+                          {chooseToCall && <p className="px-3 py-1 text-xs text-muted-foreground">Choose a contact to call</p>}
                           {searchLoading && <div className="flex justify-center py-3"><Loader2 className="w-4 h-4 animate-spin" /></div>}
                           {!searchLoading && searchResults.length === 0 && <p className="text-sm text-center py-3">No contacts</p>}
-                          {!searchLoading && searchResults.map(c => (
-                            <button key={c.id} onClick={() => handleSelectContact(c)} className="w-full px-3 py-2 text-left hover:bg-accent flex items-center justify-between">
+                          {!searchLoading && searchResults.map((c, index) => (
+                            <button key={`${c.type}-${c.id}`}
+                              type="button"
+                              autoFocus={chooseToCall && index === 0}
+                              onClick={() => chooseToCall ? void startCall(dialedNumber, c) : handleSelectContact(c)}
+                              className="w-full px-3 py-2 text-left hover:bg-accent flex items-center justify-between">
                               <div className="min-w-0">
                                 <p className="font-bold text-sm truncate">{c.first_name} {c.last_name}</p>
                                 <p className="text-xs font-medium text-primary">{c.phone}</p>
                               </div>
-                              {c.type && (
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                                  c.type === 'recruit' ? 'bg-orange-500/10 text-orange-500 border border-orange-500/20' :
-                                  c.type === 'client' ? 'bg-green-500/10 text-green-500 border border-green-500/20' :
-                                  'bg-blue-500/10 text-blue-500 border border-blue-500/20'
-                                }`}>{c.type}</span>
-                              )}
+                              {c.type && <Badge variant="neutral" className="capitalize">{c.type}</Badge>}
                             </button>
                           ))}
                         </div>
                       )}
                     </div>
 
-                    {selectedContact && (
+                    {lookupAllowed && retryLookup && (
+                      <div role="alert" className="rounded-md border border-border p-2 text-xs text-badge-error-text">
+                        Couldn’t verify contacts for this search.
+                        <Button type="button" variant="outline" size="sm" className="ml-2"
+                          onClick={retryLookup}>
+                          Retry
+                        </Button>
+                      </div>
+                    )}
+                    {starting && <p role="status" className="text-xs text-muted-foreground">Preparing call…</p>}
+                    {lookupAllowed && selectedContact && (
                       <div className="bg-accent/50 rounded-lg px-2 py-1.5 flex items-center justify-between gap-2 min-h-0">
                         <div className="min-w-0">
                           <p className="font-semibold text-xs leading-tight truncate">{selectedContact.first_name} {selectedContact.last_name}</p>
@@ -1314,8 +1292,8 @@ const FloatingDialer: React.FC = () => {
                         <button
                           type="button"
                           disabled={!canPlaceCall}
-                          title={!canPlaceCall ? "Wait until the dialer shows Ready" : undefined}
-                          onClick={() => void handleCallFromContact()}
+                          title={!twilioIsReady ? "Wait until the dialer shows Ready" : undefined}
+                          onClick={() => void startCall(selectedContact.phone, selectedContact)}
                           className="shrink-0 px-2.5 py-1.5 rounded-md bg-green-500 hover:bg-green-600 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 disabled:pointer-events-none"
                         >
                           <Phone className="w-3.5 h-3.5" /> Call
@@ -1358,7 +1336,7 @@ const FloatingDialer: React.FC = () => {
                         <button
                           type="button"
                           disabled={!canPlaceCall}
-                          title={!canPlaceCall ? "Wait until the dialer shows Ready" : undefined}
+                          title={!twilioIsReady ? "Wait until the dialer shows Ready" : undefined}
                           onClick={() => void handleCallFromKeypad()}
                           className="w-full py-2 rounded-md bg-green-500 hover:bg-green-600 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
                         >

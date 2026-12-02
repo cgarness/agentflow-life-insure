@@ -1,3 +1,23 @@
+## December 2, 2026 — Reconcile the production Quick Call migration for frontend release
+
+AGENTFLOW CRM recorded `quick_call_visible_phone_matches` as version `20261202044344`. Its ledger contains one 4,327-byte statement with SHA-256 `5a31f30432339247d7dfd0eb1d388b2df019258b306697ffd121c626d92e8c31`. Production readback confirmed the security-invoker function, authenticated execute grant and zero new advisor findings. The forward file is now `supabase/migrations/20261202044344_quick_call_visible_phone_matches.sql`, and the isolated PostgREST fixture includes that version. The reviewed inverse is `supabase/migrations/rollback/20261202000000_quick_call_visible_phone_matches.rollback.sql`.
+
+This reconciliation preserves the frontend and build configuration from `391933613fdb095d136f13fa522d93418f8d6b87`. The feature branch is approved for a staged production build on the primary Vercel project, `agentflow`, and promotion of that build after simulated paste and keypad verification. PR #546 remains open for separate merge approval.
+
+## December 2, 2026 — Show the agency Do Not Call reason when Quick Call authorization blocks dialing
+
+When `authorize_contact_call` returns `affinity_dnc`, the agent sees “This number is on your agency’s Do Not Call list. The call was blocked.” The new regression reproduced the generic refresh message before the correction. It now verifies the exact toast, zero calls to the later DNC check, zero call rows and zero Voice.js `Device.connect` calls. The separate regression for a block at the later DNC check also passed.
+
+All 18 manual Quick Call tests, root TypeScript, changed-file ESLint and the whitespace check passed locally. The migration proposed in PR #546 is still `20261202000000_quick_call_visible_phone_matches.sql`. This follow-up changes the error mapping and its test.
+
+## December 2, 2026 — Resolve manual Quick Call before choosing a caller ID
+
+Quick Call now resolves typed, pasted and keypad numbers against visible leads, clients and recruits before caller-ID selection. A single match continues on the original click, a shared number opens a contact picker, and a verified empty result proceeds to ordinary authorization. Failed reads offer Retry. Changing the destination or actor scope cancels the old attempt. The resolved identity follows the call through wrap-up. The server’s saved-contact refusal now gives the agent an action they can take.
+
+**Local verification.** The 673 dialer-related tests passed, including 17 permanent manual Quick Call cases. Pasting a client-only number in a different format and immediately pressing Call, and repeating with the keypad, each produced one fake Voice.js connection with the expected sticky caller ID. Provider status events completed the same client-linked call row used for disposition. Stale lookups, DNC and refused calls made zero connections. The existing sticky manual suite passed all 38 checks, and the campaign Chromium check passed.
+
+**Database and release scope.** The proposed security-invoker RPC uses the existing normalized-phone indexes and grants. PostgreSQL 17 and PostgREST 13 accepted an authenticated agent JWT and returned only permitted identities for all three contact types. A real local authorization, call insert and disposition retained the synthetic client and caller ID. Private schema access stayed disabled. The new PR checks exercise this RPC and the browser-provider regression. Root TypeScript passed and app TypeScript matched the base’s 78 diagnostics. Changed-file lint and whitespace checks passed. The branch is excluded from automatic Vercel deployment. The migration and rollback are prepared for review. Production application, deployment and merge require separate approvals.
+
 ## December 1, 2026 — Sheets and CSV field mapping prepared for draft review
 
 Draft PR #545's first repository-wide frontend comparison identified a missing expected entry in the strict custom-field message test. Added the unavailable-name guidance to the expected catalog. All 86 tests across the message, Sheets creation and CSV creation suites passed, as did root TypeScript, changed-test ESLint and the whitespace check. The CSV suite emitted React `act` warnings. Application code and the underlying field data were unchanged by this follow-up.

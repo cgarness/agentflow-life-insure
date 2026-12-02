@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "fix/manual-quick-call": false,
       "plan/sheets-field-visibility": false,
       "feat/self-service-automations": false,
       "feat/contact-local-presence-20261123": false,
