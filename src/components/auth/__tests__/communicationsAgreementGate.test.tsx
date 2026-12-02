@@ -113,9 +113,45 @@ describe("communications agreement before CRM access", () => {
   it("keeps sign-out available while a first status read is pending", async () => {
     mocks.rpc.mockReturnValue(new Promise(() => {}));
     render(screenTree());
+    expect(screen.getByRole("status")).toHaveTextContent("Preparing your workspace…");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(mocks.logout).toHaveBeenCalledOnce();
     expect(screen.queryByText(/CRM /)).toBeNull();
+  });
+
+  it("shows the workspace loader while retrying a failed agreement read", async () => {
+    let finish!: (result: unknown) => void;
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "offline" }, status: 503 })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(screenTree());
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Preparing your workspace…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
+    await act(async () => finish(ok(accepted)));
+    expect(await screen.findByText(`CRM ${actor}`)).toBeVisible();
+  });
+
+  it("keeps the loader when a refreshed session’s agreement read is superseded by a focus check", async () => {
+    const stale = { ...accepted, refresh_required: true };
+    let finishOld!: (result: unknown) => void;
+    let finishLatest!: (result: unknown) => void;
+    mocks.refresh.mockResolvedValue({ error: null });
+    mocks.rpc.mockResolvedValueOnce(ok(stale))
+      .mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { finishLatest = resolve; }));
+    render(screenTree());
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(3));
+    await act(async () => finishOld(ok(stale)));
+    expect(screen.queryByText("We couldn’t verify this session for your current agency.")).toBeNull();
+    expect(screen.getByText("Preparing your workspace…")).toBeVisible();
+    expect(screen.queryByText(/CRM /)).toBeNull();
+    await act(async () => finishLatest(ok(accepted)));
+    expect(await screen.findByText(`CRM ${actor}`)).toBeVisible();
+    expect(mocks.refresh).toHaveBeenCalledOnce();
   });
 
   it("holds a signed-out visitor outside CRM and makes no request", () => {

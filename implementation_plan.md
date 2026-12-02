@@ -1,3 +1,9 @@
+## December 2, 2026 — One loading screen through the agreement and agency checks
+
+Follow up on the approved login correction from PR #547. Returning agents should see the existing workspace loader while the agreement, refreshed session or profile is pending. Only a settled current check can display recovery actions. Keep sign-out available and preserve agreement acceptance, inactive-account handling, identity changes and verified live calls. Update `src/components/auth/CommunicationsAgreementGate.tsx`, `src/components/onboarding/OnboardingLoadingState.tsx`, `src/components/auth/__tests__/communicationsAgreementGate.test.tsx`, this plan, `WORK_LOG.md` and the feature-branch deployment exclusion in `vercel.json`. Exercise overlapping token/focus responses and both successful and failed terminal checks, then run auth tests, TypeScript, lint, build and mobile WebKit.
+
+The published frontend also reproduced the original profile error after a transient initial read followed by a Safari visibility event. Update `src/contexts/AuthContext.tsx` and `src/contexts/__tests__/sessionIdentityAuthority.test.tsx` to keep the loader through one bounded retry on a transient initial read. Genuine denial, missing or mismatched profiles retain their recovery actions.
+
 ## December 2, 2026 — Agency profile loading during login
 
 Chris approved the frontend fix on a feature branch from `db956e7d`. A returning agent can see the agency verification error when a superseded session bootstrap finishes while the current profile request is still pending. Fresh sign-in can reach the same state before its deferred profile read. Use the existing workspace loader until the current read settles. Keep access tied to the accepted agreement and matching real actor and organization.

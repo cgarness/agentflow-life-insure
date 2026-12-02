@@ -8,13 +8,14 @@ import { acceptAgreement, getAgreement, AgreementTemporarilyUnavailable, Inactiv
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import Logo from "@/components/shared/Logo";
+import OnboardingLoadingState from "@/components/onboarding/OnboardingLoadingState";
 
 const confirmation = z.object({ agreed: z.literal(true) });
 type Content = { children: (status: CommunicationsAgreement) => ReactNode };
 
 export function CommunicationsAgreementGate({ children }: Content) {
   const { session, user, isLoading } = useAuth();
-  if (isLoading) return <LoadingAgreement />;
+  if (isLoading) return <OnboardingLoadingState />;
   if (!session || !user || user.id !== session.user.id) return <Navigate to="/login" replace />;
   // A rotated token in the same session must not tear down a live call. A new login or
   // organization immediately discards the entire previous gate and its protected query cache.
@@ -22,21 +23,11 @@ export function CommunicationsAgreementGate({ children }: Content) {
   return <AgreementForSession key={key} actor={user.id} token={session.access_token}>{children}</AgreementForSession>;
 }
 
-function LoadingAgreement({ signOut }: { signOut?: () => Promise<void> }) {
-  return (
-    <main className="grid min-h-dvh place-items-center bg-background p-6 text-sm text-muted-foreground">
-      <div className="space-y-4">
-        <p role="status">Checking your communications agreement…</p>
-        {signOut && <Button variant="ghost" onClick={() => void signOut().catch(() => undefined)}>Sign out</Button>}
-      </div>
-    </main>
-  );
-}
-
 function AgreementForSession({ actor, token, children }: Content & { actor: string; token: string }) {
   const { logout, session } = useAuth();
   const [status, setStatus] = useState<CommunicationsAgreement | null>(null);
   const [error, setError] = useState("");
+  const [checkingAgreement, setCheckingAgreement] = useState(false);
   const [checkedOrganization, setCheckedOrganization] = useState<string | null>(null);
   const checked = !!status && checkedOrganization === status.organization_id;
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +37,7 @@ function AgreementForSession({ actor, token, children }: Content & { actor: stri
   const check = useCallback(async () => {
     if (busy.current) return;
     const id = ++request.current;
+    setCheckingAgreement(true);
     try {
       const row = await getAgreement(actor);
       if (id !== request.current) return;
@@ -63,6 +55,8 @@ function AgreementForSession({ actor, token, children }: Content & { actor: stri
       setStatus(previous => reason instanceof AgreementTemporarilyUnavailable && previous?.accepted ? previous : null);
       setCheckedOrganization(null);
       setError("We couldn’t verify your agreement. Check your connection and try again.");
+    } finally {
+      if (id === request.current) setCheckingAgreement(false);
     }
   }, [actor, logout]);
 
@@ -84,6 +78,7 @@ function AgreementForSession({ actor, token, children }: Content & { actor: stri
     if (!status || busy.current || !confirmation.safeParse({ agreed: checked }).success) return;
     const id = ++request.current;
     busy.current = true;
+    setCheckingAgreement(false);
     setSubmitting(true);
     setError("");
     try {
@@ -105,11 +100,11 @@ function AgreementForSession({ actor, token, children }: Content & { actor: stri
   if (status?.accepted) {
     const claimedOrganization = session?.user.app_metadata?.organization_id;
     if (status.refresh_required || (claimedOrganization && claimedOrganization !== status.organization_id)) {
-      return <RefreshAgencySession key={status.organization_id} recheck={check} />;
+      return <RefreshAgencySession key={status.organization_id} recheck={check} checkingAgreement={checkingAgreement} />;
     }
     return <>{children(status)}</>;
   }
-  if (!status && !error) return <LoadingAgreement signOut={logout} />;
+  if (!status && (!error || checkingAgreement)) return <OnboardingLoadingState onSignOut={logout} />;
   return (
     <main className="grid min-h-dvh place-items-center bg-background px-4 py-8 text-foreground">
       <section aria-labelledby="agreement-heading" className="w-full max-w-xl space-y-6 rounded-lg border bg-card p-5 text-card-foreground sm:p-8">
@@ -146,25 +141,33 @@ function AgreementForSession({ actor, token, children }: Content & { actor: stri
 
 // The agreement RPC uses the real profile even when a new or reassigned user's JWT still
 // carries an old agency. Refresh before any CRM provider can query with that stale token.
-function RefreshAgencySession({ recheck }: { recheck: () => Promise<void> }) {
+function RefreshAgencySession({ recheck, checkingAgreement }: { recheck: () => Promise<void>; checkingAgreement: boolean }) {
   const { logout } = useAuth();
-  const [checking, setChecking] = useState(true);
+  const [refreshing, setRefreshing] = useState(true);
+  const attempt = useRef<symbol | null>(null);
   const refresh = useCallback(async () => {
-    setChecking(true);
+    const id = Symbol();
+    attempt.current = id;
+    setRefreshing(true);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error) await recheck();
+      if (!error && id === attempt.current) await recheck();
     } finally {
-      // If the refreshed session still cannot enter, show a retry even if the token did not rotate.
-      setChecking(false);
+      if (id === attempt.current) setRefreshing(false);
     }
   }, [recheck]);
-  useEffect(() => { void refresh().catch(() => undefined); }, [refresh]);
+  useEffect(() => {
+    void refresh().catch(() => undefined);
+    return () => { attempt.current = null; };
+  }, [refresh]);
+
+  // Focus or token rotation can supersede the read started by refresh().
+  if (refreshing || checkingAgreement) return <OnboardingLoadingState onSignOut={logout} />;
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground">
       <div className="space-y-4">
-        <p role="status">{checking ? "Verifying your agency…" : "We couldn’t verify this session for your current agency."}</p>
-        {!checking && <Button onClick={() => void refresh().catch(() => undefined)}>Try again</Button>}
+        <p role="status">We couldn’t verify this session for your current agency.</p>
+        <Button onClick={() => void refresh().catch(() => undefined)}>Try again</Button>
         <Button variant="ghost" onClick={() => void logout().catch(() => undefined)}>Sign out</Button>
       </div>
     </main>

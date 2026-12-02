@@ -217,7 +217,8 @@ export const AuthProvider: React.FC<{
   const fetchProfile = useCallback(async (userId: string, fromAuthEvent = false) => {
     if (sessionUserIdRef.current !== userId || (crmActorId !== undefined && crmActorId !== userId)) return;
     const request = ++profileRequest.current;
-    if (!realProfileRef.current) setIsRealProfilePending(true);
+    const needsVerification = !realProfileRef.current;
+    if (needsVerification) setIsRealProfilePending(true);
 
     // Supabase must release its auth lock before a profile query can use the session.
     if (fromAuthEvent) {
@@ -225,15 +226,37 @@ export const AuthProvider: React.FC<{
       if (request !== profileRequest.current) return;
     }
 
-    const read = (columns: string) => supabase.from("profiles").select(columns).eq("id", userId).maybeSingle();
-    try {
-      let result = await read("*");
-      if (request !== profileRequest.current) return;
-      if (result.error?.message?.includes("does not exist")) {
-        console.warn("Profile fetch: retrying with explicit columns:", result.error.message);
-        result = await read(PROFILE_FETCH_FALLBACK_SELECT);
-        if (request !== profileRequest.current) return;
+    const read = async (columns: string) => {
+      try {
+        return await supabase.from("profiles").select(columns).eq("id", userId).maybeSingle();
+      } catch (error) {
+        if (!(error instanceof TypeError) && !(error instanceof DOMException && error.name === "NetworkError")) {
+          throw error;
+        }
+        return { data: null, error: { message: error.message }, status: 0 };
       }
+    };
+    try {
+      let columns = "*";
+      let canRetry = needsVerification && crmActorId === userId;
+      let result = await read(columns);
+      while (request === profileRequest.current && result.error) {
+        const { status, error } = result;
+        if (status === 401 || status === 403 || status === 429) break;
+        if (columns === "*" && error.message?.includes("does not exist")) {
+          console.warn("Profile fetch: retrying with explicit columns:", error.message);
+          columns = PROFILE_FETCH_FALLBACK_SELECT;
+        } else if (canRetry && (status === 0 || status === 408 || (status >= 500 && status < 600))) {
+          canRetry = false;
+          // A brief transport failure during first entry can recover within this same verification.
+          await new Promise<void>(resolve => setTimeout(resolve, 250));
+          if (request !== profileRequest.current) return;
+        } else {
+          break;
+        }
+        result = await read(columns);
+      }
+      if (request !== profileRequest.current) return;
       if (result.error) {
         if (result.status === 401 || result.status === 403) applyRealProfile(null);
         console.error("fetchProfile failed:", result.error.message);
