@@ -1,3 +1,9 @@
+## December 2, 2026 — Show the agency Do Not Call reason when Quick Call authorization blocks dialing
+
+When `authorize_contact_call` returns `affinity_dnc`, the agent sees “This number is on your agency’s Do Not Call list. The call was blocked.” The new regression reproduced the generic refresh message before the correction. It now verifies the exact toast, zero calls to the later DNC check, zero call rows and zero Voice.js `Device.connect` calls. The separate regression for a block at the later DNC check also passed.
+
+All 18 manual Quick Call tests, root TypeScript, changed-file ESLint and the whitespace check passed locally. The migration proposed in PR #546 is still `20261202000000_quick_call_visible_phone_matches.sql`. This follow-up changes the error mapping and its test.
+
 ## December 2, 2026 — Resolve manual Quick Call before choosing a caller ID
 
 Quick Call now resolves typed, pasted and keypad numbers against visible leads, clients and recruits before caller-ID selection. A single match continues on the original click, a shared number opens a contact picker, and a verified empty result proceeds to ordinary authorization. Failed reads offer Retry. Changing the destination or actor scope cancels the old attempt. The resolved identity follows the call through wrap-up. The server’s saved-contact refusal now gives the agent an action they can take.

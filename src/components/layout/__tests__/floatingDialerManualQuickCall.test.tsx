@@ -26,6 +26,7 @@ const lead: Contact = { ...client, id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", t
 const recruit: Contact = { ...client, id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", type: "recruit", first_name: "Emil" };
 let visible: Contact[], hidden: Contact[], calls: Row[], logRows: Row[], dispositions: Row[];
 let blocked: boolean, viewAs: boolean;
+let authorizationError: string | null;
 const session = { access_token: "isolated", user: { id: agent, app_metadata: { organization_id: org } } };
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({
@@ -120,6 +121,7 @@ beforeEach(() => {
     getUserMedia: async () => ({ getTracks: () => [{ kind: "audio", stop: vi.fn() }] }),
   } });
   visible = []; hidden = []; calls = []; logRows = []; dispositions = []; blocked = false; viewAs = false;
+  authorizationError = null;
   sdkCall = new OutboundCall();
   h.connect.mockReset().mockResolvedValue(sdkCall);
   h.error.mockClear();
@@ -133,6 +135,7 @@ beforeEach(() => {
         return reply({ voice_mode: "enforced", sms_mode: "off", generation: 1, history: "reconciled", voice: sender, sms: sender });
       }
       case "authorize_contact_call":
+        if (authorizationError) return { data: null, error: { message: authorizationError } };
         if (args.p_unsaved && contactsAt([...visible, ...hidden], args.p_phone).length)
           return { data: null, error: { message: "affinity_select_contact" } };
         return reply({ enabled: true, number: args.p_candidate });
@@ -248,6 +251,20 @@ it("submits an inaccessible number as unsaved and shows the server refusal priva
   expect(h.error.mock.calls.flat().join(" ")).not.toMatch(/refresh|Carmen|client|Lake/i);
   expect(screen.queryByText(/Carmen/)).toBeNull();
   expect(rpcCalls("authorize_contact_call")).toEqual([expect.objectContaining({ p_unsaved: true, p_contact: null, p_type: null })]);
+  expect(calls).toHaveLength(0);
+  expect(h.connect).not.toHaveBeenCalled();
+});
+it("reports an affinity_dnc rejection from caller authorization before any further DNC check or call", async () => {
+  visible.push(client);
+  authorizationError = "affinity_dnc";
+  await open();
+  paste(phoneInput(), to);
+  pressCall();
+  await waitFor(() => expect(h.error).toHaveBeenCalledWith(
+    "This number is on your agency’s Do Not Call list. The call was blocked.",
+  ));
+  expect(rpcCalls("authorize_contact_call")).toEqual([expect.objectContaining({ p_contact: client.id, p_type: "client" })]);
+  expect(rpcCalls("check_dialer_dnc")).toHaveLength(0);
   expect(calls).toHaveLength(0);
   expect(h.connect).not.toHaveBeenCalled();
 });

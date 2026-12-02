@@ -17,6 +17,7 @@ export const readinessLabels: Record<string, string> = {
 export function numberError(error: unknown): Error {
  const message = error && typeof error === "object" && "message" in error ? String(error.message) : "";
  const cases: [string,string][] = [
+  ["affinity_dnc", "This number is on your agency’s Do Not Call list. The call was blocked."],
   ["affinity_select_contact", "Check the number, or choose a contact you can access in Contacts and try again."],
   ["affinity_send_unresolved", "An earlier text is still unresolved. Check its status before changing numbers."],
   ["affinity_admin_resolution", "An administrator needs to resolve this shared number."],
