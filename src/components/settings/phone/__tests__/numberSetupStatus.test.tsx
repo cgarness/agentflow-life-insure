@@ -75,13 +75,14 @@ describe("purchased number status", () => {
         agents={[]} groups={[]} groupMembers={[]} onRefresh={async () => {}} /></TooltipProvider>
     );
     const view = render(table(scope.organization_id), { wrapper });
+    expect(screen.getByRole("button", { name: "Buy number" })).toBeVisible();
     expect(await screen.findByText("SMS registering")).toBeVisible();
     expect(screen.getByText("Voice active")).toBeVisible();
     await act(async () => { await client.invalidateQueries({queryKey: ["phone-number-setup"]}); });
     expect(await screen.findByText("SMS ready")).toBeVisible();
     view.rerender(table("55555555-5555-4555-8555-555555555555"));
     expect(screen.queryByText("SMS ready")).toBeNull();
-    expect(screen.queryByRole("button", {name: "Purchase number"})).toBeNull();
+    expect(screen.queryByRole("button", {name: "Buy number"})).toBeNull();
     expect(rpc).toHaveBeenCalledTimes(2);
   });
   it("loads more than 200 numbers in bounded batches and rejects an unrequested result", async () => {

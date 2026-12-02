@@ -13,12 +13,15 @@
  * and the phone controller are stubbed.
  */
 import React from "react";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { useUnsavedChanges } from "@/contexts/UnsavedChangesContext";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   phoneLoading: false,
+  isImpersonating: false,
+  role: "Admin",
   permissions: {
     hasSettingsSectionAccess: (_slug: string) => true,
     isLoading: false,
@@ -26,8 +29,11 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isLoading: false }) }));
-vi.mock("@/hooks/useOrganization", () => ({ useOrganization: () => ({ isSuperAdmin: false }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({
+  isLoading: false, user: { id: "admin" },
+  realProfile: { id: "admin", role: h.role, organization_id: "org-1", status: "Active" }, isImpersonating: h.isImpersonating,
+}) }));
+vi.mock("@/hooks/useOrganization", () => ({ useOrganization: () => ({ isSuperAdmin: false, organizationId: "org-1" }) }));
 vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => h.permissions }));
 
 // Section bodies (not under test).
@@ -73,7 +79,10 @@ vi.mock("@/components/settings/phone/NumberManagementSection", () => ({ NumberMa
 vi.mock("@/components/settings/phone/LocalPresenceSection", () => ({ LocalPresenceSection: () => <div data-testid="tab-body" /> }));
 vi.mock("@/components/settings/phone/NumberGroupsSection", () => ({ NumberGroupsSection: () => <div data-testid="tab-body" /> }));
 vi.mock("@/components/settings/NumberReputation", () => ({ default: () => <div data-testid="tab-body" /> }));
-vi.mock("@/components/settings/InboundRoutingManager", () => ({ default: () => <div data-testid="tab-body" /> }));
+vi.mock("@/components/settings/InboundRoutingManager", () => ({ default: function RoutingFixture() {
+  const { registerDirty } = useUnsavedChanges();
+  return <button data-testid="tab-body" onClick={() => registerDirty("test-routing", true)}>Edit fixture routing</button>;
+} }));
 vi.mock("@/components/settings/state-licenses/StateLicensesSection", () => ({ StateLicensesSection: () => <div data-testid="tab-body" /> }));
 vi.mock("@/components/settings/CallRecordingSettings", () => ({ default: () => <div data-testid="tab-body" /> }));
 vi.mock("@/components/settings/CallRecordingLibrary", () => ({ default: () => <div data-testid="tab-body" /> }));
@@ -81,7 +90,6 @@ vi.mock("@/components/settings/CallMonitoring", () => ({ default: () => <div dat
 
 import SettingsPage from "@/pages/SettingsPage";
 import SettingsRenderer from "@/components/settings/SettingsRenderer";
-import PhoneSystem from "@/components/settings/PhoneSystem";
 import { ADMIN_ONLY_SETTINGS_SECTIONS, ALL_SETTINGS_SECTIONS, PHONE_SYSTEM_LEGACY_SECTION_SLUGS } from "@/config/settingsConfig";
 
 const COMING_SOON = "Coming soon — this section is not active yet.";
@@ -101,6 +109,8 @@ const settle = async (slug: string) => {
 
 beforeEach(() => {
   h.phoneLoading = false;
+  h.isImpersonating = false;
+  h.role = "Admin";
 });
 afterEach(cleanup);
 
@@ -187,47 +197,100 @@ describe("Default renderer (B6-02)", () => {
   });
 });
 
-describe("Phone System has no duplicate inner heading (B6-42)", () => {
-  it("loaded: the page h1 is the only \"Phone System\" heading and the tabs still render", async () => {
+function HistoryControls() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <>
+    <output data-testid="location">{location.search}</output>
+    <button onClick={() => navigate(-1)}>History back</button>
+    <button onClick={() => navigate(1)}>History forward</button>
+  </>;
+}
+
+const sections = () => within(screen.getByRole("navigation", { name: "Phone System sections" }));
+
+describe("Phone System navigation", () => {
+  it("opens the directory first and exposes four destinations under one Phone System h1", async () => {
     renderAt("phone-system");
     await settle("phone-system");
     const headings = screen.getAllByRole("heading", { name: "Phone System" });
     expect(headings).toHaveLength(1);
     expect(headings[0].tagName).toBe("H1");
-    expect(screen.queryByRole("heading", { level: 3, name: "Phone System" })).toBeNull();
-    for (const name of ["Trust Hub", "A2P Registration", "Phone Numbers", "Number Reputation", "Inbound Routing", "State Licenses", "Recording Settings", "Recording Library", "Call Monitoring"]) {
-      expect(screen.getByRole("tab", { name })).toBeInTheDocument();
+    expect(sections().getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Numbers", "Call routing", "Registration", "Calls & recordings",
+    ]);
+    expect(sections().getByRole("link", { name: "Numbers" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("combobox", { name: "Phone System section" })).toHaveValue("phone-numbers");
+  });
+
+  it.each([
+    ["a2p-registration", "Registration", "Business texting"],
+    ["monitoring", "Calls & recordings", "Live calls"],
+    ["inbound-routing", "Call routing", "Call handling"],
+    ["state-licenses", "Call routing", "State licenses"],
+    ["phone-numbers", "Numbers", "Directory"],
+    ["number-reputation", "Numbers", "Reputation"],
+    ["call-recording", "Calls & recordings", "Recording settings"],
+    ["recordings", "Calls & recordings", "Recordings"],
+  ])("opens bookmarked ?section=%s at the original tool", async (slug, group, tool) => {
+    renderAt(slug);
+    await settle(slug);
+    expect(h1Text()).toBe("Phone System");
+    expect(sections().getByRole("link", { name: group })).toHaveAttribute("aria-current", "page");
+    if (group === "Numbers") {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Number tools" }), { key: "Enter" });
+      expect(await screen.findByRole("menuitem", { name: tool })).toHaveAttribute("aria-current", "page");
+    } else {
+      expect(screen.getByRole("link", { name: tool })).toHaveAttribute("aria-current", "page");
     }
   });
 
-  it("a legacy phone slug opens its tab under the single \"Phone System\" h1", async () => {
-    renderAt("monitoring");
-    await settle("monitoring");
-    const headings = screen.getAllByRole("heading", { name: "Phone System" });
-    expect(headings).toHaveLength(1);
-    expect(headings[0].tagName).toBe("H1");
-    expect(screen.getByRole("tab", { name: "Call Monitoring" })).toHaveAttribute("aria-selected", "true");
+  it.each(["Agent", "View As"])("hides Business texting in %s navigation but resolves its existing direct link", async mode => {
+    h.role = mode === "Agent" ? "Agent" : "Admin";
+    h.isImpersonating = mode === "View As";
+    renderAt("caller-identity");
+    await settle("caller-identity");
+    expect(screen.queryByRole("link", { name: "Business texting" })).toBeNull();
+    cleanup();
+    renderAt("a2p-registration");
+    await settle("a2p-registration");
+    expect(screen.getByRole("link", { name: "Business texting" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("keeps Phone Numbers selected when refreshing after purchase and follows a new entry route", () => {
-    const view = render(<PhoneSystem />);
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Phone Numbers" }), { button: 0 });
-    expect(screen.getByRole("tab", { name: "Phone Numbers" })).toHaveAttribute("aria-selected", "true");
+  it("keeps pending routing edits until leaving is confirmed", () => {
+    renderAt("inbound-routing");
+    fireEvent.click(screen.getByRole("button", { name: "Edit fixture routing" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Phone System section" }), { target: { value: "phone-numbers" } });
+    const dialog = screen.getByRole("alertdialog", { name: "Discard unsaved changes?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(sections().getByRole("link", { name: "Call routing" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(sections().getByRole("link", { name: "Numbers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard and leave" }));
+    expect(sections().getByRole("link", { name: "Numbers" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("keeps navigation available through loading and restores selected tools through browser history", async () => {
+    const shell = () => (
+      <MemoryRouter initialEntries={["/settings?section=phone-system"]}>
+        <SettingsPage /><HistoryControls />
+      </MemoryRouter>
+    );
+    const view = render(shell());
+    fireEvent.click(sections().getByRole("link", { name: "Call routing" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("section=inbound-routing");
+    fireEvent.click(screen.getByRole("link", { name: "State licenses" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("section=state-licenses");
+    fireEvent.click(sections().getByRole("link", { name: "Numbers" }));
     h.phoneLoading = true;
-    view.rerender(<PhoneSystem />);
-    expect(screen.queryByRole("tablist")).toBeNull();
+    view.rerender(shell());
+    expect(sections().getByRole("link", { name: "Numbers" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("heading", { name: "Phone System" })).toHaveLength(1);
     h.phoneLoading = false;
-    view.rerender(<PhoneSystem />);
-    expect(screen.getByRole("tab", { name: "Phone Numbers" })).toHaveAttribute("aria-selected", "true");
-    view.rerender(<PhoneSystem defaultTab="inbound-routing" />);
-    expect(screen.getByRole("tab", { name: "Inbound Routing" })).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("loading: no inner \"Phone System\" heading", () => {
-    h.phoneLoading = true;
-    render(<PhoneSystem />);
-    expect(screen.queryByRole("heading", { name: "Phone System" })).toBeNull();
-    expect(screen.queryByText("Phone System")).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    view.rerender(shell());
+    await settle("phone-numbers");
+    fireEvent.click(screen.getByRole("button", { name: "History back" }));
+    expect(screen.getByRole("link", { name: "State licenses" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "History forward" }));
+    expect(screen.getByRole("combobox", { name: "Phone System section" })).toHaveValue("phone-numbers");
   });
 });

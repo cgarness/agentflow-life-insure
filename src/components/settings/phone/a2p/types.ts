@@ -47,11 +47,12 @@ export const emptyDraft: Draft = {
   privacyUrl: "",
   termsUrl: "",
 };
-export function brandApproved(r: Registration | null) {
-  return !!r && !r.is_test && r.brand_status === "APPROVED" &&
+type BrandApproval = Partial<Pick<Registration, "is_test" | "brand_status" | "identity_status">>;
+export function brandApproved(r: BrandApproval | null) {
+  return r?.is_test === false && r.brand_status === "APPROVED" &&
     ["VERIFIED", "VETTED_VERIFIED"].includes(r.identity_status ?? "");
 }
-export function campaignApproved(r: Registration | null) {
+export function campaignApproved(r: (BrandApproval & Partial<Pick<Registration, "campaign_status">>) | null) {
   return brandApproved(r) && r?.campaign_status === "VERIFIED";
 }
 export function statusLabel(value: string | null | undefined): string {

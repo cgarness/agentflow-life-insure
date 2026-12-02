@@ -6,6 +6,11 @@ declare global { interface Window {
 } }
 window.numberSetupFixture = { ready: false, queries: [] };
 window.phoneFixtureEvents = [];
+export const setupLineIds = {
+  denver: "22222222-2222-4222-8222-222222222222",
+  phoenix: "44444444-4444-4444-8444-444444444444",
+  tampa: "55555555-5555-4555-8555-555555555555",
+};
 let statusChecks = 0;
 const scenario = new URLSearchParams(location.search).get("scenario");
 const numbers = [
@@ -18,14 +23,24 @@ export const supabase = {
   async rpc(name: string, args: { p_org: string; p_numbers: string[] }) {
     if (name !== "phone_number_setup_status") throw new Error("Unexpected setup request");
     window.numberSetupFixture.queries.push(args.p_org);
-    return { data: args.p_numbers.map(phone_number_id => ({
-      phone_number_id, can_retry: false, trust_state: "linked", trust_code: null,
-      sms_state: window.numberSetupFixture.ready ? "ready" : "registering", sms_code: null,
-    })), error: null };
+    // An older number can have no setup receipt even when its voice line is active.
+    const receipts = args.p_numbers.filter(id => id !== setupLineIds.phoenix).map(phone_number_id => {
+      const needsReview = phone_number_id === setupLineIds.tampa;
+      return {
+        phone_number_id, can_retry: false, trust_state: "linked", trust_code: null,
+        sms_state: needsReview ? "review" : (window.numberSetupFixture.ready ? "ready" : "registering"),
+        sms_code: needsReview ? "sender_limit" : null,
+      };
+    });
+    return { data: receipts, error: null };
   },
   functions: { async invoke(name: string, { body }: { body: Body }) {
   window.phoneFixtureEvents.push({ name, body: structuredClone(body) });
   await new Promise((resolve) => setTimeout(resolve, 30));
+  if (name === "a2p-registration" && body.action === "overview") {
+    return { data: { registration: null, setup_ready: false, account_enabled: false, sms_enforced: false,
+      phones: [], numbers: [], fees: [], fee_version: null, fees_valid_until: null, history: [] }, error: null };
+  }
   if (name === "twilio-search-numbers" && body.action === "search") {
     if (scenario === "old") return { data: { numbers: [] }, error: null };
     return reply({ numbers: numbers.filter((n) => n.number_type === body.number_type &&

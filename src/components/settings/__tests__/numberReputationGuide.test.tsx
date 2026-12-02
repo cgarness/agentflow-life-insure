@@ -7,11 +7,12 @@
  * - The signal columns and their per-row values still render (no signal or status data changed).
  */
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  query: { data: [] as unknown[], refetch: () => Promise.resolve(), isLoading: false },
+  query: { data: [] as unknown[], refetch: () => Promise.resolve(), isLoading: false, isError: false },
 }));
 
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => h.query }));
@@ -70,7 +71,7 @@ const pressKey = (el: HTMLElement, key: "Enter" | " ") => {
 const guideToggle = () => screen.getByRole("button", { name: /Reputation Signal Guide/ });
 
 beforeEach(() => {
-  h.query = { data: [ROW], refetch: () => Promise.resolve(), isLoading: false };
+  h.query = { data: [ROW], refetch: () => Promise.resolve(), isLoading: false, isError: false };
 });
 afterEach(cleanup);
 
@@ -152,11 +153,21 @@ describe("NumberReputation — single guide, no decorative scanner (B6-63, B6-64
     expect(screen.queryByText("Spam Heuristics")).toBeNull();
   });
 
-  it("empty state keeps its recovery action and the shortened header", () => {
-    h.query = { data: [], refetch: () => Promise.resolve(), isLoading: false };
+  it("offers a retry after inventory fails without reporting an empty agency", () => {
+    const refetch = vi.fn(() => Promise.resolve());
+    h.query = { data: [], refetch, isLoading: false, isError: true };
     render(<NumberReputation />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Number reputation could not be loaded.");
+    expect(screen.queryByText("No active numbers")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("empty state keeps its recovery action and the shortened header", () => {
+    h.query = { data: [], refetch: () => Promise.resolve(), isLoading: false, isError: false };
+    render(<MemoryRouter initialEntries={["/settings?section=number-reputation"]}><NumberReputation /></MemoryRouter>);
     expect(screen.getByText("No active numbers")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Go to Phone System" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Manage numbers" })).toHaveAttribute("href", "/settings?section=phone-numbers");
     expect(screen.getByText("These are signals, not guarantees.")).toBeInTheDocument();
     expect(screen.queryByText(/Monitor caller ID health/)).toBeNull();
     expect(screen.queryByText(/AI line monitor/i)).toBeNull();

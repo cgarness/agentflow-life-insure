@@ -14,7 +14,7 @@ import {
   perNumberRoutingSchema,
 } from "../inbound-routing/inboundRoutingSchema";
 
-interface PhoneNumberRoutingModalProps {
+export interface PhoneNumberRoutingModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   phoneNumber: {
@@ -28,6 +28,7 @@ interface PhoneNumberRoutingModalProps {
     forwarding_number?: string | null;
   };
   onUpdate: () => void;
+  verifyLegacyMode: () => Promise<boolean>;
   organizationId: string;
 }
 
@@ -36,6 +37,7 @@ export const PhoneNumberRoutingModal: React.FC<PhoneNumberRoutingModalProps> = (
   onOpenChange,
   phoneNumber,
   organizationId,
+  verifyLegacyMode,
   onUpdate
 }) => {
   const [loading, setLoading] = useState(false);
@@ -75,6 +77,7 @@ export const PhoneNumberRoutingModal: React.FC<PhoneNumberRoutingModalProps> = (
 
     setLoading(true);
     try {
+      if (!await verifyLegacyMode()) return;
       const payload = {
         inbound_routing_mode:
           parsed.data.inbound_routing_mode === "global" ? null : parsed.data.inbound_routing_mode,
@@ -111,10 +114,10 @@ export const PhoneNumberRoutingModal: React.FC<PhoneNumberRoutingModalProps> = (
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Route className="w-5 h-5 text-primary" />
-            Configure Inbound Journey
+            Legacy number routing
           </DialogTitle>
           <DialogDescription>
-            Custom routing for {phoneNumber.friendly_name || phoneNumber.phone_number}
+            Legacy call handling for {phoneNumber.friendly_name || phoneNumber.phone_number}
           </DialogDescription>
         </DialogHeader>
 

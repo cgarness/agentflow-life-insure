@@ -5,22 +5,60 @@ import {
   CalendarDays, UserCircle, SlidersHorizontal, Network, Percent, Sheet,
 } from "lucide-react";
 
-/** `?section=` values that render the Phone System tabbed UI (legacy bookmarks + sidebar highlight). */
+export const PHONE_SYSTEM_DESTINATIONS = [
+  {
+    label: "Numbers",
+    views: [
+      { slug: "phone-numbers", label: "Directory" },
+      { slug: "number-groups", label: "Number groups" },
+      { slug: "local-presence", label: "Local presence" },
+      { slug: "number-reputation", label: "Reputation" },
+    ],
+  },
+  {
+    label: "Call routing",
+    views: [
+      { slug: "inbound-routing", label: "Call handling" },
+      { slug: "state-licenses", label: "State licenses" },
+    ],
+  },
+  {
+    label: "Registration",
+    views: [
+      { slug: "caller-identity", label: "Caller identity" },
+      { slug: "a2p-registration", label: "Business texting" },
+    ],
+  },
+  {
+    label: "Calls & recordings",
+    views: [
+      { slug: "recordings", label: "Recordings" },
+      { slug: "monitoring", label: "Live calls" },
+      { slug: "call-recording", label: "Recording settings" },
+    ],
+  },
+] as const;
+
+export type PhoneSystemView = (typeof PHONE_SYSTEM_DESTINATIONS)[number]["views"][number]["slug"];
+const phoneViews: readonly { slug: PhoneSystemView }[] = PHONE_SYSTEM_DESTINATIONS.flatMap(
+  (destination): readonly { slug: PhoneSystemView }[] => destination.views,
+);
+
+/** Every Phone System destination shares the sidebar highlight and permission row. */
 export const PHONE_SYSTEM_LEGACY_SECTION_SLUGS: readonly string[] = [
   "phone-system",
-  "a2p-registration",
-  "phone-numbers",
-  "inbound-routing",
-  "state-licenses",
-  "call-recording",
-  "recordings",
-  "monitoring",
-  "number-reputation",
+  ...phoneViews.map(view => view.slug),
 ];
 
+export function resolvePhoneSystemView(slug: string | null): PhoneSystemView | undefined {
+  if (slug === "phone-system") return "phone-numbers";
+  if (slug === "spam") return "number-reputation";
+  if (slug === "twilio-connection") return "caller-identity";
+  return phoneViews.find(view => view.slug === slug)?.slug;
+}
+
 export function isPhoneSystemSettingsSection(section: string | null): boolean {
-  if (!section) return false;
-  return (PHONE_SYSTEM_LEGACY_SECTION_SLUGS as readonly string[]).includes(section);
+  return resolvePhoneSystemView(section) !== undefined;
 }
 
 /** Map legacy phone sub-slugs to the Phone System permission row. */

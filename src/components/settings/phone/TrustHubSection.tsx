@@ -25,9 +25,9 @@ export const TrustHubSection: React.FC<Props> = ({
           <Shield className="w-5 h-5 text-primary" />
         </div>
         <div>
-          <h3 className="text-base font-semibold text-foreground">Trust Hub Caller Identity</h3>
+          <h3 className="text-lg font-semibold text-foreground">Caller identity</h3>
           <p className="text-xs text-muted-foreground">
-            Verifies your agency's business identity with telecom networks.
+            Verify your agency with Trust Hub and link your calling numbers.
           </p>
         </div>
       </div>

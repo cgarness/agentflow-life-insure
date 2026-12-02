@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useOrganization } from "@/hooks/useOrganization";
 import { toast } from "sonner";
@@ -57,6 +57,9 @@ export type PhoneSettingsController = ReturnType<typeof usePhoneSettingsControll
 export function usePhoneSettingsController() {
   const { organizationId } = useOrganization();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedOrganization = useRef<string | null>(null);
+  const readVersion = useRef(0);
   const [phoneSettingsId, setPhoneSettingsId] = useState<string | null>(null);
 
   const [accountSid, setAccountSid] = useState("");
@@ -128,7 +131,7 @@ export function usePhoneSettingsController() {
           shaken_stir_enabled: true,
           trust_hub_profile_sid: trustHubProfileSid,
           updated_at: new Date().toISOString(),
-        } as Record<string, unknown>,
+        },
         { onConflict: "organization_id" },
       );
       if (error) {
@@ -145,7 +148,6 @@ export function usePhoneSettingsController() {
       accountSid,
       authToken,
       apiKeySid,
-      apiKeySecret,
       applicationSid,
       recordingEnabled,
       trustHubProfileSid,
@@ -154,100 +156,116 @@ export function usePhoneSettingsController() {
   );
 
   const fetchData = useCallback(async () => {
-    if (!organizationId) return;
-    setLoading(true);
-    const [settingsRes, numbersRes, agentsRes, groupsRes, campaignsRes] = await Promise.all([
-      supabase.from("phone_settings").select("*").eq("organization_id", organizationId).maybeSingle(),
-      supabase.from("phone_numbers").select("*").eq("organization_id", organizationId).order("created_at", { ascending: false }),
-      supabase
-        .from("profiles")
-        .select("id, first_name, last_name")
-        .eq("organization_id", organizationId)
-        .eq("status", "Active"),
-      supabase
-        .from("number_groups")
-        .select("*")
-        .eq("organization_id", organizationId)
-        .order("name", { ascending: true }),
-      supabase
-        .from("campaigns")
-        .select("number_group_id")
-        .eq("organization_id", organizationId)
-        .not("number_group_id", "is", null),
-    ]);
-
-    const row = settingsRes.data as PhoneSettingsRow | null;
-    if (row) {
-      setPhoneSettingsId(row.id);
-      setAccountSid(row.account_sid || "");
-      setAuthToken(row.auth_token || "");
-      setApiKeySid(row.api_key || "");
-      setApplicationSid(row.application_sid || "");
-      setRecordingEnabled(isCallRecordingEnabledDb(row.recording_enabled));
-      setTrustHubProfileSid(row.trust_hub_profile_sid ?? null);
-
-      const bundle = parsePhoneSettingsSecretBundle(row.api_secret);
-      const secretFromJson = bundle[TWILIO_API_KEY_SECRET_JSON_KEY] || "";
-      setApiKeySecret(secretFromJson);
-      setSecretBundle(bundle);
-
-      setOriginals({
-        accountSid: row.account_sid || "",
-        authToken: row.auth_token || "",
-        apiKeySid: row.api_key || "",
-        apiKeySecret: secretFromJson,
-        applicationSid: row.application_sid || "",
-        recordingEnabled: isCallRecordingEnabledDb(row.recording_enabled),
-      });
-    } else {
-      setPhoneSettingsId(null);
-      setAccountSid("");
-      setAuthToken("");
-      setApiKeySid("");
-      setApiKeySecret("");
-      setApplicationSid("");
-      setRecordingEnabled(true);
-      setTrustHubProfileSid(null);
-      setSecretBundle(parsePhoneSettingsSecretBundle(null));
-      setOriginals({
-        accountSid: "",
-        authToken: "",
-        apiKeySid: "",
-        apiKeySecret: "",
-        applicationSid: "",
-        recordingEnabled: true,
-      });
+    const version = ++readVersion.current;
+    if (!organizationId) {
+      setLoadError("An agency is required to view phone settings.");
+      setLoading(false);
+      return;
     }
+    if (loadedOrganization.current !== organizationId) setLoading(true);
+    try {
+      const [settingsRes, numbersRes, agentsRes, groupsRes, campaignsRes] = await Promise.all([
+        supabase.from("phone_settings").select("*").eq("organization_id", organizationId).maybeSingle(),
+        supabase.from("phone_numbers").select("*").eq("organization_id", organizationId).order("created_at", { ascending: false }),
+        supabase
+          .from("profiles")
+          .select("id, first_name, last_name")
+          .eq("organization_id", organizationId)
+          .eq("status", "Active"),
+        supabase
+          .from("number_groups")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("name", { ascending: true }),
+        supabase
+          .from("campaigns")
+          .select("number_group_id")
+          .eq("organization_id", organizationId)
+          .not("number_group_id", "is", null),
+      ]);
 
-    setNumbers((numbersRes.data || []) as PhoneNumberRow[]);
-    setAgents((agentsRes.data || []) as Profile[]);
+      if ([settingsRes, numbersRes, agentsRes, groupsRes, campaignsRes].some(result => result.error)) {
+        throw new Error("Phone settings could not be loaded.");
+      }
+      const groupsData = (groupsRes.data || []) as NumberGroupRow[];
+      const groupIds = groupsData.map(group => group.id);
+      let groupMembersData: NumberGroupMemberRow[] = [];
+      if (groupIds.length) {
+        const members = await supabase.from("number_group_members")
+          .select("id, number_group_id, phone_number_id, phone_numbers(phone_number, friendly_name)")
+          .in("number_group_id", groupIds);
+        if (members.error) throw members.error;
+        groupMembersData = (members.data || []) as NumberGroupMemberRow[];
+      }
+      if (version !== readVersion.current) return;
+      loadedOrganization.current = organizationId;
+      setLoadError(null);
 
-    const groupsData = (groupsRes.data || []) as NumberGroupRow[];
-    setGroups(groupsData);
+      const row = settingsRes.data as PhoneSettingsRow | null;
+      if (row) {
+        setPhoneSettingsId(row.id);
+        setAccountSid(row.account_sid || "");
+        setAuthToken(row.auth_token || "");
+        setApiKeySid(row.api_key || "");
+        setApplicationSid(row.application_sid || "");
+        setRecordingEnabled(isCallRecordingEnabledDb(row.recording_enabled));
+        setTrustHubProfileSid(row.trust_hub_profile_sid ?? null);
 
-    const groupIds = groupsData.map((g) => g.id);
-    if (groupIds.length > 0) {
-      const { data: membersData } = await supabase
-        .from("number_group_members")
-        .select("id, number_group_id, phone_number_id, phone_numbers(phone_number, friendly_name)")
-        .in("number_group_id", groupIds);
-      setGroupMembers((membersData || []) as NumberGroupMemberRow[]);
-    } else {
-      setGroupMembers([]);
+        const bundle = parsePhoneSettingsSecretBundle(row.api_secret);
+        const secretFromJson = bundle[TWILIO_API_KEY_SECRET_JSON_KEY] || "";
+        setApiKeySecret(secretFromJson);
+        setSecretBundle(bundle);
+
+        setOriginals({
+          accountSid: row.account_sid || "",
+          authToken: row.auth_token || "",
+          apiKeySid: row.api_key || "",
+          apiKeySecret: secretFromJson,
+          applicationSid: row.application_sid || "",
+          recordingEnabled: isCallRecordingEnabledDb(row.recording_enabled),
+        });
+      } else {
+        setPhoneSettingsId(null);
+        setAccountSid("");
+        setAuthToken("");
+        setApiKeySid("");
+        setApiKeySecret("");
+        setApplicationSid("");
+        setRecordingEnabled(true);
+        setTrustHubProfileSid(null);
+        setSecretBundle(parsePhoneSettingsSecretBundle(null));
+        setOriginals({
+          accountSid: "",
+          authToken: "",
+          apiKeySid: "",
+          apiKeySecret: "",
+          applicationSid: "",
+          recordingEnabled: true,
+        });
+      }
+
+      setNumbers((numbersRes.data || []) as PhoneNumberRow[]);
+      setAgents((agentsRes.data || []) as Profile[]);
+
+      setGroups(groupsData);
+      setGroupMembers(groupMembersData);
+
+      const counts: Record<string, number> = {};
+      for (const row of campaignsRes.data || []) {
+        const gid = (row as { number_group_id: string | null }).number_group_id;
+        if (gid) counts[gid] = (counts[gid] ?? 0) + 1;
+      }
+      setCampaignGroupCounts(counts);
+    } catch {
+      if (version === readVersion.current) setLoadError("Phone settings could not be loaded.");
+    } finally {
+      if (version === readVersion.current) setLoading(false);
     }
-
-    const counts: Record<string, number> = {};
-    for (const row of campaignsRes.data || []) {
-      const gid = (row as { number_group_id: string | null }).number_group_id;
-      if (gid) counts[gid] = (counts[gid] ?? 0) + 1;
-    }
-    setCampaignGroupCounts(counts);
-
-    setLoading(false);
   }, [organizationId]);
 
   useEffect(() => {
     void fetchData();
+    return () => { readVersion.current += 1; };
   }, [fetchData]);
 
   const handleSave = async () => {
@@ -269,7 +287,7 @@ export function usePhoneSettingsController() {
         shaken_stir_enabled: true,
         trust_hub_profile_sid: trustHubProfileSid,
         updated_at: new Date().toISOString(),
-      } as Record<string, unknown>,
+      },
       { onConflict: "organization_id" },
     );
     setSaving(false);
@@ -328,6 +346,7 @@ export function usePhoneSettingsController() {
 
   return {
     loading,
+    loadError,
     organizationId,
     fetchData,
     numbers,

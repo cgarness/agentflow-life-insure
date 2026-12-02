@@ -1,11 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { UnsavedChangesProvider, useUnsavedChanges } from "@/contexts/UnsavedChangesContext";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { UnsavedChangesProvider } from "@/contexts/UnsavedChangesContext";
 import SettingsRenderer from "@/components/settings/SettingsRenderer";
 import SettingsSectionGate from "@/components/SettingsSectionGate";
 import {
@@ -45,7 +41,7 @@ const SettingsInner: React.FC = () => {
       setSearchParams({ section: "my-profile" }, { replace: true });
     }
     if (searchParams.get("section") === "twilio-connection") {
-      setSearchParams({ section: "phone-system" }, { replace: true });
+      setSearchParams({ section: "caller-identity" }, { replace: true });
     }
     if (searchParams.get("section") === "ai") {
       setSearchParams({ section: "my-profile" }, { replace: true });
@@ -68,19 +64,6 @@ const SettingsInner: React.FC = () => {
     firstAllowedSection,
   ]);
 
-  const { isAnyDirty, clearAll } = useUnsavedChanges();
-  const [pendingSlug, setPendingSlug] = useState<string | null>(null);
-
-  const confirmNavigation = () => {
-    if (pendingSlug) {
-      clearAll();
-      setSearchParams({ section: pendingSlug }, { replace: true });
-      setPendingSlug(null);
-    }
-  };
-
-  const cancelNavigation = () => setPendingSlug(null);
-
   const phoneStackPage = isPhoneSystemSettingsSection(activeSlug);
 
   return (
@@ -92,29 +75,12 @@ const SettingsInner: React.FC = () => {
       </div>
 
       <div
-        className={`rounded-xl border bg-card p-6 min-h-[600px] ${phoneStackPage ? "shadow-sm" : ""}`}
+        className={phoneStackPage ? "min-w-0" : "min-h-[600px] rounded-xl border bg-card p-6"}
       >
         <SettingsSectionGate sectionSlug={activeSlug}>
           <SettingsRenderer activeSlug={activeSlug} isSuperAdmin={isSuperAdmin} />
         </SettingsSectionGate>
       </div>
-
-      <AlertDialog open={!!pendingSlug} onOpenChange={(open) => { if (!open) cancelNavigation(); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
-            <AlertDialogDescription>
-              You have unsaved changes. If you leave, your changes will be lost.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={cancelNavigation}>Stay</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmNavigation} className="bg-destructive text-destructive-foreground">
-              Leave
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 };

@@ -14,7 +14,7 @@ export const fallbackActionSchema = z.enum(FALLBACK_ACTIONS);
 export const fallbackTierKeySchema = z.enum(FALLBACK_TIER_KEYS);
 
 // Forgiving E.164-ish format: optional +, allow common separators, 7–20 chars total
-const e164ishPattern = /^\+?[0-9\s().\-]{7,20}$/;
+const e164ishPattern = /^\+?[0-9\s().-]{7,20}$/;
 
 const optionalForwardingNumberSchema = z
   .string()
@@ -23,7 +23,7 @@ const optionalForwardingNumberSchema = z
   .optional()
   .default("");
 
-const optionalGreetingSchema = z
+export const optionalGreetingSchema = z
   .string()
   .trim()
   .max(500, "Greeting must be 500 characters or fewer.")

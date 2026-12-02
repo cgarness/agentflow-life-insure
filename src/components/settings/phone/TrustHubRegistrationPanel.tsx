@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
+import { TrustHubRegisteredProfile } from "./TrustHubRegisteredProfile";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Loader2, RefreshCw, Link2, CheckCircle2, AlertCircle, Clock, ShieldCheck, Zap, Phone } from "lucide-react";
+import { Loader2, ShieldCheck, Zap, Phone } from "lucide-react";
 import { toE164Plus } from "@/utils/phoneUtils";
 import {
   trustHubRegistrationSchema,
@@ -24,13 +24,8 @@ import {
 import type { TrustNumberRow } from "./trustHubTypes";
 
 type TwilioTrustHubResponse = {
-  status?: string;
-  profile_sid?: string;
   error?: string;
-  results?: { twilio_sid: string; ok: boolean; error?: string }[];
 };
-
-const REVIEW_STATUSES = new Set(["draft", "pending-review", "in-review"]);
 
 type Props = {
   canManageTrustHub: boolean;
@@ -116,40 +111,6 @@ function SectionCard({
   );
 }
 
-function StatusBadge({ status }: { status: string | null }) {
-  const normalized = status ? status.toLowerCase().replace(/_/g, "-").trim() : "not-registered";
-  if (normalized === "twilio-approved" || normalized === "approved") {
-    return (
-      <Badge className="bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/20 gap-1">
-        <CheckCircle2 className="h-3 w-3" />Approved
-      </Badge>
-    );
-  }
-  if (normalized === "twilio-rejected" || normalized === "rejected") {
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <AlertCircle className="h-3 w-3" />Rejected
-      </Badge>
-    );
-  }
-  if (normalized === "pending-review" || normalized === "in-review" || normalized === "draft" || normalized === "pending" || normalized === "in_review" || normalized === "review") {
-    return (
-      <Badge className="bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25 gap-1">
-        <Clock className="h-3 w-3" />Under Review
-      </Badge>
-    );
-  }
-  if (normalized === "not-registered" || normalized === "—") {
-    return <Badge variant="outline">Not Registered</Badge>;
-  }
-  return (
-    <Badge variant="outline" className="gap-1 border-dashed">
-      <AlertCircle className="h-3 w-3 text-muted-foreground" />
-      {status ? status.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Unknown"}
-    </Badge>
-  );
-}
-
 export const TrustHubRegistrationPanel: React.FC<Props> = ({
   canManageTrustHub,
   trustHubProfileSid,
@@ -158,34 +119,10 @@ export const TrustHubRegistrationPanel: React.FC<Props> = ({
 }) => {
   const [form, setForm] = useState<TrustHubRegistrationFormInput>(emptyForm);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [twilioStatus, setTwilioStatus] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
   const [registering, setRegistering] = useState(false);
-  const [assigning, setAssigning] = useState(false);
 
   const set = <K extends keyof TrustHubRegistrationFormInput>(key: K, val: TrustHubRegistrationFormInput[K]) =>
     setForm((f) => ({ ...f, [key]: val }));
-
-  const runCheckStatus = useCallback(async () => {
-    setChecking(true);
-    try {
-      const { data, error } = await supabase.functions.invoke<TwilioTrustHubResponse>("twilio-trust-hub", {
-        body: { action: "check-status" },
-      });
-      if (error) throw error;
-      if (data?.error) { toast.error(data.error); return; }
-      if (data?.status) setTwilioStatus(data.status);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not reach Trust Hub");
-    } finally {
-      setChecking(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (trustHubProfileSid) void runCheckStatus();
-    else setTwilioStatus(null);
-  }, [trustHubProfileSid, runCheckStatus]);
 
   const handleRegister = async () => {
     setFieldErrors({});
@@ -233,7 +170,6 @@ export const TrustHubRegistrationPanel: React.FC<Props> = ({
       if (error) throw error;
       if (data?.error) { toast.error(data.error); return; }
       toast.success("Submitted to Trust Hub — status is pending review.");
-      setTwilioStatus("pending-review");
       await onRefresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Registration failed");
@@ -242,148 +178,10 @@ export const TrustHubRegistrationPanel: React.FC<Props> = ({
     }
   };
 
-  const handleAssignNumbers = async () => {
-    const sids = numbers
-      .filter((n) => n.status === "active" && n.twilio_sid && n.trust_hub_status !== "approved")
-      .map((n) => String(n.twilio_sid));
-    if (sids.length === 0) {
-      toast.message("Every active number is already marked approved for Trust Hub.");
-      return;
-    }
-    setAssigning(true);
-    try {
-      const { data, error } = await supabase.functions.invoke<TwilioTrustHubResponse>("twilio-trust-hub", {
-        body: { action: "assign-numbers", twilio_sids: sids },
-      });
-      if (error) throw error;
-      if (data?.error) { toast.error(data.error); return; }
-      const okCount = (data?.results ?? []).filter((r) => r.ok).length;
-      if (okCount) toast.success(`Linked ${okCount} number(s) to Trust Hub.`);
-      const messages = new Set(data?.results?.filter((r) => !r.ok && r.error).map((r) => r.error));
-      for (const message of messages) toast.message(message);
-      await onRefresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Assignment failed");
-    } finally {
-      setAssigning(false);
-    }
-  };
-
-  // ── Registered state ──────────────────────────────────────────────────────
   if (trustHubProfileSid) {
-    const isApproved = twilioStatus === "twilio-approved";
-    const isPending = twilioStatus === "pending-review" || twilioStatus === "in-review";
-    const isRejected = twilioStatus === "twilio-rejected";
-
-    const activeNumbers = numbers.filter((n) => n.status === "active");
-    const unlinkedNumbersCount = numbers.filter((n) => n.status === "active" && n.trust_hub_status !== "approved").length;
-
     return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-foreground">Registration Status</h3>
-          <Button type="button" variant="outline" size="sm" disabled={checking} onClick={() => void runCheckStatus()}>
-            {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            <span className="ml-1.5">Refresh status</span>
-          </Button>
-        </div>
-
-        {/* Info callout at the top of registration status */}
-        <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 text-xs space-y-2 dark:border-blue-500/15">
-          <p className="text-muted-foreground"><span className="text-amber-600 dark:text-amber-400 font-medium">Neither status guarantees no spam labeling.</span> These verifications authenticate your agency, but telecom networks evaluate call volume and answer rates to flag spam.</p>
-        </div>
-
-        <div className="space-y-3">
-          {/* Section 1: Business Profile Status */}
-          <div className="flex items-center justify-between p-4 rounded-xl border border-border/50 bg-card">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">1. Business Profile Status</p>
-              <p className="text-xs text-muted-foreground">Verification of agency identity and authorized representative.</p>
-              {isPending && (
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  ⏳ Under review — Telecom network verification typically completes within 1–5 business days.
-                </p>
-              )}
-              {isRejected && (
-                <p className="text-[11px] text-destructive mt-1">
-                  ✗ Rejected by the telecom network. Please contact <a href="mailto:support@agentflow.com" className="underline font-semibold">Support</a>.
-                </p>
-              )}
-            </div>
-            <div>
-              <StatusBadge status={twilioStatus} />
-            </div>
-          </div>
-
-          {/* Section 2: Number Assignment / Link Status */}
-          <div className="flex items-center justify-between p-4 rounded-xl border border-border/50 bg-card">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">2. Number Link Status</p>
-              <p className="text-xs text-muted-foreground">Attach your active phone numbers to your verified business profile.</p>
-            </div>
-            <div>
-              {!isApproved ? (
-                <Badge variant="outline" className="text-muted-foreground bg-muted/50 border-border/50">Needs Profile Approval</Badge>
-              ) : unlinkedNumbersCount > 0 ? (
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-xs">Not Linked</Badge>
-                  <Button type="button" size="sm" disabled={assigning || !canManageTrustHub} onClick={() => void handleAssignNumbers()}>
-                    {assigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
-                    <span className="ml-1.5">Link Numbers</span>
-                  </Button>
-                </div>
-              ) : (
-                <Badge className="bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/20 gap-1">
-                  <CheckCircle2 className="h-3 w-3" />Linked
-                </Badge>
-              )}
-            </div>
-          </div>
-
-          {/* Section 3: Network Programs */}
-          <div className="flex items-center justify-between p-4 rounded-xl border border-border/50 bg-card">
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">3. Telecom Network Programs</p>
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted/40">SHAKEN/STIR</Badge>
-                <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted/40">Voice Integrity</Badge>
-                <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted/40">CNAM</Badge>
-              </div>
-            </div>
-            <div>
-              {!isApproved ? (
-                <Badge variant="outline" className="text-muted-foreground bg-muted/50 border-border/50">Needs Profile Approval</Badge>
-              ) : (
-                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20">Active</Badge>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Numbers status table */}
-        {activeNumbers.length > 0 && (
-          <div className="space-y-2 pt-4">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Active Phone Numbers &amp; Link Status</p>
-            <div className="rounded-lg border border-border/40 overflow-hidden">
-              {activeNumbers.map((n, i) => (
-                <div key={n.twilio_sid ?? i} className="flex items-center justify-between px-3 py-2 border-b border-border/30 last:border-0 bg-card/30">
-                  <div className="flex flex-col">
-                    <span className="text-sm font-mono font-medium text-foreground">{n.phone_number}</span>
-                    {n.friendly_name && <span className="text-[10px] text-muted-foreground">{n.friendly_name}</span>}
-                  </div>
-                  {n.trust_hub_status === "approved" ? (
-                    <Badge className="bg-emerald-600/15 text-emerald-700 border-emerald-600/20 text-[10px] gap-1">
-                      <CheckCircle2 className="h-2.5 w-2.5" />Linked
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/20 bg-amber-500/5">Not Linked</Badge>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+      <TrustHubRegisteredProfile key={trustHubProfileSid} profileSid={trustHubProfileSid}
+        numbers={numbers} canManage={canManageTrustHub} onRefresh={onRefresh} />
     );
   }
 

@@ -3,7 +3,7 @@ import MyProfile from "@/components/settings/MyProfile";
 import CompanyBranding from "@/components/settings/CompanyBranding";
 import UserManagement from "@/components/settings/UserManagement";
 import CallScripts from "@/components/settings/CallScripts";
-import PhoneSystem, { settingsSlugToPhoneSystemTab } from "@/components/settings/PhoneSystem";
+import PhoneSystem from "@/components/settings/PhoneSystem";
 import DispositionsManager from "@/components/settings/DispositionsManager";
 import ContactManagement from "@/components/settings/ContactManagement";
 import CalendarSettings from "@/components/settings/CalendarSettings";
@@ -19,7 +19,7 @@ import WorkflowBuilder from "@/components/settings/WorkflowBuilder";
 import CommissionGridsSettings from "@/components/settings/commission-grids/CommissionGridsSettings";
 import GoogleSheetsSettings from "@/components/settings/google-sheets/GoogleSheetsSettings";
 import { Settings } from "lucide-react";
-import { ALL_SETTINGS_SECTIONS } from "@/config/settingsConfig";
+import { ALL_SETTINGS_SECTIONS, resolvePhoneSystemView } from "@/config/settingsConfig";
 
 interface SettingsRendererProps {
   activeSlug: string;
@@ -27,21 +27,14 @@ interface SettingsRendererProps {
 }
 
 const SettingsRenderer: React.FC<SettingsRendererProps> = ({ activeSlug, isSuperAdmin }) => {
+  const phoneView = resolvePhoneSystemView(activeSlug);
+  if (phoneView) return <PhoneSystem view={phoneView} />;
+
   switch (activeSlug) {
     case "my-profile": return <MyProfile />;
     case "company-branding": return <CompanyBranding />;
     case "user-management": return <UserManagement />;
     case "call-scripts": return <CallScripts />;
-    case "a2p-registration":
-    case "phone-system":
-    case "phone-numbers":
-    case "inbound-routing":
-    case "state-licenses":
-    case "call-recording":
-    case "recordings":
-    case "monitoring":
-    case "number-reputation":
-      return <PhoneSystem defaultTab={settingsSlugToPhoneSystemTab(activeSlug)} />;
     case "dispositions": return <DispositionsManager />;
     case "contact-management": return <ContactManagement />;
     case "calendar-settings": return <CalendarSettings />;

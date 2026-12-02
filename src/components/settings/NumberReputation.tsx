@@ -1,4 +1,5 @@
 import React, { useId, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { motion } from "framer-motion";
@@ -277,7 +278,7 @@ const NumberReputation: React.FC = () => {
   const guideId = useId();
   const { organizationId } = useOrganization();
 
-  const { data: phoneNumbers, refetch, isLoading } = useQuery({
+  const { data: phoneNumbers, refetch, isLoading, isError, isFetching } = useQuery({
     queryKey: ["phone-numbers-reputation", organizationId],
     enabled: !!organizationId,
     queryFn: async (): Promise<PhoneNumber[]> => {
@@ -425,6 +426,13 @@ const NumberReputation: React.FC = () => {
 
   const busy = scanningIds.length > 0;
 
+  if (isError) return (
+    <div className="space-y-3 rounded-lg border bg-card p-4">
+      <p role="alert" className="text-sm text-foreground">Number reputation could not be loaded.</p>
+      <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>Retry</Button>
+    </div>
+  );
+
   if (!isLoading && (!phoneNumbers || phoneNumbers.length === 0)) {
     return (
       <div className="space-y-5">
@@ -440,16 +448,8 @@ const NumberReputation: React.FC = () => {
           <p className="mb-4 max-w-sm text-sm text-muted-foreground">
             Add phone numbers under Phone System to monitor reputation here.
           </p>
-          <Button
-            variant="outline"
-            onClick={() => {
-              const params = new URLSearchParams(window.location.search);
-              params.set("section", "phone-system");
-              window.history.replaceState(null, "", `?${params.toString()}`);
-              window.location.reload();
-            }}
-          >
-            Go to Phone System
+          <Button asChild variant="outline">
+            <Link to="?section=phone-numbers">Manage numbers</Link>
           </Button>
         </div>
       </div>
