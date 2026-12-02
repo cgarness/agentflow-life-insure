@@ -89,13 +89,19 @@ export const PhoneNumberRoutingModal: React.FC<PhoneNumberRoutingModalProps> = (
         updated_at: new Date().toISOString(),
       };
 
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("phone_numbers")
         .update(payload)
         .eq("id", phoneNumber.id)
-        .eq("organization_id", organizationId);
+        .eq("organization_id", organizationId)
+        .select("id")
+        .maybeSingle();
 
       if (error) throw error;
+      if (data?.id !== phoneNumber.id) {
+        toast.error("Couldn’t confirm the saved number settings. Your edits are still here.");
+        return;
+      }
 
       toast.success("Number configuration saved");
       onUpdate();

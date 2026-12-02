@@ -26,9 +26,9 @@ function readRouting(row: Tables<"inbound_routing_settings"> | null): AgencyRout
   return {
     routing_mode: routingModeSchema.safeParse(row.routing_mode).data ?? "assigned",
     auto_create_lead: !!row.auto_create_lead, after_hours_sms_enabled: !!row.after_hours_sms_enabled,
-    after_hours_sms: row.after_hours_sms ?? defaultRouting.after_hours_sms,
+    after_hours_sms: row.after_hours_sms?.trim() || defaultRouting.after_hours_sms,
     voicemail_enabled: row.voicemail_enabled ?? true, fallback_action: fallbackActionSchema.safeParse(row.fallback_action).data ?? "voicemail",
-    voicemail_greeting_text: row.voicemail_greeting_text ?? defaultRouting.voicemail_greeting_text,
+    voicemail_greeting_text: row.voicemail_greeting_text?.trim() || defaultRouting.voicemail_greeting_text,
     voicemail_greeting_url: row.voicemail_greeting_url ?? "", forwarding_number: row.forwarding_number ?? "",
     inbound_fallback_chain: Array.isArray(chain)
       ? [...new Set(chain.filter((key): key is typeof FALLBACK_TIER_KEYS[number] => FALLBACK_TIER_KEYS.some(tier => tier === key)))]

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import InboundRoutingManager from "@/components/settings/InboundRoutingManager";
 
 const db = vi.hoisted(() => ({
-  engine: "v2" as "v2" | "legacy", org: "org-1", fail: false, failLoad: false, missingSettings: false, unconfiguredWeek: false,
+  engine: "v2" as "v2" | "legacy", org: "org-1", fail: false, failLoad: false, missingSettings: false, unconfiguredWeek: false, legacyGreeting: false,
   writes: [] as Array<{ table: string; payload: Record<string, unknown> }>,
 }));
 
@@ -15,8 +15,8 @@ vi.mock("@/lib/agentAvailability", () => ({ announceRoutingEngine: vi.fn() }));
 vi.mock("@/components/settings/inbound-routing/FallbackChainSection", () => ({ FallbackChainSection: () => <div>Fallback chain</div> }));
 vi.mock("@/integrations/supabase/client", () => {
   const route = () => ({ id: "rt-1", routing_engine: db.engine, routing_mode: "assigned", auto_create_lead: true,
-    after_hours_sms_enabled: false, after_hours_sms: "", voicemail_enabled: true, fallback_action: "voicemail",
-    voicemail_greeting_text: "Hi", voicemail_greeting_url: "", forwarding_number: "", inbound_fallback_chain: ["last_agent"],
+    after_hours_sms_enabled: false, after_hours_sms: "", voicemail_enabled: true, fallback_action: db.legacyGreeting ? "forward" : "voicemail",
+    voicemail_greeting_text: db.legacyGreeting ? "" : "Hi", voicemail_greeting_url: "", forwarding_number: db.legacyGreeting ? "+12025550140" : "", inbound_fallback_chain: ["last_agent"],
     inbound_group_agent_ids: ["a1"], browser_ring_seconds: 20, mobile_ring_seconds: 20, voicemail_retention_days: 30 });
   const builder = (table: string) => {
     let write: Record<string, unknown> | undefined;
@@ -43,7 +43,7 @@ vi.mock("@/integrations/supabase/client", () => {
   return { supabase: { from: builder } };
 });
 
-beforeEach(() => { db.engine = "v2"; db.org = "org-1"; db.writes = []; db.fail = db.failLoad = db.missingSettings = db.unconfiguredWeek = false; vi.clearAllMocks(); });
+beforeEach(() => { db.engine = "v2"; db.org = "org-1"; db.writes = []; db.fail = db.failLoad = db.missingSettings = db.unconfiguredWeek = db.legacyGreeting = false; vi.clearAllMocks(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function openForms() {
@@ -70,6 +70,15 @@ describe("Inbound routing editors", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Call handling saved."));
     expect(lastWrite().payload).toEqual({ voicemail_greeting_text: "Thanks for calling.", updated_at: expect.any(String) });
     expect(db.writes).toHaveLength(1);
+  });
+
+  it("saves only lead creation when a v2 agency has a blank greeting from legacy forwarding", async () => {
+    db.legacyGreeting = true;
+    render(<InboundRoutingManager />); await openForms();
+    fireEvent.click(screen.getByRole("switch", { name: "Create a lead for unmatched callers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save call handling" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Call handling saved."));
+    expect(db.writes).toEqual([{ table: "inbound_routing_settings", payload: { auto_create_lead: false, updated_at: expect.any(String) } }]);
   });
 
   it("saves hours, group timing and greeting independently without replacing another open draft", async () => {
