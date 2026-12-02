@@ -1,171 +1,153 @@
-import React, { lazy, Suspense } from "react";
-const A2pRegistration = lazy(() => import("./phone/a2p/A2pRegistration"));
+import { lazy, Suspense, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { useOrganization } from "@/hooks/useOrganization";
+import { useUnsavedChanges } from "@/contexts/UnsavedChangesContext";
+import type { PhoneSystemView } from "@/config/settingsConfig";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import PhoneSettings from "./PhoneSettings";
-import { NumberManagementSection } from "./phone/NumberManagementSection";
-import { LocalPresenceSection } from "./phone/LocalPresenceSection";
-import { NumberGroupsSection } from "./phone/NumberGroupsSection";
 import NumberReputation from "./NumberReputation";
 import InboundRoutingManager from "./InboundRoutingManager";
 import { StateLicensesSection } from "./state-licenses/StateLicensesSection";
 import CallRecordingSettings from "./CallRecordingSettings";
 import CallRecordingLibrary from "./CallRecordingLibrary";
 import CallMonitoring from "./CallMonitoring";
+import { NumberManagementSection } from "./phone/NumberManagementSection";
+import { LocalPresenceSection } from "./phone/LocalPresenceSection";
+import { NumberGroupsSection } from "./phone/NumberGroupsSection";
+import { PhoneSystemNavigation } from "./phone/PhoneSystemNavigation";
 import { usePhoneSettingsController } from "./phone/usePhoneSettingsController";
 
-export type PhoneSystemTab =
-  | "a2p-registration"
-  | "phone"
-  | "phone-numbers"
-  | "number-reputation"
-  | "inbound-routing"
-  | "state-licenses"
-  | "call-recording"
-  | "recordings"
-  | "monitoring";
+const A2pRegistration = lazy(() => import("./phone/a2p/A2pRegistration"));
 
-export function settingsSlugToPhoneSystemTab(slug: string): PhoneSystemTab {
-  if (slug === "phone-system") return "phone";
-  if (
-    slug === "a2p-registration" ||
-    slug === "phone-numbers" ||
-    slug === "number-reputation" ||
-    slug === "inbound-routing" ||
-    slug === "state-licenses" ||
-    slug === "call-recording" ||
-    slug === "recordings" ||
-    slug === "monitoring"
-  ) {
-    return slug as PhoneSystemTab;
-  }
-  return "phone";
-}
-
-interface PhoneSystemProps {
-  defaultTab?: PhoneSystemTab;
-}
-
-const tabTriggerClass =
-  "rounded-md px-3 py-2 text-sm font-medium transition-all " +
-  "text-muted-foreground hover:bg-background hover:text-foreground " +
-  "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm " +
-  "data-[state=active]:hover:bg-primary data-[state=active]:hover:text-primary-foreground " +
-  "focus-visible:ring-primary/30";
-
-const PhoneSystem: React.FC<PhoneSystemProps> = ({ defaultTab = "phone" }) => {
-  const phone = usePhoneSettingsController();
-  const [selection, setSelection] = React.useState({ route: defaultTab, tab: defaultTab });
-  const tab = selection.route === defaultTab ? selection.tab : defaultTab;
-  if (selection.route !== defaultTab) setSelection({ route: defaultTab, tab: defaultTab });
-
-  if (phone.loading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-48 rounded-xl" />
-        <Skeleton className="h-64 rounded-xl" />
-      </div>
-    );
-  }
-
+function PhoneSectionLoading() {
   return (
-    <div className="space-y-4">
-      <Tabs value={tab} onValueChange={value => setSelection({ route: defaultTab, tab: value as PhoneSystemTab })} className="w-full">
-        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 rounded-lg border border-border bg-muted/50 p-1.5">
-          <TabsTrigger value="phone" className={tabTriggerClass}>
-            Trust Hub
-          </TabsTrigger>
-          <TabsTrigger value="a2p-registration" className={tabTriggerClass}>A2P Registration</TabsTrigger>
-          <TabsTrigger value="phone-numbers" className={tabTriggerClass}>
-            Phone Numbers
-          </TabsTrigger>
-          <TabsTrigger value="number-reputation" className={tabTriggerClass}>
-            Number Reputation
-          </TabsTrigger>
-          <TabsTrigger value="inbound-routing" className={tabTriggerClass}>
-            Inbound Routing
-          </TabsTrigger>
-          <TabsTrigger value="state-licenses" className={tabTriggerClass}>
-            State Licenses
-          </TabsTrigger>
-          <TabsTrigger value="call-recording" className={tabTriggerClass}>
-            Recording Settings
-          </TabsTrigger>
-          <TabsTrigger value="recordings" className={tabTriggerClass}>
-            Recording Library
-          </TabsTrigger>
-          <TabsTrigger value="monitoring" className={tabTriggerClass}>
-            Call Monitoring
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Trust Hub */}
-        <TabsContent value="phone" className="mt-4">
-          <PhoneSettings phone={phone} />
-        </TabsContent>
-
-        <TabsContent value="a2p-registration" className="mt-4">
-          <Suspense fallback={<Skeleton className="h-48 rounded-xl" />}><A2pRegistration /></Suspense>
-        </TabsContent>
-
-        {/* Phone Numbers */}
-        <TabsContent value="phone-numbers" className="mt-4 space-y-6">
-          <NumberManagementSection
-            organizationId={phone.organizationId ?? null}
-            numbers={phone.numbers}
-            setNumbers={phone.setNumbers}
-            agents={phone.agents}
-            groups={phone.groups}
-            groupMembers={phone.groupMembers}
-            onRefresh={phone.fetchData}
-          />
-          <LocalPresenceSection
-            localPresenceEnabled={phone.secretBundle.local_presence_enabled !== false}
-            onToggle={(v) => void phone.handleLocalPresenceToggle(v)}
-            uniqueAreaCodes={phone.uniqueAreaCodes}
-          />
-          <NumberGroupsSection
-            organizationId={phone.organizationId ?? null}
-            groups={phone.groups}
-            groupMembers={phone.groupMembers}
-            campaignGroupCounts={phone.campaignGroupCounts}
-            numbers={phone.numbers}
-            onRefresh={phone.fetchData}
-          />
-        </TabsContent>
-
-        {/* Number Reputation */}
-        <TabsContent value="number-reputation" className="mt-4">
-          <NumberReputation />
-        </TabsContent>
-
-        {/* Inbound Routing */}
-        <TabsContent value="inbound-routing" className="mt-4 space-y-6">
-          <InboundRoutingManager />
-        </TabsContent>
-
-        {/* State Licenses */}
-        <TabsContent value="state-licenses" className="mt-4">
-          <StateLicensesSection />
-        </TabsContent>
-
-        {/* Recording Settings */}
-        <TabsContent value="call-recording" className="mt-4">
-          <CallRecordingSettings />
-        </TabsContent>
-
-        {/* Recording Library */}
-        <TabsContent value="recordings" className="mt-4">
-          <CallRecordingLibrary />
-        </TabsContent>
-
-        {/* Call Monitoring */}
-        <TabsContent value="monitoring" className="mt-4">
-          <CallMonitoring />
-        </TabsContent>
-      </Tabs>
+    <div role="status">
+      <span className="sr-only">Loading phone settings…</span>
+      <Skeleton className="h-40 rounded-lg" />
     </div>
   );
-};
+}
 
-export default PhoneSystem;
+type InventoryView = "caller-identity" | "local-presence" | "number-groups" | "phone-numbers";
+function PhoneInventoryView({ view, onNavigate }: { view: InventoryView; onNavigate: (view: PhoneSystemView) => void }) {
+  const phone = usePhoneSettingsController();
+  if (phone.loadError) return (
+    <div className="space-y-3 rounded-lg border bg-card p-4">
+      <p role="alert" className="text-sm text-foreground">{phone.loadError}</p>
+      <Button variant="outline" disabled={phone.loading} onClick={() => void phone.fetchData()}>Retry</Button>
+    </div>
+  );
+  if (phone.loading) return <PhoneSectionLoading />;
+
+  switch (view) {
+    case "caller-identity": return <PhoneSettings phone={phone} />;
+    case "local-presence":
+      return <LocalPresenceSection
+        localPresenceEnabled={phone.secretBundle.local_presence_enabled !== false}
+        onToggle={value => void phone.handleLocalPresenceToggle(value)}
+        uniqueAreaCodes={phone.uniqueAreaCodes}
+      />;
+    case "number-groups":
+      return <NumberGroupsSection
+        organizationId={phone.organizationId ?? null}
+        groups={phone.groups}
+        groupMembers={phone.groupMembers}
+        campaignGroupCounts={phone.campaignGroupCounts}
+        numbers={phone.numbers}
+        onRefresh={phone.fetchData}
+      />;
+    case "phone-numbers":
+      return <NumberManagementSection
+        organizationId={phone.organizationId ?? null}
+        numbers={phone.numbers}
+        setNumbers={phone.setNumbers}
+        agents={phone.agents}
+        groups={phone.groups}
+        groupMembers={phone.groupMembers}
+        onRefresh={phone.fetchData}
+        onOpenTool={onNavigate}
+      />;
+  }
+}
+
+function PhoneSection({ view, onNavigate }: { view: PhoneSystemView; onNavigate: (view: PhoneSystemView) => void }) {
+  switch (view) {
+    case "a2p-registration":
+      return <Suspense fallback={<PhoneSectionLoading />}><A2pRegistration /></Suspense>;
+    case "inbound-routing": return <InboundRoutingManager />;
+    case "state-licenses": return <StateLicensesSection />;
+    case "number-reputation": return <NumberReputation />;
+    case "call-recording": return <CallRecordingSettings />;
+    case "recordings": return <CallRecordingLibrary />;
+    case "monitoring": return <CallMonitoring />;
+    default: return <PhoneInventoryView view={view} onNavigate={onNavigate} />;
+  }
+}
+
+function Workspace({ view, canManageTexting }: { view: PhoneSystemView; canManageTexting: boolean }) {
+  const [, setSearchParams] = useSearchParams();
+  const { isAnyDirty, clearAll } = useUnsavedChanges();
+  const [pending, setPending] = useState<PhoneSystemView | null>(null);
+  const navigationOpener = useRef<HTMLElement | null>(null);
+  function navigate(next: PhoneSystemView) {
+    setSearchParams(previous => {
+      const params = new URLSearchParams(previous);
+      params.set("section", next);
+      return params;
+    });
+  }
+  function requestNavigation(next: PhoneSystemView) {
+    if (next === view) return;
+    if (isAnyDirty()) {
+      navigationOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPending(next);
+    } else {
+      navigate(next);
+    }
+  }
+  return (
+    <div className="min-w-0 space-y-4">
+      <PhoneSystemNavigation view={view} canManageTexting={canManageTexting} onNavigate={requestNavigation} />
+      <PhoneSection view={view} onNavigate={requestNavigation} />
+      <AlertDialog open={pending !== null} onOpenChange={open => { if (!open) setPending(null); }}>
+        <AlertDialogContent onCloseAutoFocus={event => {
+          if (navigationOpener.current?.isConnected) {
+            event.preventDefault();
+            navigationOpener.current.focus();
+          }
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription>Leaving this section will discard your edits.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              if (pending) {
+                clearAll();
+                navigate(pending);
+                setPending(null);
+              }
+            }}>Discard and leave</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+export default function PhoneSystem({ view = "phone-numbers" }: { view?: PhoneSystemView }) {
+  const { user, profile, realProfile, isImpersonating } = useAuth();
+  const { organizationId } = useOrganization();
+  const scope = JSON.stringify([organizationId, user?.id, profile?.id, profile?.role, realProfile?.role, realProfile?.status, isImpersonating]);
+  const canManageTexting = Boolean(!isImpersonating && user && realProfile?.id === user.id
+    && realProfile.organization_id && realProfile.organization_id === organizationId
+    && realProfile.status === "Active" && ["Admin", "Super Admin"].includes(realProfile.role));
+  return <Workspace key={scope} view={view} canManageTexting={canManageTexting} />;
+}

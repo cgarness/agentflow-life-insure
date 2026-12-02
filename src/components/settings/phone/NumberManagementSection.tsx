@@ -1,39 +1,21 @@
-import {InboundsNumberSettings} from '@/components/inbounds/InboundsNumberSettings';
 import React, { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { Phone, Loader2, ShoppingCart, MoreHorizontal, Radio, Trash2, Route, PhoneCall, ShieldCheck, ShieldAlert } from "lucide-react";
-import { PhoneNumberRoutingModal } from "./PhoneNumberRoutingModal";
+import { Loader2 } from "lucide-react";
+import { NumberRoutingDialog } from "./NumberRoutingDialog";
 import { PhoneNumberRoleModal } from "./PhoneNumberRoleModal";
-import { formatPhoneNumber } from "@/utils/phoneUtils";
 import { useAuth } from "@/contexts/AuthContext";
 import { logActivity } from "@/lib/activityLogger";
 import { toggleDirectLine } from "./numberGroupMutations";
 import { NumberPurchaseDialog } from "./NumberPurchaseDialog";
-import { NumberSetupStatus } from "./NumberSetupStatus";
+import { NumberDirectory, type DirectoryAgent } from "./NumberDirectory";
+import { NumberDirectoryDetails, type DirectoryTool } from "./NumberDirectoryDetails";
+import { useLegacyTextRegistration } from "./useLegacyTextRegistration";
 import { useNumberSetupStatus } from "./useNumberSetupStatus";
-import { getNumberPurchaseScope, isTollFreeNumber, type PurchaseCompletion } from "@/lib/phone-number-purchase";
+import { getNumberPurchaseScope, type PurchaseCompletion } from "@/lib/phone-number-purchase";
 import type { NumberGroupRow, NumberGroupMemberRow } from "./usePhoneSettingsController";
-
-const formatPhone = formatPhoneNumber;
-
-const ADMIN_TOOLTIP = "Admin access required to manage phone numbers.";
-
-// Outbound role is controlled by phone_numbers.assignment_type (invariant #18). Enforcement is live
-// in caller-ID selection; admins can change the role here, non-admins see an accurate read-only badge.
-const AGENCY_ROLE_TOOLTIP =
-  "Shared outbound pool. Eligible for automatic local-presence and dialer rotation.";
-const PERSONAL_ROLE_TOOLTIP =
-  "Owner-only manual caller ID. Excluded from automatic rotation.";
 
 export interface PhoneNumberRow {
   inbounds_only?: boolean;
@@ -61,26 +43,25 @@ export interface PhoneNumberRow {
   voicemail_greeting_url?: string | null;
 }
 
-interface Profile {
-  id: string;
-  first_name: string;
-  last_name: string;
-}
-
 type Props = {
   organizationId: string | null;
   numbers: PhoneNumberRow[];
   setNumbers: React.Dispatch<React.SetStateAction<PhoneNumberRow[]>>;
-  agents: Profile[];
+  agents: DirectoryAgent[];
   groups: NumberGroupRow[];
   groupMembers: NumberGroupMemberRow[];
   onRefresh: () => Promise<void>;
+  onOpenTool?: (tool: DirectoryTool) => void;
 };
 
-export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbers, setNumbers, agents, groups, groupMembers, onRefresh }) => {
-  const { user, profile, realProfile, isImpersonating } = useAuth();
-  const [editingName, setEditingName] = useState<string | null>(null);
-  const [editNameValue, setEditNameValue] = useState("");
+export const NumberManagementSection: React.FC<Props> = props => {
+  const auth = useAuth();
+  const scope = [props.organizationId, auth.user?.id, auth.profile?.id, auth.profile?.role, auth.isImpersonating].join("|");
+  return <NumberManagementWorkspace key={scope} {...props} auth={auth} />;
+};
+
+function NumberManagementWorkspace({ organizationId, numbers, setNumbers, agents, groups, groupMembers, onRefresh, onOpenTool, auth }: Props & { auth: ReturnType<typeof useAuth> }) {
+  const { user, profile, realProfile, isImpersonating } = auth;
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [releaseConfirm, setReleaseConfirm] = useState<string | null>(null);
   const [removeConfirm, setRemoveConfirm] = useState<string | null>(null);
@@ -98,8 +79,7 @@ export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbe
   const purchaseScope = getNumberPurchaseScope(user?.id, realProfile, organizationId, isImpersonating);
   const canPurchaseNumbers = !!purchaseScope;
   const setup = useNumberSetupStatus(purchaseScope, numbers);
-
-  const activeNumbers = numbers.filter((n) => n.status === "active");
+  const registeredLegacyIds = useLegacyTextRegistration(purchaseScope, numbers, setup.rows);
 
   const releaseTarget = releaseConfirm ? numbers.find((n) => n.id === releaseConfirm) : null;
 
@@ -157,19 +137,19 @@ export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbe
     }
   };
 
-  const handleSaveName = async (id: string) => {
-    if (!organizationId) { toast.error("Missing organization context."); return; }
-    if (savingNameId) return;
+  const handleSaveName = async (id: string, name: string) => {
+    if (!organizationId) { toast.error("Missing organization context."); return false; }
+    if (savingNameId) return false;
     setSavingNameId(id);
     try {
-      const { error } = await supabase.from("phone_numbers").update({ friendly_name: editNameValue }).eq("id", id).eq("organization_id", organizationId);
+      const { error } = await supabase.from("phone_numbers").update({ friendly_name: name }).eq("id", id).eq("organization_id", organizationId);
       if (error) {
         toast.error(`Could not save name: ${error.message}`);
-        return;
+        return false;
       }
-      setNumbers((prev) => prev.map((n) => (n.id === id ? { ...n, friendly_name: editNameValue } : n)));
-      setEditingName(null);
+      setNumbers(prev => prev.map(n => n.id === id ? { ...n, friendly_name: name } : n));
       toast.success("Name updated");
+      return true;
     } finally {
       setSavingNameId(null);
     }
@@ -331,396 +311,19 @@ export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbe
 
   return (
     <>
-      <InboundsNumberSettings org={organizationId} numbers={numbers} onRefresh={onRefresh}/>
-      <Card className="border-border/80 shadow-sm">
-        <CardHeader className="border-b border-border/40 pb-4">
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <CardTitle className="flex items-center gap-2 text-lg">
-                Phone numbers
-                <Badge variant="secondary" className="text-xs">
-                  {activeNumbers.length} active
-                </Badge>
-              </CardTitle>
-              {canPurchaseNumbers && (
-                <Button
-                  size="sm"
-                  onClick={() => setPurchaseOpen(true)}
-                >
-                  <ShoppingCart className="w-3.5 h-3.5 mr-1.5" /> Purchase number
-                </Button>
-              )}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {setup.readFailed && (
-            <div role="alert" className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-              Number setup status is unavailable.
-              <Button type="button" size="sm" variant="link" onClick={() => void setup.refresh()}>Refresh status</Button>
-            </div>
-          )}
-          {numbers.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <Phone className="w-12 h-12 text-muted-foreground mb-3" />
-              <p className="text-sm font-medium text-foreground mb-1">No phone numbers yet</p>
-              <p className="text-xs text-muted-foreground mb-4 max-w-sm">
-                Purchase a number from Twilio to use it for outbound caller ID and inbound routing.
-              </p>
-              {canPurchaseNumbers && (
-                <Button
-                  size="sm"
-                  onClick={() => setPurchaseOpen(true)}
-                >
-                  <ShoppingCart className="w-3.5 h-3.5 mr-1.5" /> Purchase number
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-foreground">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    <th className="px-3 py-3 text-left">Phone number</th>
-                    <th className="px-3 py-3 text-left">Friendly name</th>
-                    <th className="px-3 py-3 text-left">Status</th>
-                    <th className="w-16 px-3 py-3 text-center">Default</th>
-                    <th className="min-w-[9rem] px-3 py-3 text-left">Assigned to</th>
-                    <th className="w-24 px-3 py-3 text-center">Direct line</th>
-                    <th className="min-w-[10rem] px-3 py-3 text-left">Groups</th>
-                    <th className="w-12 px-3 py-3 text-right"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {numbers.map((n) => {
-                    const setupRow = setup.rows?.get(n.id);
-                    const isActive = n.status === "active";
-                    const isReleased = n.status === "released";
-                    const isDirect = n.is_direct_line === true;
-                    const isPersonalNumber = n.assignment_type === "personal";
-                    const memberGroups = groupMembers
-                      .filter((m) => m.phone_number_id === n.id)
-                      .map((m) => groups.find((g) => g.id === m.number_group_id))
-                      .filter((g): g is NumberGroupRow => !!g);
-                    return (
-                      <tr key={n.id} className="border-b border-border/60 last:border-0 transition-colors hover:bg-muted/30">
-                        <td className="px-3 py-3.5 font-mono font-medium text-foreground">
-                          <div className="flex items-center gap-1.5">
-                            {isReleased ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span className="cursor-help underline decoration-dotted decoration-muted-foreground underline-offset-2">
-                                    {formatPhone(n.phone_number)}
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-xs text-xs">
-                                  Number released from AgentFlow. To fully release from your Twilio account, visit the Twilio Console.
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : (
-                              <span>{formatPhone(n.phone_number)}</span>
-                            )}
-                            {isDirect && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <PhoneCall className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="Direct line" />
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs">Direct line</TooltipContent>
-                              </Tooltip>
-                            )}
-                            {!setupRow && n.trust_hub_status === "approved" && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-label="Trust Hub approved" />
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs">Trust Hub approved</TooltipContent>
-                              </Tooltip>
-                            )}
-                            {!setupRow && n.trust_hub_status && n.trust_hub_status !== "approved" && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label={`Trust Hub: ${n.trust_hub_status}`} />
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs">Trust Hub: {n.trust_hub_status}</TooltipContent>
-                              </Tooltip>
-                            )}
-                          </div>
-                          {!setupRow && isTollFreeNumber(n.phone_number) && (
-                            <Badge variant="secondary" className="mt-1 font-sans text-[10px]">Toll-Free · SMS unavailable</Badge>
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5">
-                          {editingName === n.id ? (
-                            <Input
-                              autoFocus
-                              value={editNameValue}
-                              onChange={(e) => setEditNameValue(e.target.value)}
-                              onBlur={() => void handleSaveName(n.id)}
-                              onKeyDown={(e) => e.key === "Enter" && void handleSaveName(n.id)}
-                              className="h-7 text-sm w-32"
-                              disabled={!!savingNameId}
-                            />
-                          ) : canManageNumbers ? (
-                            <span
-                              className="cursor-pointer hover:underline text-foreground"
-                              onClick={() => {
-                                setEditingName(n.id);
-                                setEditNameValue(n.friendly_name || "");
-                              }}
-                            >
-                              {n.friendly_name || <span className="text-muted-foreground italic">Click to name</span>}
-                            </span>
-                          ) : (
-                            <span className="text-foreground">
-                              {n.friendly_name || <span className="text-muted-foreground italic">—</span>}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5">
-                          {n.status === "active" && (
-                            <Badge className="border-emerald-600/20 bg-emerald-600/10 text-xs text-emerald-700 dark:text-emerald-400">{setupRow ? "Voice active" : "Active"}</Badge>
-                          )}
-                          {n.status === "released" && (
-                            <Badge variant="secondary" className="text-xs">
-                              Released
-                            </Badge>
-                          )}
-                          {n.status === "spam" && (
-                            <Badge variant="destructive" className="text-xs">
-                              Spam
-                            </Badge>
-                          )}
-                          {n.status && !["active", "released", "spam"].includes(n.status) && (
-                            <Badge variant="outline" className="text-xs capitalize">
-                              {n.status}
-                            </Badge>
-                          )}
-                          {!n.status && (
-                            <Badge variant="outline" className="text-xs">
-                              Unknown
-                            </Badge>
-                          )}
-                          {setupRow && (
-                            <NumberSetupStatus row={setupRow} phone={formatPhone(n.phone_number)}
-                              onRetry={() => setup.retry(n.id)} retrying={setup.retrying === n.id}
-                              retryError={setup.retryError === n.id} retryQueued={setup.retryQueued === n.id} />
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5 text-center">
-                          {canManageNumbers ? (
-                            settingDefaultId === n.id ? (
-                              <Loader2 className="mx-auto h-4 w-4 animate-spin text-muted-foreground" />
-                            ) : (
-                              <input
-                                type="radio"
-                                name="default-number"
-                                checked={!!n.is_default}
-                                onChange={() => void handleSetDefault(n.id)}
-                                disabled={!isActive || isPersonalNumber || !!settingDefaultId}
-                                title={isPersonalNumber ? "Personal numbers cannot be the default caller ID." : undefined}
-                                className="w-4 h-4 accent-primary disabled:cursor-not-allowed"
-                              />
-                            )
-                          ) : (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <input
-                                  type="radio"
-                                  name="default-number"
-                                  checked={!!n.is_default}
-                                  readOnly
-                                  disabled
-                                  className="w-4 h-4 accent-primary cursor-not-allowed"
-                                />
-                              </TooltipTrigger>
-                              <TooltipContent className="text-xs">{ADMIN_TOOLTIP}</TooltipContent>
-                            </Tooltip>
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5">
-                          <div className="flex flex-col gap-1.5">
-                            {isActive ? (
-                              canManageNumbers ? (
-                                <Select value={n.assigned_to || "unassigned"} onValueChange={(v) => handleAssign(n.id, v === "unassigned" ? null : v)}>
-                                  <SelectTrigger className="h-8 w-40 border-border/70 bg-background text-xs">
-                                    <SelectValue placeholder="Unassigned" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="unassigned">Unassigned</SelectItem>
-                                    {agents.map((a) => (
-                                      <SelectItem key={a.id} value={a.id}>
-                                        {a.first_name} {a.last_name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              ) : (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <span className="text-xs text-foreground cursor-not-allowed">
-                                      {n.assigned_to
-                                        ? agents.find((a) => a.id === n.assigned_to)
-                                          ? `${agents.find((a) => a.id === n.assigned_to)!.first_name} ${agents.find((a) => a.id === n.assigned_to)!.last_name}`
-                                          : "Assigned"
-                                        : "Unassigned"}
-                                    </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent className="text-xs">{ADMIN_TOOLTIP}</TooltipContent>
-                                </Tooltip>
-                              )
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
-                            {isActive && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  {canManageNumbers ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => setRoleModalTarget(n)}
-                                      className="inline-flex w-fit cursor-pointer rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                      aria-label="Change outbound role"
-                                    >
-                                      {isPersonalNumber ? (
-                                        <Badge className="border-primary/30 bg-primary/10 text-[10px] font-medium uppercase tracking-wide text-primary hover:bg-primary/20">
-                                          Personal
-                                        </Badge>
-                                      ) : (
-                                        <Badge variant="secondary" className="text-[10px] font-medium uppercase tracking-wide hover:bg-secondary/80">
-                                          Agency
-                                        </Badge>
-                                      )}
-                                    </button>
-                                  ) : (
-                                    <span className="inline-flex w-fit cursor-default">
-                                      {isPersonalNumber ? (
-                                        <Badge className="border-primary/30 bg-primary/10 text-[10px] font-medium uppercase tracking-wide text-primary">
-                                          Personal
-                                        </Badge>
-                                      ) : (
-                                        <Badge variant="secondary" className="text-[10px] font-medium uppercase tracking-wide">
-                                          Agency
-                                        </Badge>
-                                      )}
-                                    </span>
-                                  )}
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-xs text-xs">
-                                  {isPersonalNumber ? PERSONAL_ROLE_TOOLTIP : AGENCY_ROLE_TOOLTIP}
-                                  {canManageNumbers && " Click to change role."}
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-center">
-                          {isActive ? (
-                            canManageNumbers ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span className="inline-flex">
-                                    <Switch
-                                      checked={isDirect}
-                                      onCheckedChange={(v) => void handleToggleDirectLine(n, v === true)}
-                                      aria-label="Direct line"
-                                    />
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-xs text-xs">
-                                  {n.assigned_to
-                                    ? "Direct lines ring the assigned agent only and are excluded from groups."
-                                    : "Assign an agent before marking as a direct line."}
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span className="inline-flex">
-                                    <Switch
-                                      checked={isDirect}
-                                      disabled
-                                      aria-label="Direct line"
-                                    />
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs">{ADMIN_TOOLTIP}</TooltipContent>
-                              </Tooltip>
-                            )
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5">
-                          {!isActive ? (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          ) : isDirect ? (
-                            <Badge className="border-primary/30 bg-primary/10 text-[10px] font-medium uppercase tracking-wide text-primary">
-                              Direct Line
-                            </Badge>
-                          ) : memberGroups.length === 0 ? (
-                            <span className="text-xs text-muted-foreground italic">No groups</span>
-                          ) : (
-                            <div className="flex flex-wrap gap-1">
-                              {memberGroups.slice(0, 3).map((g) => (
-                                <Badge key={g.id} variant="secondary" className="text-[10px] font-medium">
-                                  {g.name}
-                                </Badge>
-                              ))}
-                              {memberGroups.length > 3 && (
-                                <Badge variant="outline" className="text-[10px]">
-                                  +{memberGroups.length - 3}
-                                </Badge>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3.5 text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-7 w-7">
-                                <MoreHorizontal className="w-4 h-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              {isActive && (
-                                <>
-                                  <DropdownMenuItem onClick={() => setRoutingModalTarget(n)}>
-                                    <Route className="w-4 h-4 mr-2" /> Inbound routing
-                                  </DropdownMenuItem>
-                                  {canManageNumbers ? (
-                                    <DropdownMenuItem onClick={() => setReleaseConfirm(n.id)} className="text-destructive">
-                                      <Radio className="w-4 h-4 mr-2" /> Release number
-                                    </DropdownMenuItem>
-                                  ) : (
-                                    <DropdownMenuItem disabled className="text-muted-foreground">
-                                      <Radio className="w-4 h-4 mr-2" /> Release number
-                                    </DropdownMenuItem>
-                                  )}
-                                </>
-                              )}
-                              {isReleased && (
-                                canManageNumbers ? (
-                                  <DropdownMenuItem onClick={() => setRemoveConfirm(n.id)} className="text-destructive">
-                                    <Trash2 className="w-4 h-4 mr-2" /> Remove
-                                  </DropdownMenuItem>
-                                ) : (
-                                  <DropdownMenuItem disabled className="text-muted-foreground">
-                                    <Trash2 className="w-4 h-4 mr-2" /> Remove
-                                  </DropdownMenuItem>
-                                )
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <NumberDirectory numbers={numbers} agents={agents} setupRows={setup.rows} registeredLegacyIds={registeredLegacyIds}
+        setupChecking={canPurchaseNumbers && !setup.rows && !setup.readFailed} setupFailed={setup.readFailed}
+        refreshStatus={() => void setup.refresh()} buyNumber={canPurchaseNumbers ? () => setPurchaseOpen(true) : undefined}
+        details={(number, assignee) => {
+          const ids = new Set(groupMembers.filter(member => member.phone_number_id === number.id).map(member => member.number_group_id));
+          return <NumberDirectoryDetails number={number} organizationId={organizationId} agents={agents} assignee={assignee} groupNames={groups.filter(group => ids.has(group.id)).map(group => group.name)}
+            manage={canManageNumbers} canOpenRegistration={canPurchaseNumbers} busyDefault={!!settingDefaultId} busyName={!!savingNameId}
+            setup={setup} legacyRegistered={registeredLegacyIds.has(number.id)} onRefresh={onRefresh} onSaveName={name => handleSaveName(number.id, name)}
+            onAssign={agent => void handleAssign(number.id, agent)} onSetDefault={() => void handleSetDefault(number.id)}
+            onDirect={value => void handleToggleDirectLine(number, value)} onRole={() => setRoleModalTarget(number)}
+            onRouting={() => setRoutingModalTarget(number)} onRelease={() => setReleaseConfirm(number.id)} onRemove={() => setRemoveConfirm(number.id)}
+            onOpenTool={onOpenTool} />;
+        }} />
 
       <NumberPurchaseDialog
         open={purchaseOpen}
@@ -781,12 +384,13 @@ export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbe
         </AlertDialogContent>
       </AlertDialog>
 
-      {routingModalTarget && (
-        <PhoneNumberRoutingModal
+      {routingModalTarget && organizationId && (
+        <NumberRoutingDialog
           open={!!routingModalTarget}
           onOpenChange={(o) => !o && setRoutingModalTarget(null)}
           phoneNumber={routingModalTarget}
-          organizationId={organizationId!}
+          organizationId={organizationId}
+          onAgencyRouting={onOpenTool ? () => onOpenTool("inbound-routing") : undefined}
           onUpdate={onRefresh}
         />
       )}
@@ -803,4 +407,4 @@ export const NumberManagementSection: React.FC<Props> = ({ organizationId, numbe
       )}
     </>
   );
-};
+}

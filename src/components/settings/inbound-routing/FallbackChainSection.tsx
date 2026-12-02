@@ -3,7 +3,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUp, GitBranch, Info } from "lucide-react";
-import { motion } from "framer-motion";
 
 export type FallbackTierKey =
   | "last_agent"
@@ -84,13 +83,11 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
   };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: 0.05 }}>
-      <Card className="border-border/60 shadow-sm overflow-hidden bg-card/50 backdrop-blur-sm">
-        <div className="h-1 w-full bg-cyan-500/80"></div>
+      <Card className="rounded-lg border-border bg-card shadow-none">
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2 text-lg">
-            <GitBranch className="w-5 h-5 text-cyan-500" />
-            Inbound Fallback Chain
+            <GitBranch className="h-4 w-4 text-muted-foreground" />
+            Fallback order
           </CardTitle>
           <CardDescription>
             When a call comes in and the primary agent is unavailable, the system tries each tier in order until someone answers.
@@ -110,7 +107,7 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-6 w-6"
+                    className="h-11 w-11 sm:h-8 sm:w-8"
                     disabled={idx === 0}
                     onClick={() => move(idx, -1)}
                     aria-label={`Move ${tier.label} up`}
@@ -121,7 +118,7 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-6 w-6"
+                    className="h-11 w-11 sm:h-8 sm:w-8"
                     disabled={idx === enabled.length - 1}
                     onClick={() => move(idx, 1)}
                     aria-label={`Move ${tier.label} down`}
@@ -129,20 +126,20 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
                     <ArrowDown className="w-3.5 h-3.5" />
                   </Button>
                 </div>
-                <div className="flex items-center justify-center w-7 h-7 rounded-full bg-cyan-500/15 text-cyan-600 text-xs font-semibold">
+                <div className="flex items-center justify-center w-7 h-7 rounded-full bg-muted text-foreground text-xs font-semibold">
                   {idx + 1}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-foreground">{tier.label}</div>
                   <div className="text-xs text-muted-foreground">{tier.description}</div>
                   {isStateTier && hasStateLicenses === false && (
-                    <div className="mt-1 flex items-start gap-1 text-[11px] text-amber-600">
+                    <div className="mt-1 flex items-start gap-1 text-[11px] text-badge-warning-text">
                       <Info className="w-3 h-3 mt-0.5 shrink-0" />
                       <span>No state licenses configured yet. Add licenses in the State Licenses tab.</span>
                     </div>
                   )}
                 </div>
-                <Switch checked onCheckedChange={(on) => toggle(key, on)} />
+                <Switch aria-label={tier.label} checked onCheckedChange={(on) => toggle(key, on)} />
               </div>
             );
           })}
@@ -166,13 +163,13 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
                       <div className="text-sm font-medium text-muted-foreground">{tier.label}</div>
                       <div className="text-xs text-muted-foreground/80">{tier.description}</div>
                       {isStateTier && hasStateLicenses === false && (
-                        <div className="mt-1 flex items-start gap-1 text-[11px] text-amber-600/80">
+                        <div className="mt-1 flex items-start gap-1 text-[11px] text-badge-warning-text">
                           <Info className="w-3 h-3 mt-0.5 shrink-0" />
                           <span>No state licenses configured yet. Add licenses in the State Licenses tab.</span>
                         </div>
                       )}
                     </div>
-                    <Switch checked={false} onCheckedChange={(on) => toggle(key, on)} />
+                    <Switch aria-label={tier.label} checked={false} onCheckedChange={(on) => toggle(key, on)} />
                   </div>
                 );
               })}
@@ -186,7 +183,6 @@ export const FallbackChainSection: React.FC<FallbackChainSectionProps> = ({
           )}
         </CardContent>
       </Card>
-    </motion.div>
   );
 };
 

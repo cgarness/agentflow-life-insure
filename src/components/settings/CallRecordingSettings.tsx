@@ -19,7 +19,6 @@ const CallRecordingSettings: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [recordingEnabled, setRecordingEnabled] = useState(false);
-  const [transcriptionEnabled, setTranscriptionEnabled] = useState(false);
   const [retentionDays, setRetentionDays] = useState("0");
 
   const [originals, setOriginals] = useState({ recordingEnabled: false, retentionDays: "0" });
@@ -33,7 +32,7 @@ const CallRecordingSettings: React.FC = () => {
     setLoading(true);
     const { data, error } = await supabase
       .from("phone_settings")
-      .select("id, recording_enabled, transcription_enabled, recording_retention_days")
+      .select("id, recording_enabled, recording_retention_days")
       .eq("organization_id", organizationId)
       .maybeSingle();
 
@@ -47,7 +46,6 @@ const CallRecordingSettings: React.FC = () => {
       const d = data as any;
       setPhoneSettingsRowId(d.id ?? null);
       setRecordingEnabled(isCallRecordingEnabledDb(d.recording_enabled));
-      setTranscriptionEnabled(!!d.transcription_enabled);
       setRetentionDays(String(d.recording_retention_days ?? 0));
       setOriginals({
         recordingEnabled: isCallRecordingEnabledDb(d.recording_enabled),
@@ -56,7 +54,6 @@ const CallRecordingSettings: React.FC = () => {
     } else {
       setPhoneSettingsRowId(null);
       setRecordingEnabled(true);
-      setTranscriptionEnabled(false);
       setRetentionDays("0");
       setOriginals({ recordingEnabled: true, retentionDays: "0" });
     }
@@ -84,7 +81,6 @@ const CallRecordingSettings: React.FC = () => {
           id: phoneSettingsRowId || undefined,
           organization_id: organizationId,
           recording_enabled: recordingEnabled,
-          transcription_enabled: transcriptionEnabled,
           recording_retention_days: parseInt(retentionDays, 10),
           updated_at: new Date().toISOString(),
         } as any,
@@ -135,7 +131,7 @@ const CallRecordingSettings: React.FC = () => {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Mic className="w-5 h-5 text-primary" />
-            Call Recording
+            Recording settings
           </CardTitle>
           <CardDescription>
             When you set a retention period, recordings older than that limit are eligible for automatic cleanup.
@@ -145,28 +141,18 @@ const CallRecordingSettings: React.FC = () => {
           {/* Enable Recording */}
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-foreground">Enable Call Recording</p>
+              <label htmlFor="agency-call-recording" className="text-sm font-medium text-foreground">Record calls</label>
             </div>
-            <Switch checked={recordingEnabled} onCheckedChange={setRecordingEnabled} />
-          </div>
-
-          {/* AI Transcription */}
-          <div className="flex items-center justify-between opacity-60">
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                AI Transcription <span className="text-muted-foreground text-xs">(Coming Soon)</span>
-              </p>
-            </div>
-            <Switch checked={transcriptionEnabled} disabled />
+            <Switch id="agency-call-recording" checked={recordingEnabled} onCheckedChange={setRecordingEnabled} />
           </div>
 
           {/* Retention */}
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-foreground">Auto-delete recordings after</p>
+              <label htmlFor="agency-recording-retention" className="text-sm font-medium text-foreground">Auto-delete recordings after</label>
             </div>
             <Select value={retentionDays} onValueChange={setRetentionDays}>
-              <SelectTrigger className="w-36">
+              <SelectTrigger id="agency-recording-retention" className="w-36">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -179,7 +165,7 @@ const CallRecordingSettings: React.FC = () => {
           </div>
 
           <Button onClick={handleSave} disabled={!hasChanges || saving}>
-            {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : "Save"}
+            {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...</> : "Save recording settings"}
           </Button>
         </CardContent>
       </Card>

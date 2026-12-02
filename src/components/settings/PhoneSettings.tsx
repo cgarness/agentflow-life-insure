@@ -13,6 +13,7 @@ const PhoneSettings: React.FC<PhoneSettingsProps> = ({ phone: s }) => {
 
   return (
     <TrustHubSection
+      key={s.organizationId}
       trustHubProfileSid={s.trustHubProfileSid}
       numbers={s.numbers}
       canManageTrustHub={canManageTrustHub}

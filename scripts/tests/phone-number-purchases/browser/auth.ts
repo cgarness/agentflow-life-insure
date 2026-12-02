@@ -5,6 +5,7 @@ export function useAuth() {
   const query = new URLSearchParams(location.search);
   return {
     user: { id: actor },
+    profile: { role: query.has("agent") ? "Agent" : "Admin" },
     realProfile: { id: actor, organization_id: org, status: "Active", role: query.has("agent") ? "Agent" : "Admin" },
     isImpersonating: query.has("viewAs"),
   };

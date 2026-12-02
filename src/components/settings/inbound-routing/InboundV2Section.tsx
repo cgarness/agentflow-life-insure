@@ -1,12 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, PhoneIncoming, ShieldCheck, Smartphone, Users } from "lucide-react";
-import { motion } from "framer-motion";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { announceRoutingEngine } from "@/lib/agentAvailability";
 import {
@@ -19,21 +14,8 @@ import {
   validateInboundGroupSelection,
 } from "@/lib/inboundSettingsValidation";
 
-interface AgentOption {
-  id: string;
-  name: string;
-  hasIdentity: boolean;
-  connected: boolean;
-  mobileConfigured: boolean;
-}
-
-interface V2Settings {
-  routing_engine: "legacy" | "v2";
-  inbound_group_agent_ids: string[];
-  browser_ring_seconds: number;
-  mobile_ring_seconds: number;
-  voicemail_retention_days: number;
-}
+import { InboundGroupFields, type AgentOption, type V2Settings } from "./InboundGroupFields";
+import { useUnsavedChanges } from "@/contexts/UnsavedChangesContext";
 
 const DEFAULTS: V2Settings = {
   routing_engine: "legacy",
@@ -51,9 +33,12 @@ const DEFAULTS: V2Settings = {
  * membership server-side and refuse activation without a valid group and at least one fresh phone
  * registration; the numeric settings are a direct admin update on inbound_routing_settings.
  */
-export const InboundV2Section: React.FC<{ organizationId: string | null; onEngineChange?: (engine: "legacy" | "v2") => void }> = ({ organizationId, onEngineChange }) => {
+export const InboundV2Section: React.FC<{ organizationId: string | null; onEngineChange?: (engine: "legacy" | "v2") => void; otherEditsPending?: boolean; legacyDetails?: React.ReactNode; children?: React.ReactNode }> = ({ organizationId, onEngineChange, otherEditsPending, legacyDetails, children }) => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const scope = useRef(0);
+  const { registerDirty } = useUnsavedChanges();
   const [switching, setSwitching] = useState(false);
   const [settings, setSettings] = useState<V2Settings>(DEFAULTS);
   const [saved, setSaved] = useState<V2Settings>(DEFAULTS);
@@ -67,7 +52,9 @@ export const InboundV2Section: React.FC<{ organizationId: string | null; onEngin
 
   const load = useCallback(async () => {
     if (!organizationId) return;
+    const request = ++scope.current;
     setLoading(true);
+    setLoadFailed(false);
     try {
       const [{ data: rt, error: rtErr }, { data: profiles, error: pErr }, { data: regs }, { data: mobiles }] = await Promise.all([
         supabase.from("inbound_routing_settings").select("routing_engine, inbound_group_agent_ids, browser_ring_seconds, mobile_ring_seconds, voicemail_retention_days").eq("organization_id", organizationId).maybeSingle(),
@@ -75,6 +62,7 @@ export const InboundV2Section: React.FC<{ organizationId: string | null; onEngin
         supabase.from("agent_phone_registrations").select("agent_id, registered, last_seen_at").eq("organization_id", organizationId).eq("registered", true),
         supabase.from("agent_inbound_settings").select("agent_id, mobile_forward_enabled, mobile_forward_number").eq("organization_id", organizationId),
       ]);
+      if (request !== scope.current) return;
       if (rtErr) throw rtErr;
       if (pErr) throw pErr;
       const next: V2Settings = rt
@@ -99,19 +87,24 @@ export const InboundV2Section: React.FC<{ organizationId: string | null; onEngin
         connected: connected.has(p.id),
         mobileConfigured: withMobile.has(p.id),
       })));
-    } catch (e) {
-      // Admin-only read of registrations/mobile settings may be refused by RLS for non-admins — the card
-      // still renders the engine state and group from the routing settings row.
-      console.warn("[InboundV2Section] load:", e instanceof Error ? e.message : e);
+    } catch {
+      if (request === scope.current) setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === scope.current) setLoading(false);
     }
   }, [organizationId]);
 
-  useEffect(() => { void load(); }, [load]);
+  const cancelScope = useCallback(() => { scope.current++; }, []);
+  useEffect(() => { void load(); return cancelScope; }, [load, cancelScope]);
 
   const isDirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(saved), [settings, saved]);
   const eligibleAgents = useMemo(() => agents.filter((a) => a.hasIdentity), [agents]);
+
+  useEffect(() => {
+    const key = "inbound-group:" + organizationId;
+    registerDirty(key, isDirty);
+    return () => registerDirty(key, false);
+  }, [registerDirty, organizationId, isDirty]);
 
   const toggleAgent = (id: string, checked: boolean) => {
     setSettings((s) => {
@@ -122,140 +115,105 @@ export const InboundV2Section: React.FC<{ organizationId: string | null; onEngin
   };
 
   const handleSave = async () => {
-    if (!organizationId) return;
+    if (!organizationId || saving || switching || !isDirty) return;
+    const request = scope.current;
+    const idsChanged = JSON.stringify(settings.inbound_group_agent_ids) !== JSON.stringify(saved.inbound_group_agent_ids);
     const group = validateInboundGroupSelection(settings.inbound_group_agent_ids);
-    if (group.ok === false && settings.routing_engine === "v2") { toast.error(group.message); return; }
+    if (group.ok === false && (idsChanged || settings.routing_engine === "v2")) { toast.error(group.message); return; }
     setSaving(true);
     try {
-      if (group.ok && JSON.stringify(group.ids) !== JSON.stringify(saved.inbound_group_agent_ids)) {
-        const { error } = await supabase.rpc("set_inbound_group", { p_ids: group.ids });
+      if (group.ok && idsChanged) {
+        const { data, error } = await supabase.rpc("set_inbound_group", { p_ids: group.ids });
+        if (request !== scope.current) return;
         if (error) throw error;
+        const receipt = data as { ok?: boolean; organization_id?: string };
+        if (!receipt?.ok || receipt.organization_id !== organizationId) throw new Error("Group change could not be confirmed.");
+        setSaved(previous => ({ ...previous, inbound_group_agent_ids: group.ids }));
       }
       const numeric = {
         browser_ring_seconds: clampInt(settings.browser_ring_seconds, RING_SECONDS_MIN, RING_SECONDS_MAX, 20),
         mobile_ring_seconds: clampInt(settings.mobile_ring_seconds, RING_SECONDS_MIN, RING_SECONDS_MAX, 20),
         voicemail_retention_days: clampInt(settings.voicemail_retention_days, RETENTION_DAYS_MIN, RETENTION_DAYS_MAX, 30),
       };
-      if (numeric.browser_ring_seconds !== saved.browser_ring_seconds || numeric.mobile_ring_seconds !== saved.mobile_ring_seconds || numeric.voicemail_retention_days !== saved.voicemail_retention_days) {
-        const { error } = await supabase.from("inbound_routing_settings").update({ ...numeric, updated_at: new Date().toISOString() }).eq("organization_id", organizationId);
+      const edits = Object.fromEntries(Object.entries(numeric).filter(([key, value]) => value !== saved[key as keyof typeof numeric]));
+      if (Object.keys(edits).length) {
+        const { data, error } = await supabase.from("inbound_routing_settings").update({ ...edits, updated_at: new Date().toISOString() })
+          .eq("organization_id", organizationId).select("id").maybeSingle();
+        if (request !== scope.current) return;
         if (error) throw error;
+        if (!data) throw new Error("Save an inbound group before setting ring times.");
       }
-      toast.success("Inbound Calling v2 settings saved.");
-      await load();
+      const next = { ...settings, ...numeric };
+      setSaved(next); setSettings(next);
+      toast.success("Inbound group and ring times saved.");
     } catch (e) {
-      toast.error(`Could not save: ${e instanceof Error ? e.message : String(e)}`);
+      if (request === scope.current) toast.error(e instanceof Error ? e.message : "Couldn’t save the inbound group and ring times.");
     } finally {
-      setSaving(false);
+      if (request === scope.current) setSaving(false);
     }
   };
 
   const handleEngine = async (engine: "legacy" | "v2") => {
     if (!organizationId) return;
-    if (engine === "v2" && isDirty) { toast.error("Save the group and timings first, then activate."); return; }
+    if (isDirty || saving || switching || otherEditsPending) return;
+    const request = scope.current;
     setSwitching(true);
     try {
       const { data, error } = await supabase.rpc("set_inbound_routing_engine", { p_engine: engine });
       if (error) throw error;
+      if (request !== scope.current) return;
       const d = (data && typeof data === "object" ? data : {}) as { routing_engine?: string; fresh_registrations?: number; agents_without_mobile?: string[] };
+      if (d.routing_engine !== engine || (data as { organization_id?: string }).organization_id !== organizationId) {
+        throw new Error("The routing change could not be confirmed.");
+      }
       setPrereq({ fresh_registrations: d.fresh_registrations, agents_without_mobile: d.agents_without_mobile });
       toast.success(engine === "v2" ? "Inbound Calling v2 is active for this organization." : "Inbound routing returned to the legacy engine (new calls only; calls in progress finish on v2).");
-      await load();
+      onEngineChangeRef.current?.(engine);
+      announceRoutingEngine(engine);
+      setSettings(prev => ({ ...prev, routing_engine: engine }));
+      setSaved(prev => ({ ...prev, routing_engine: engine }));
     } catch (e) {
-      toast.error(`Could not switch the routing engine: ${e instanceof Error ? e.message : String(e)}`);
+      if (request === scope.current) toast.error(`Could not switch the routing engine: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setSwitching(false);
+      if (request === scope.current) setSwitching(false);
     }
   };
 
   const active = settings.routing_engine === "v2";
 
-  return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
-      <Card className="border-border/60 shadow-sm overflow-hidden bg-card/50 backdrop-blur-sm" data-testid="inbound-v2-section">
-        <div className={`h-1 w-full ${active ? "bg-emerald-500/80" : "bg-muted-foreground/30"}`} />
-        <CardHeader className="pb-4">
-          <CardTitle className="flex items-center justify-between gap-2 text-lg">
-            <span className="flex items-center gap-2"><PhoneIncoming className="w-5 h-5 text-primary" /> Inbound Calling v2</span>
-            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${active ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"}`}>{active ? "Active" : "Legacy routing"}</span>
-          </CardTitle>
-          <CardDescription>
-            Contact's assigned agent first (direct lines take precedence), browser ring, mobile forwarding with Press 1, agent voicemail, and an explicit inbound group for unassigned callers.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {loading ? (
-            <div className="h-40 animate-pulse rounded-lg bg-muted/30" />
-          ) : (
-            <>
-              <div className="space-y-2">
-                <Label className="flex items-center gap-2 text-sm font-medium"><Users className="w-4 h-4 text-muted-foreground" /> Inbound group (unassigned callers ring all of these at once, max {INBOUND_GROUP_MAX})</Label>
-                {eligibleAgents.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No Active agents with a phone identity yet.</p>
-                ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {eligibleAgents.map((a) => {
-                      const checked = settings.inbound_group_agent_ids.includes(a.id);
-                      return (
-                        <label key={a.id} className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-sm ${checked ? "border-primary/60 bg-primary/5" : "border-border/50"}`}>
-                          <Checkbox checked={checked} onCheckedChange={(c) => toggleAgent(a.id, c === true)} aria-label={`Include ${a.name} in the inbound group`} />
-                          <span className="flex-1 truncate">{a.name}</span>
-                          <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <span className={`h-2 w-2 rounded-full ${a.connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`} title={a.connected ? "Phone connected" : "Phone not connected"} />
-                            {a.mobileConfigured ? <Smartphone className="h-3 w-3" aria-label="Mobile forwarding configured" /> : null}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-                <p className="text-xs text-muted-foreground">{settings.inbound_group_agent_ids.length} selected. Only Available, connected, non-busy members ring; when none qualifies the caller reaches the group voicemail.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="v2-browser-ring">Browser ring (seconds)</Label>
-                  <Input id="v2-browser-ring" type="number" min={RING_SECONDS_MIN} max={RING_SECONDS_MAX} value={settings.browser_ring_seconds} onChange={(e) => setSettings((s) => ({ ...s, browser_ring_seconds: Number(e.target.value) }))} />
-                  <p className="text-[11px] text-muted-foreground">Twilio may hold the ring up to ~5 s longer.</p>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="v2-mobile-ring">Mobile ring (seconds)</Label>
-                  <Input id="v2-mobile-ring" type="number" min={RING_SECONDS_MIN} max={RING_SECONDS_MAX} value={settings.mobile_ring_seconds} onChange={(e) => setSettings((s) => ({ ...s, mobile_ring_seconds: Number(e.target.value) }))} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="v2-retention">Voicemail retention (days, after listening)</Label>
-                  <Input id="v2-retention" type="number" min={RETENTION_DAYS_MIN} max={RETENTION_DAYS_MAX} value={settings.voicemail_retention_days} onChange={(e) => setSettings((s) => ({ ...s, voicemail_retention_days: Number(e.target.value) }))} />
-                  <p className="text-[11px] text-muted-foreground">Unheard voicemails are kept up to 90 days regardless.</p>
-                </div>
-              </div>
-
-              {prereq && (
-                <div className="rounded-lg border border-border/50 bg-muted/20 p-3 text-xs text-muted-foreground">
-                  <p className="flex items-center gap-1.5 font-medium text-foreground"><ShieldCheck className="h-3.5 w-3.5" /> Activation check</p>
-                  <p>Fresh phone registrations: {prereq.fresh_registrations ?? "—"}. Group members without a mobile number: {prereq.agents_without_mobile?.length ?? 0} (their unanswered calls go straight to voicemail).</p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-4">
-                <Button onClick={() => void handleSave()} disabled={saving || !isDirty} className="min-w-[160px]">
-                  {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{saving ? "Saving…" : "Save group & timings"}
-                </Button>
-                {active ? (
-                  <Button variant="outline" onClick={() => void handleEngine("legacy")} disabled={switching}>
-                    {switching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Return to legacy routing
-                  </Button>
-                ) : (
-                  <Button variant="outline" onClick={() => void handleEngine("v2")} disabled={switching || isDirty}>
-                    {switching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Activate Inbound Calling v2
-                  </Button>
-                )}
-                <p className="text-[11px] text-muted-foreground">Activation requires a saved group and at least one agent with a connected phone. Switching engines affects new calls only.</p>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </motion.div>
-  );
+  const ready = !loading && !loadFailed;
+  return <div className="space-y-4" data-testid="inbound-v2-section">
+    {loading ? <div className="h-12 animate-pulse rounded-lg bg-muted" aria-label="Loading inbound group" /> : loadFailed ? <div role="alert" className="space-y-2 rounded-lg border p-4">
+    <p>Couldn’t load the inbound group and ring times.</p>
+    <Button variant="outline" onClick={() => void load()}>Retry group settings</Button>
+  </div> : <details className="rounded-lg border bg-card">
+      <summary className="cursor-pointer px-4 py-3 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+        Inbound group &amp; ring times <span className="ml-1 text-xs font-normal text-muted-foreground">
+          {isDirty ? "Unsaved changes" : active ? saved.inbound_group_agent_ids.length + " members" : "Inactive"}
+        </span>
+      </summary>
+      <fieldset disabled={saving || switching} className="min-w-0 space-y-4 border-t p-4">
+        <InboundGroupFields settings={settings} eligibleAgents={eligibleAgents} toggleAgent={toggleAgent}
+          changeRing={change => setSettings(prev => ({ ...prev, ...change }))} />
+        <Button onClick={() => void handleSave()} disabled={!isDirty}>
+          {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{saving ? "Saving…" : "Save group and ring times"}
+        </Button>
+      </fieldset>
+    </details>}
+    {children}
+    {ready && <details className="rounded-lg border bg-card">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">Advanced routing</summary>
+      <div className="space-y-4 border-t p-4">
+        <p className="text-sm">Active routing engine · <strong>{active ? "Inbound Calling v2" : "Legacy routing"}</strong></p>
+        <Button variant="outline" disabled={switching || saving || isDirty || otherEditsPending}
+          onClick={() => void handleEngine(active ? "legacy" : "v2")}>
+          {switching ? "Switching…" : active ? "Return to legacy routing" : "Activate Inbound Calling v2"}
+        </Button>
+        <p className="text-xs text-muted-foreground">{isDirty || otherEditsPending ? "Save pending edits before changing the routing engine." : "Switching affects new calls. Activation requires a saved group and at least one connected agent."}</p>
+        {prereq && <p className="text-xs text-muted-foreground">Fresh phone registrations: {prereq.fresh_registrations ?? "—"}. Group members without a mobile number: {prereq.agents_without_mobile?.length ?? 0}.</p>}
+        {legacyDetails}
+      </div>
+    </details>}
+  </div>;
 };
-
 export default InboundV2Section;

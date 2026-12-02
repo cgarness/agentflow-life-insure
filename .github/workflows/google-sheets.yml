@@ -32,6 +32,9 @@ on:
       - 'src/components/settings/SettingsRenderer.tsx'
       - 'supabase/config.toml'
       - 'package*.json'
+      - 'deno.lock'
+      - 'scripts/deno-ci-import-map.json'
+      - 'scripts/verify-deno-ci-dependency.mjs'
       - '.github/workflows/google-sheets.yml'
       - 'docs/plans/2026-10-13-google-sheets-import/**'
       - 'docs/plans/2026-10-25-google-sheets-realtime-sync/**'
@@ -78,12 +81,15 @@ jobs:
           node-version: '22.16.0'
       - name: Install isolated tools (Deno, PostgREST image)
         run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/verify-deno-ci-dependency.mjs
           npm install --prefix "$RUNNER_TEMP/gs-tools" --no-package-lock deno@2.5.6
           docker pull postgrest/postgrest:v12.2.3
       - name: run_google_sheets_tests.sh
         env:
           PGURL: postgresql://postgres:isolated-test-only@127.0.0.1:55434
           DENO_BIN: ${{ runner.temp }}/gs-tools/node_modules/.bin/deno
+          DENO_IMPORT_MAP: ${{ github.workspace }}/scripts/deno-ci-import-map.json
         run: bash scripts/run_google_sheets_tests.sh
   cron:
     name: Real pg_cron / pg_net (supabase/postgres 17.6.1.063, --network none)
@@ -111,16 +117,19 @@ jobs:
           cache: npm
       # Deno type-checks with the repository's node_modules (esm.sh type files reference @types/node).
       - run: npm ci --no-audit --no-fund
+      - run: node scripts/verify-deno-ci-dependency.mjs
       - run: npm install --prefix "$RUNNER_TEMP/gs-tools" --no-package-lock deno@2.5.6
       - name: deno test (Sheets)
         working-directory: supabase/functions
         run: >-
           "$RUNNER_TEMP/gs-tools/node_modules/.bin/deno" test --allow-env
+          --import-map=../../scripts/deno-ci-import-map.json
           _shared/googleSheets/ google-sheets-api/ google-sheets-oauth-start/ google-sheets-oauth-callback/ google-sheets-sync-worker/
           google-sheets-push/ google-sheets-push-maintenance/
       - name: deno check (six entry points)
         run: >-
           "$RUNNER_TEMP/gs-tools/node_modules/.bin/deno" check
+          --import-map=scripts/deno-ci-import-map.json
           supabase/functions/google-sheets-api/index.ts
           supabase/functions/google-sheets-oauth-start/index.ts
           supabase/functions/google-sheets-oauth-callback/index.ts

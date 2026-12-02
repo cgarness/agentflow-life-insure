@@ -93,6 +93,20 @@ describe("A2P agency admin flow", () => {
     expect(screen.getByRole("button", { name: "Resume / correct business registration" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Register messaging campaign" })).toBeDisabled();
   });
+  it("keeps an approved application collapsed and leaves per-number registration available", async () => {
+    const d = overview();
+    Object.assign(d.registration!, {
+      brand_status: "APPROVED", identity_status: "VERIFIED", campaign_status: "VERIFIED",
+    });
+    mocks.invoke.mockResolvedValue({ data: d, error: null });
+    render(<A2pRegistration />);
+    const details = await screen.findByRole("button", { name: "Application details and fees" });
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Save preparation" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Register number" })).toBeEnabled();
+    fireEvent.click(details);
+    expect(screen.getByRole("button", { name: "Save preparation" })).toBeVisible();
+  });
   it("shows missing account setup, allows preparation and prevents paid actions", async () => {
     const d = overview();
     d.setup_ready = false;

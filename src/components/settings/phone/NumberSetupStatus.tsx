@@ -39,22 +39,25 @@ function statusDetail(state: string, code: string | null) {
   if (!["waiting", "retry", "review"].includes(state)) return null;
   return (code && remedy[code.toLowerCase()]) || (state === "review" ? "Contact support to review setup." : null);
 }
+export function NumberSmsBadge({ row }: { row: NumberSetupRow }) {
+  const label = row.sms_state === "waiting" && row.sms_code === "waiting_agency"
+    ? "Waiting for agency A2P approval" : smsLabels[row.sms_state];
+  const variant = row.sms_state === "ready" ? "success"
+    : row.sms_state === "review" || row.sms_state === "toll_free" ? "warning"
+    : row.sms_state === "registering" ? "info" : "neutral";
+  return <Badge variant={variant} className="max-w-full">{label}</Badge>;
+}
+
 type Props = {
   row: NumberSetupRow; phone: string; onRetry: () => void;
   retrying: boolean; retryError: boolean; retryQueued: boolean;
 };
 export function NumberSetupStatus({ row, phone, onRetry, retrying, retryError, retryQueued }: Props) {
-  const label = row.sms_state === "waiting" && row.sms_code === "waiting_agency"
-    ? "Waiting for agency A2P approval" : smsLabels[row.sms_state];
   const details = [...new Set([statusDetail(row.sms_state, row.sms_code), statusDetail(row.trust_state, row.trust_code)])].filter(Boolean);
   return (
     <div className="mt-1 grid min-w-28 max-w-60 justify-items-start gap-1">
       <div role="status" className="space-y-1">
-        <Badge variant="outline" className={row.sms_state === "ready"
-          ? "border-emerald-600/30 text-emerald-700 dark:text-emerald-400"
-          : "text-muted-foreground"}>
-          {label}
-        </Badge>
+        <NumberSmsBadge row={row} />
         <p className="text-xs text-muted-foreground">{trustLabels[row.trust_state]}</p>
         {details.map(detail => <p className="text-xs text-muted-foreground" key={detail}>{detail}</p>)}
       </div>

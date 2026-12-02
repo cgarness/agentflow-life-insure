@@ -53,39 +53,18 @@ The Settings page is built as a single-page application (SPA) wrapper that dynam
 
 ---
 
-### 2. Telephony Stack
-*Manages the Twilio integration, number inventory, and call logistics.*
+### 2. Phone System
 
-#### [Phone System](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/PhoneSettings.tsx) (`phone-system`)
-- **Twilio API**: Account SID, Auth Token, API Key SID/secret, TwiML App SID (master account for WebRTC).
-- **Number Management**: Inventory of purchased numbers with SIP details.
-- **Features**: 
-  - **Local Presence**: Toggle to dynamically match outbound caller ID to lead area code.
-  - **Answering Machine Detection (AMD)**: Toggle and sensitivity settings.
+The **Phone System** entry opens the number directory. Desktop uses four destinations with contextual links. Mobile uses a grouped section selector. Each view retains its own `?section=` URL and shares the existing Phone System permission row. Individual actions also check their existing actor and agency requirements.
 
-#### [Inbound Routing](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/InboundRoutingManager.tsx) (`inbound-routing`)
-- **Business Hours**: Day-by-day active hours for the main agency line.
-- **Routing Mode**: Round Robin, Assigned Agent First, or Simultaneous Ring.
-- **Lead Intake**: Toggle "Auto-create Leads from unknown callers."
-- **After-Hours**: Automated SMS response and routing to voicemail.
+| Destination | Views | Primary tasks |
+| --- | --- | --- |
+| Numbers | `phone-numbers`, `number-groups`, `local-presence`, `number-reputation` | Search for a number by name, digits or assignee, review voice and texting separately, and open details to manage the line. Eligible admins can buy numbers or designate eligible lines for the Inbounds room. |
+| Call routing | `inbound-routing`, `state-licenses` | Review the active call path. Edit the inbound group and ring times, business hours, and call handling in their own save scopes. Advanced routing contains engine switching and saved legacy controls. |
+| Registration | `caller-identity`, `a2p-registration` | Check the agency’s verified caller identity and number links. Authorized agency admins can manage business-text registration and investigate individual senders. |
+| Calls & recordings | `recordings`, `monitoring`, `call-recording` | Find and play a recording, view available live calls, and manage the recording switch and retention period. |
 
-#### [Recording Settings](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/call-recording) (`call-recording`)
-- **Policy**: Toggle "Record All Calls", "Record Inbound Only", or "Record Outbound Only."
-- **Transcription**: Toggle automated AI transcription via Twilio/Deepgram.
-- **Retention**: Storage duration policies (e.g., 30 days, 90 days, Forever).
-
-#### [Recording Library](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/CallRecordingLibrary.tsx) (`recordings`)
-- **Search & Filter**: Filter by date, agent, contact, or duration.
-- **Playback**: Embedded audio player with waveform and transcription sync.
-- **Coaching**: Add "Flags" or notes to specific timestamps for review.
-
-#### [Call Monitoring](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/CallMonitoring.tsx) (`monitoring`)
-- **Live Feed**: Real-time view of active calls within the organization.
-- **Executive Actions**: Listen (Silent), Whisper (Agent only), Barge (All parties).
-
-#### [Number Reputation](file:///Users/CHRIS/AgentFlow/agentflow-life-insure/src/components/settings/NumberReputation.tsx) (`number-reputation`)
-- **Caller ID health**: Twilio Voice Insights reputation, per-carrier signals, and spam-likelihood indicators per number.
-- **Checks**: On-demand reputation refresh (rate-limited) with row detail for attestation and carrier JSON.
+The section map lives in [settingsConfig.ts](../src/config/settingsConfig.ts). The [Phone System workspace](../src/components/settings/PhoneSystem.tsx) preserves bookmarked sections, including registration notification links.
 
 ---
 
