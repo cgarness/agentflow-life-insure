@@ -1,3 +1,14 @@
+## December 2, 2026 — Agency profile loading during login
+
+Chris approved the frontend fix on a feature branch from `db956e7d`. A returning agent can see the agency verification error when a superseded session bootstrap finishes while the current profile request is still pending. Fresh sign-in can reach the same state before its deferred profile read. Use the existing workspace loader until the current read settles. Keep access tied to the accepted agreement and matching real actor and organization.
+
+1. Track profile lookup completion independently of the session bootstrap in `src/contexts/AuthContext.tsx`. Invalidate stale reads on sign-out, account changes and teardown. Keep a verified workspace mounted during an ordinary same-session refresh.
+2. Move the existing profile check from `src/App.tsx` to `src/components/auth/CrmProfileGate.tsx`, inside the agreement boundary and above all CRM providers. Preserve the existing loader, recovery actions and sign-out behavior.
+3. Exercise the real gate and auth provider together in `src/contexts/__tests__/sessionIdentityAuthority.test.tsx`. Verify delayed success, empty/error/mismatched reads, identity changes and background refresh. Run the auth/agreement suites, root and application TypeScript, build and a mobile WebKit login with delayed local responses.
+4. Correct the auth-listener and profile-read instructions in `AGENT_RULES.md` after checking them against the implementation. Record verification in `WORK_LOG.md` and add the exact branch to `vercel.json`'s automatic-deployment exclusions for draft review. The scope is frontend branch implementation and local verification.
+
+**Verification.** Both delayed-login regressions reproduced the error on the original gate. The final mobile WebKit checks passed for fresh password login, restored Contacts, retry after a missing profile and sign-out after an agency mismatch. Profile results are bound to the granted actor and agency before they can start a claims refresh. Desktop Chromium also passed password sign-in. All 329 tests across the focused suites and the existing login, redirect and protected-route suites passed, as did root TypeScript, the Vite build and the whitespace check. Application TypeScript reported 77 existing diagnostics, one fewer than main. Changed-file lint reported the same three warnings as main.
+
 ## December 2, 2026 — Manual Quick Call contact resolution
 
 Chris approved branch implementation, isolated verification and a draft PR based on main `3b7d8ce`. Resolve each manually entered destination against the authenticated agent's visible leads, clients and recruits before choosing a caller ID. Use one security-invoker read that compares normalized destinations and intersects organization, ownership, hierarchy and Contacts permissions with RLS. Reject incomplete responses and suspend contact reads in View As. Broader production grants require a separate decision.

@@ -55,6 +55,7 @@ interface AuthContextType {
   session: Session | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isRealProfilePending: boolean;
   isBuildingOrganization: boolean;
   automationSessionRevision: number | null;
   automationSignInRequired: boolean;
@@ -81,8 +82,13 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 export const useAuth = () => useContext(AuthContext);
 
-// null is the public/session-only shell. A supplied actor binds CRM bootstrap to its approved identity.
-export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: string | null; signOutSession?: () => Promise<void> }> = ({ children, crmActorId, signOutSession }) => {
+// A null actor selects the public shell. The inner CRM provider receives the accepted actor and agency.
+export const AuthProvider: React.FC<{
+  children: React.ReactNode;
+  crmActorId?: string | null;
+  crmOrganizationId?: string;
+  signOutSession?: () => Promise<void>;
+}> = ({ children, crmActorId, crmOrganizationId, signOutSession }) => {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [impersonatedUser, setImpersonatedUser] = useState<Profile | null>(null);
@@ -110,13 +116,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
    * The authenticated user id this provider currently trusts, written SYNCHRONOUSLY the moment a
    * session is adopted — before any profile fetch is even scheduled.
    *
-   * Session identity changes one layer BELOW the profile that authority is read from, and it does
-   * not change at the same time. `onAuthStateChange` awaits `fetchProfile` only for
-   * `INITIAL_SESSION`; every other event — `SIGNED_IN` above all — defers it through `setTimeout`
-   * to avoid a Supabase client deadlock. Between the event and that deferred fetch the session is
-   * already B while the trusted profile is still A, so an in-flight activation started by A saw a
-   * profile that matched itself and committed. Comparing the profile to the profile can never catch
-   * that; comparing both to the SESSION can.
+   * Auth events adopt the new identity immediately. The profile read runs after the auth
+   * callback returns, so a previous account must lose its authority before that read starts.
    */
   const sessionUserIdRef = useRef<string | null>(null);
   /**
@@ -165,6 +166,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
   const crmActor = crmActorId === undefined || actor === crmActorId ? actor : null;
   const automation = useAutomationSession(crmActor, crmActor ? session?.access_token : undefined, profile?.is_super_admin === true);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRealProfilePending, setIsRealProfilePending] = useState(true);
+  const profileRequest = useRef(0);
   const [isBuildingOrganization, setIsBuildingOrganization] = useState(false);
 
   /**
@@ -184,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
     if (identityChanged) {
       // Supersede every in-flight attempt started under the previous identity.
       authorityGenRef.current += 1;
+      profileRequest.current += 1;
     }
 
     const scrub = () => {
@@ -210,70 +214,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
     scrub();
   }, [applyRealProfile]);
 
-  const fetchProfile = useCallback(async (userId: string) => {
-    if (crmActorId !== undefined && crmActorId !== userId) return;
-    const applyRow = (row: Record<string, unknown>) => {
+  const fetchProfile = useCallback(async (userId: string, fromAuthEvent = false) => {
+    if (sessionUserIdRef.current !== userId || (crmActorId !== undefined && crmActorId !== userId)) return;
+    const request = ++profileRequest.current;
+    if (!realProfileRef.current) setIsRealProfilePending(true);
+
+    // Supabase must release its auth lock before a profile query can use the session.
+    if (fromAuthEvent) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (request !== profileRequest.current) return;
+    }
+
+    const read = (columns: string) => supabase.from("profiles").select(columns).eq("id", userId).maybeSingle();
+    try {
+      let result = await read("*");
+      if (request !== profileRequest.current) return;
+      if (result.error?.message?.includes("does not exist")) {
+        console.warn("Profile fetch: retrying with explicit columns:", result.error.message);
+        result = await read(PROFILE_FETCH_FALLBACK_SELECT);
+        if (request !== profileRequest.current) return;
+      }
+      if (result.error) {
+        if (result.status === 401 || result.status === 403) applyRealProfile(null);
+        console.error("fetchProfile failed:", result.error.message);
+        return;
+      }
+      const row = result.data as unknown as Profile | null;
+      // A conflicting row must never start claim refresh or replace the gate's recovery screen.
+      if (!row || row.id !== userId || (crmOrganizationId !== undefined && row.organization_id !== crmOrganizationId)) {
+        applyRealProfile(null);
+        return;
+      }
       if (row.status === "Inactive") {
+        applyRealProfile(null);
         console.warn("User account is inactive. Logging out.");
         void supabase.auth.signOut();
         return;
       }
-      applyRealProfile(row as unknown as Profile);
-    };
-
-    // Prefer full row; on schema drift, fall back to an explicit wide column list (not the legacy 10-col subset,
-    // which wiped phone / resident_state / timezone from React after onboarding when USER_UPDATED refetched).
-    //
-    // The supabase client returns `{ error }` for a PostgREST error but THROWS for a transport-level
-    // failure. This function is invoked from `setTimeout(...)` with nothing to catch it, so a throw
-    // would surface as an unhandled rejection and leave the session with no profile and no log line
-    // anyone could act on.
-    let data: Record<string, unknown> | null = null;
-    let error: { message?: string } | null = null;
-    try {
-      const first = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .maybeSingle();
-      data = first.data as typeof data;
-      error = first.error;
-    } catch (e) {
-      console.error("fetchProfile failed (transport):", e instanceof Error ? e.message : String(e));
-      return;
+      applyRealProfile(row);
+    } catch (error) {
+      if (request === profileRequest.current) console.error("fetchProfile failed (transport):", error);
+    } finally {
+      if (request === profileRequest.current) setIsRealProfilePending(false);
     }
-
-    if (error?.message?.includes("does not exist")) {
-      console.warn("Profile fetch: retrying with explicit columns:", error.message);
-      try {
-        const second = await supabase
-          .from("profiles")
-          .select(PROFILE_FETCH_FALLBACK_SELECT)
-          .eq("id", userId)
-          .maybeSingle();
-        data = second.data as typeof data;
-        error = second.error;
-      } catch (e) {
-        console.error("fetchProfile fallback failed (transport):", e instanceof Error ? e.message : String(e));
-        return;
-      }
-    }
-
-    // A response may only be applied while the session it was requested FOR is still the live one.
-    // Without this, a slow read for account A lands after B has taken over and reinstates A as the
-    // trusted real profile — re-authorising an identity that is no longer signed in. One check,
-    // placed after BOTH possible reads and before anything is applied.
-    if (sessionUserIdRef.current !== userId) return;
-
-    if (error) {
-      // A failed lookup leaves the session with NO trusted profile. It must not fall back to
-      // whatever the previous identity left behind — `adoptSessionIdentity` already cleared that.
-      console.error("fetchProfile failed:", error.message);
-      return;
-    }
-
-    if (data) applyRow(data as Record<string, unknown>);
-  }, [applyRealProfile, crmActorId]);
+  }, [applyRealProfile, crmActorId, crmOrganizationId]);
 
   useEffect(() => {
     // Read the stored POINTER only — never an impersonation.
@@ -287,69 +271,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
     // operator, and after the target has been re-fetched from the server.
     if (crmActorId !== null) setPendingImpersonation(readStoredImpersonationTarget());
 
-    // Set up auth state listener FIRST
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, currentSession) => {
-        // SYNCHRONOUS, and FIRST — before the profile fetch below is awaited or scheduled. This is
-        // the whole fix: for every event except INITIAL_SESSION the fetch is deferred, so anything
-        // that reads authority in the meantime must already see the new identity.
-        //
-        // The epoch is bumped for EVERY event, including `SIGNED_OUT` and including one that
-        // delivers the same identity again. It does not describe the identity; it records that the
-        // listener has spoken, which is the only thing an in-flight bootstrap needs to know.
-        authEventEpochRef.current += 1;
-        adoptSessionIdentity(currentSession?.user?.id ?? null);
-        setSession(currentSession);
-        setUser(currentSession?.user ?? null);
-
-        if (currentSession?.user) {
-          if (event === "INITIAL_SESSION") {
-            await fetchProfile(currentSession.user.id);
-          } else {
-            // Use setTimeout to avoid Supabase client deadlock. Deferring the fetch is safe now:
-            // `adoptSessionIdentity` has already invalidated the previous identity's authority, and
-            // `fetchProfile` refuses to apply a result whose session is no longer live.
-            setTimeout(() => fetchProfile(currentSession.user.id), 0);
-          }
-        }
-        // A signed-out session needs no extra teardown: `adoptSessionIdentity(null)` did it.
-
-        if (event === "INITIAL_SESSION") {
-          setIsLoading(false);
-        }
-      }
-    );
-
-    // THEN check for existing session.
-    //
-    // The epoch is captured HERE, immediately before the request is started, so that anything the
-    // listener (or `logout`) does from this instant onwards is visible as a change.
-    const bootstrapEpoch = authEventEpochRef.current;
-
-    supabase.auth.getSession().then(async ({ data: { session: currentSession } }) => {
-      const bootstrapUserId = currentSession?.user?.id ?? null;
-      // `getSession()` answers with whatever session existed when it was CALLED. Anything newer
-      // wins — a different account signing in, the SAME account signing out, or a `logout()` that
-      // has not yet been echoed back as an event. Adopting a stale answer over any of those
-      // reinstates the user, the session and the profile of an account that is no longer signed in.
-      //
-      // This is deliberately NOT an id comparison. `sessionUserIdRef.current === null` is both
-      // "the listener has not spoken yet" and "the listener said SIGNED_OUT", and a bootstrap
-      // carrying the pre-sign-out session cannot tell those apart from the id alone.
-      if (authEventEpochRef.current !== bootstrapEpoch) {
-        setIsLoading(false);
-        return;
-      }
-      adoptSessionIdentity(bootstrapUserId);
+    let active = true;
+    const adoptSession = (currentSession: Session | null, fromAuthEvent: boolean) => {
+      const currentUser = currentSession?.user ?? null;
+      adoptSessionIdentity(currentUser?.id ?? null);
       setSession(currentSession);
-      setUser(currentSession?.user ?? null);
-      if (currentSession?.user) {
-        await fetchProfile(currentSession.user.id);
-      }
+      setUser(currentUser);
+      if (currentUser) void fetchProfile(currentUser.id, fromAuthEvent);
       setIsLoading(false);
+    };
+
+    // A listener event (including sign-out) takes precedence over the initial snapshot.
+    const bootstrapEpoch = authEventEpochRef.current;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+      if (!active) return;
+      authEventEpochRef.current += 1;
+      adoptSession(currentSession, true);
+    });
+    void supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      if (active && authEventEpochRef.current === bootstrapEpoch) adoptSession(currentSession, false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      profileRequest.current += 1;
+      subscription.unsubscribe();
+    };
   }, [fetchProfile, adoptSessionIdentity, crmActorId]);
 
   // Re-read the target through the normal tenant-scoped profile lookup after a server mode change.
@@ -631,6 +578,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
     // access token is still valid; other tabs unregister on SIGNED_OUT and any straggler expires in 3 min.
     if (!signOutSession) flushPhonePresenceOnLogout();
     sessionUserIdRef.current = null;
+    profileRequest.current += 1;
     // Supersede every in-flight activation and restore, and invalidate any bootstrap `getSession()`
     // still in flight so its (pre-logout) answer cannot resurrect the session that just ended.
     authorityGenRef.current += 1;
@@ -834,7 +782,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; crmActorId?: st
       automationSignInRequired: automation.signInRequired,
       impersonatedUser,
       isImpersonating: !!impersonatedUser,
-      session, isAuthenticated: !!session, isLoading, isBuildingOrganization,
+      session, isAuthenticated: !!session, isLoading, isRealProfilePending, isBuildingOrganization,
       login, signup, logout, resetPassword, updateProfile,
       refreshProfile: async () => { if (user?.id) await fetchProfile(user.id); },
       startImpersonation, stopImpersonation
