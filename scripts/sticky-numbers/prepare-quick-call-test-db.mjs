@@ -41,7 +41,7 @@ const productionDataOperations = new Set([
 ]);
 const reportsTransitions = new Set(['20261105120020', '20261105120030', '20261105120040']);
 const migrations = new URL('../../supabase/migrations/', import.meta.url);
-const endVersion = '20261202000000';
+const endVersion = '20261202044344';
 for (const file of readdirSync(migrations).sort()) {
   const version = file.slice(0, 14);
   if (!file.endsWith('.sql') || version > endVersion || productionDataOperations.has(version)) continue;

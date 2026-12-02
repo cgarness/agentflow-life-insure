@@ -1,3 +1,9 @@
+## December 2, 2026 — Reconcile the production Quick Call migration for frontend release
+
+AGENTFLOW CRM recorded `quick_call_visible_phone_matches` as version `20261202044344`. Its ledger contains one 4,327-byte statement with SHA-256 `5a31f30432339247d7dfd0eb1d388b2df019258b306697ffd121c626d92e8c31`. Production readback confirmed the security-invoker function, authenticated execute grant and zero new advisor findings. The forward file is now `supabase/migrations/20261202044344_quick_call_visible_phone_matches.sql`, and the isolated PostgREST fixture includes that version. The reviewed inverse is `supabase/migrations/rollback/20261202000000_quick_call_visible_phone_matches.rollback.sql`.
+
+This reconciliation preserves the frontend and build configuration from `391933613fdb095d136f13fa522d93418f8d6b87`. The feature branch is approved for a staged production build on the primary Vercel project, `agentflow`, and promotion of that build after simulated paste and keypad verification. PR #546 remains open for separate merge approval.
+
 ## December 2, 2026 — Show the agency Do Not Call reason when Quick Call authorization blocks dialing
 
 When `authorize_contact_call` returns `affinity_dnc`, the agent sees “This number is on your agency’s Do Not Call list. The call was blocked.” The new regression reproduced the generic refresh message before the correction. It now verifies the exact toast, zero calls to the later DNC check, zero call rows and zero Voice.js `Device.connect` calls. The separate regression for a block at the later DNC check also passed.
