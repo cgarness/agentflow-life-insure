@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "feat/phone-system-directory": false,
       "fix/login-workspace-transition": false,
       "fix/login-agency-profile": false,
       "fix/manual-quick-call": false,
