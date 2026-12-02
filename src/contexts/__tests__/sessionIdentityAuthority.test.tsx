@@ -22,6 +22,8 @@
  */
 
 import React from "react";
+import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
+import { CrmProfileGate } from "@/components/auth/CrmProfileGate";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +45,9 @@ const dbState = vi.hoisted(() => ({
   pending: [] as unknown[],
   /** Profile reads that resolve with a PostgREST error. */
   profileError: null as string | null,
+  profileErrorStatus: 500,
+  profileThrow: false,
+  sessionOrganization: null as string | null,
   /** When set, the TARGET read (the one carrying an organization predicate) THROWS. */
   targetThrow: null as string | null,
   queries: [] as { id?: string; organization_id?: string }[],
@@ -71,7 +76,7 @@ vi.mock("@/integrations/supabase/client", () => {
       const org = typeof rec.eq.organization_id === "string" ? rec.eq.organization_id : undefined;
       dbState.queries.push({ id, organization_id: org });
       // A profile read has no organization predicate; a target read does.
-      if (!org && dbState.profileError) return { data: null, error: { message: dbState.profileError } };
+      if (!org && dbState.profileError) return { data: null, error: { message: dbState.profileError }, status: dbState.profileErrorStatus };
       const row = dbState.profiles.find((r) => Object.entries(rec.eq).every(([c, v]) => r[c] === v));
       // A FRESH object every time, as a real network response is. Returning the same reference
       // would let React bail out of `setProfile`, so effects keyed on `profile` would silently
@@ -83,6 +88,7 @@ vi.mock("@/integrations/supabase/client", () => {
       if (table !== "profiles") return Promise.resolve(settle());
       const id = typeof rec.eq.id === "string" ? rec.eq.id : "";
       const isTarget = typeof rec.eq.organization_id === "string";
+      if (!isTarget && dbState.profileThrow) return Promise.reject(new Error("Offline"));
       // Scoped to the target read on purpose: throwing for the PROFILE read too would stop the
       // profile ever loading, so the restore would never start and the test would pass vacuously.
       if (isTarget && dbState.targetThrow) {
@@ -124,7 +130,7 @@ vi.mock("@/integrations/supabase/client", () => {
       access_token: `token-${userId}`,
       user: {
         id: userId,
-        app_metadata: { organization_id: row?.organization_id, role: row?.role },
+        app_metadata: { organization_id: dbState.sessionOrganization ?? row?.organization_id, role: row?.role },
       },
     };
   };
@@ -216,7 +222,7 @@ async function fireAuth(event: string, userId: string | null) {
   const session = userId
     ? {
         access_token: `token-${userId}`,
-        user: { id: userId, app_metadata: { organization_id: row?.organization_id, role: row?.role } },
+        user: { id: userId, app_metadata: { organization_id: dbState.sessionOrganization ?? row?.organization_id, role: row?.role } },
       }
     : null;
   await dbState.authCallback!(event, session);
@@ -245,6 +251,9 @@ beforeEach(() => {
   dbState.holdTarget = new Set();
   dbState.pending = [];
   dbState.profileError = null;
+  dbState.profileErrorStatus = 500;
+  dbState.profileThrow = false;
+  dbState.sessionOrganization = null;
   dbState.targetThrow = null;
   dbState.queries = [];
   dbState.sessionUserId = null;
@@ -1288,5 +1297,122 @@ describe("communications agreement session bootstrap", () => {
     expect(dbState.signOutCalls).toBe(1);
     await act(async () => { dbState.releaseSignOut!(); await outcome; });
     expect(screen.getByTestId("session-owner")).toHaveTextContent("none");
+  });
+});
+
+describe("agency profile screen during login", () => {
+  const failure = "We couldn’t verify your agency profile.";
+  const preparing = "Preparing your workspace…";
+
+  function SignIn() {
+    return useAuth().user ? <Navigate to="/contacts" replace /> : <p>Signed out</p>;
+  }
+
+  function renderWorkspace() {
+    return render(
+      <AuthProvider crmActorId={SUPER_A} crmOrganizationId={ORG}>
+        <MemoryRouter initialEntries={["/contacts"]}>
+          <Routes>
+            <Route path="/login" element={<SignIn />} />
+            <Route path="/contacts" element={
+              <CrmProfileGate grant={{ actor_id: SUPER_A, organization_id: ORG }}>
+                <p>Verified workspace</p>
+              </CrmProfileGate>
+            } />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  function expectPending() {
+    expect(screen.getByText(preparing)).toBeVisible();
+    expect(screen.queryByText(failure)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByText("Verified workspace")).toBeNull();
+  }
+
+  it("keeps the loader when an older getSession finishes before the current profile", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    dbState.holdGetSession = true;
+    dbState.holdProfile.add(SUPER_A);
+    renderWorkspace();
+    await act(() => { void fireAuth("INITIAL_SESSION", SUPER_A); });
+    await awaitPending("profile", SUPER_A);
+    await act(() => dbState.releaseGetSession!());
+    expectPending();
+    await act(() => pendingFor("profile", SUPER_A)!.release());
+    expect(await screen.findByText("Verified workspace")).toBeVisible();
+  });
+
+  it("keeps the loader on fresh sign-in and ignores a prior login’s late result", async () => {
+    dbState.profiles = [superRow(SUPER_A)];
+    dbState.holdProfile.add(SUPER_A);
+    renderWorkspace();
+    await screen.findByText("Signed out");
+    await act(() => fireAuth("SIGNED_IN", SUPER_A));
+    await awaitPending("profile", SUPER_A);
+    expectPending();
+    const previous = pendingFor("profile", SUPER_A)!;
+    await act(() => fireAuth("SIGNED_OUT", null));
+    expect(await screen.findByText("Signed out")).toBeVisible();
+    await act(() => fireAuth("SIGNED_IN", SUPER_A));
+    await waitFor(() => expect(pending()).toHaveLength(2));
+    await act(() => previous.release());
+    expectPending();
+    await act(() => pending()[1].release());
+    expect(await screen.findByText("Verified workspace")).toBeVisible();
+  });
+
+  it.each(["missing", "database error", "transport error", "another agency"])(
+    "offers recovery after a completed lookup reports %s", async outcome => {
+      dbState.sessionUserId = SUPER_A;
+      dbState.sessionOrganization = ORG;
+      dbState.profiles = outcome === "missing" ? []
+        : [superRow(SUPER_A, { organization_id: outcome === "another agency" ? OTHER_ORG : ORG })];
+      if (outcome === "database error") dbState.profileError = "Unavailable";
+      dbState.profileThrow = outcome === "transport error";
+      renderWorkspace();
+      expect(await screen.findByText(failure)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+      expect(screen.queryByText("Verified workspace")).toBeNull();
+    },
+  );
+
+  it("keeps a verified workspace mounted during an ordinary token refresh", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    renderWorkspace();
+    const workspace = await screen.findByText("Verified workspace");
+    dbState.holdProfile.add(SUPER_A);
+    await act(() => fireAuth("TOKEN_REFRESHED", SUPER_A));
+    await awaitPending("profile", SUPER_A);
+    expect(screen.getByText("Verified workspace")).toBe(workspace);
+    await act(() => pendingFor("profile", SUPER_A)!.release());
+    expect(screen.getByText("Verified workspace")).toBe(workspace);
+  });
+
+  it("closes a verified workspace if a later read explicitly denies access", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A)];
+    renderWorkspace();
+    await screen.findByText("Verified workspace");
+    dbState.profileError = "Permission denied";
+    dbState.profileErrorStatus = 403;
+    await act(() => fireAuth("TOKEN_REFRESHED", SUPER_A));
+    expect(await screen.findByText(failure)).toBeVisible();
+    expect(screen.queryByText("Verified workspace")).toBeNull();
+  });
+
+  it("signs out an inactive account without opening the workspace", async () => {
+    dbState.sessionUserId = SUPER_A;
+    dbState.profiles = [superRow(SUPER_A, { status: "Inactive" })];
+    renderWorkspace();
+    await waitFor(() => expect(dbState.signOutCalls).toBe(1));
+    expect(screen.queryByText("Verified workspace")).toBeNull();
+    await act(() => fireAuth("SIGNED_OUT", null));
+    expect(await screen.findByText("Signed out")).toBeVisible();
   });
 });

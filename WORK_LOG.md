@@ -1,3 +1,11 @@
+## December 2, 2026 — Keep the workspace loader visible while verifying an agency profile
+
+The CRM waits for the current real-profile lookup after sign-in. A successful match opens the workspace. A finished lookup with a missing or conflicting profile offers retry and sign-out. An older session snapshot or superseded profile request cannot complete the current check. A routine token refresh keeps an already-verified workspace mounted. The accepted actor and agency are checked before a profile can start another claims refresh.
+
+**Files.** Updated `src/contexts/AuthContext.tsx`, `src/App.tsx` and `src/contexts/__tests__/sessionIdentityAuthority.test.tsx`. Moved the existing loading and recovery UI into `src/components/auth/CrmProfileGate.tsx`. The root implementation plan records the scope. The branch has its own automatic-deployment exclusion in `vercel.json`.
+
+**Verification and release.** Two delayed-login tests reproduced the original flash. All 264 focused tests passed on the patch. A local Vite production build with synthetic responses passed iPhone-sized WebKit checks for password login, restored Contacts, recovery by retry and recovery by sign-out. The successful paths showed zero verification errors. The browser recorded zero early protected contact or dashboard reads. Root TypeScript passed. Application TypeScript had 77 existing diagnostics compared with 78 on main, and changed-file lint had three existing warnings. Prepared on `fix/login-agency-profile` for review. Production promotion is a separate decision. The patch requires no migration or Edge deployment.
+
 ## December 2, 2026 — Reconcile the production Quick Call migration for frontend release
 
 AGENTFLOW CRM recorded `quick_call_visible_phone_matches` as version `20261202044344`. Its ledger contains one 4,327-byte statement with SHA-256 `5a31f30432339247d7dfd0eb1d388b2df019258b306697ffd121c626d92e8c31`. Production readback confirmed the security-invoker function, authenticated execute grant and zero new advisor findings. The forward file is now `supabase/migrations/20261202044344_quick_call_visible_phone_matches.sql`, and the isolated PostgREST fixture includes that version. The reviewed inverse is `supabase/migrations/rollback/20261202000000_quick_call_visible_phone_matches.rollback.sql`.

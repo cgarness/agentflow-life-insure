@@ -8,6 +8,7 @@ import { ThemeProvider } from "next-themes";
 import { SidebarProvider } from "@/contexts/SidebarContext";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { CommunicationsAgreementGate } from "@/components/auth/CommunicationsAgreementGate";
+import { CrmProfileGate } from "@/components/auth/CrmProfileGate";
 import type { CommunicationsAgreement } from "@/lib/communicationsAgreement";
 import CommunicationsTermsPage from "./pages/CommunicationsTermsPage";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -110,36 +111,24 @@ const PublicRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 // This client and every CRM data/provider subscription live for a single verified account and agency.
 function CrmProviders({ grant }: { grant: CommunicationsAgreement }) {
-  const { user, realProfile, isLoading, logout } = useAuth();
   const [client] = useState(() => new QueryClient());
-  if (isLoading) return <OnboardingLoadingState />;
-  if (!user || user.id !== grant.actor_id) return <Navigate to="/login" replace />;
-  if (!realProfile || realProfile.id !== grant.actor_id || realProfile.organization_id !== grant.organization_id) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-background p-6 text-foreground">
-        <div className="space-y-4">
-          <p role="status">We couldn’t verify your agency profile.</p>
-          <button type="button" className="mr-4 underline" onClick={() => window.location.reload()}>Try again</button>
-          <button type="button" className="underline" onClick={() => void logout().catch(() => undefined)}>Sign out</button>
-        </div>
-      </main>
-    );
-  }
   return (
-    <QueryClientProvider client={client}>
-      <BrandingProvider>
-        <NotificationProvider>
-          <CalendarProvider>
-            <InboundsVoiceBoundary>
-              <SidebarProvider>
-                <PendingSmsAuthorityBridge releaseOnUnmount />
-                <AppErrorBoundaryWrapper><Outlet /></AppErrorBoundaryWrapper>
-              </SidebarProvider>
-            </InboundsVoiceBoundary>
-          </CalendarProvider>
-        </NotificationProvider>
-      </BrandingProvider>
-    </QueryClientProvider>
+    <CrmProfileGate grant={grant}>
+      <QueryClientProvider client={client}>
+        <BrandingProvider>
+          <NotificationProvider>
+            <CalendarProvider>
+              <InboundsVoiceBoundary>
+                <SidebarProvider>
+                  <PendingSmsAuthorityBridge releaseOnUnmount />
+                  <AppErrorBoundaryWrapper><Outlet /></AppErrorBoundaryWrapper>
+                </SidebarProvider>
+              </InboundsVoiceBoundary>
+            </CalendarProvider>
+          </NotificationProvider>
+        </BrandingProvider>
+      </QueryClientProvider>
+    </CrmProfileGate>
   );
 }
 
@@ -155,7 +144,7 @@ function AgreementRoute() {
   return (
     <CommunicationsAgreementGate>
       {grant => (
-        <AuthProvider key={grant.organization_id} crmActorId={grant.actor_id} signOutSession={logout}>
+        <AuthProvider key={grant.organization_id} crmOrganizationId={grant.organization_id} crmActorId={grant.actor_id} signOutSession={logout}>
           <CrmProviders grant={grant} />
         </AuthProvider>
       )}
