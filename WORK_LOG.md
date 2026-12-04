@@ -1,3 +1,13 @@
+## December 3, 2026 — Repair redial after a dialer ring timeout
+
+Chris reported that Auto Dial was off, the same lead remained visible after timeout, and Call was disabled. A mounted reproduction showed that a deferred No Answer callback could run after Save Only had already committed a different outcome. The server correctly refused the overwrite, but the browser selected the failed automatic outcome and blocked redial. Both empty-note and saved-note cases failed before the completed-receipt guard. The reported production browser session was not captured; recent read-only logs are consistent with that sequence but do not identify the exact failed call.
+
+The timeout now belongs to its original call and visit and yields to a completed receipt or a new call preflight. With Auto Dial off or paused, a confirmed No Answer save keeps the same lead and its shared-campaign lock/heartbeat. Active Auto Dial and an explicit No Answer selection still advance. Closed scheduler fields do not count as a current unsaved draft. The outcome editor is disabled while saving, and genuine pending/unconfirmed saves, drafts, terminal memberships and DNC remain protected.
+
+**Verification.** All 21 new mounted cases passed; the focused selection passed 77 tests and the broader dialer/provider/queue/disposition/Quick Call selection passed 660 tests across 50 files. Root TypeScript and production build passed. Application TypeScript matched all 73 baseline diagnostics with no new errors. Changed-file lint has zero errors and six existing unused-disable warnings. Independent review found no remaining blocker. See [verification](docs/plans/2026-12-03-dialer-ring-timeout/verification.md) for fail-first evidence, exact commands and limits.
+
+**Release state.** Frontend candidate on `fix/dialer-ring-timeout-redial`, based on current production/main `ecfca49f153db7a47b848a33f804145da44bc09c`. The branch is excluded from automatic Vercel deployment. No backend change, live call, production mutation or deployment occurred. Production release remains pending approval.
+
 ## December 2, 2026 — Redesign the Phone System settings workspace
 
 **Review candidate.** Phone System opens to a searchable Numbers directory. The desktop navigation has four destinations and a Number tools menu. The mobile selector and each tool use bookmarkable section URLs. Numbers show their saved label, owner, voice and texting evidence. The expandable details retain purchase, assignment, direct line, Inbounds room, number groups, reputation and management actions in their existing authority scopes. For older eligible agency lines, a current matching carrier-registration record may establish “SMS registered”. Only the existing purchase setup contract establishes “SMS ready”.

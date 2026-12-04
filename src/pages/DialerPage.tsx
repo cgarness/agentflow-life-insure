@@ -636,6 +636,7 @@ export default function DialerPage() {
   const callWasAnswered = useRef(false);
   /** Mirrors state for ring-timeout callback (avoids stale React closures). */
   const currentCallIdRef = useRef<string | null>(null);
+  currentCallIdRef.current = currentCallId;
   const twilioCallStateRef = useRef<string>("idle");
   twilioCallStateRef.current = twilioCallState;
   const twilioCurrentCallRef = useRef<TwilioCall | null>(null);
@@ -658,6 +659,13 @@ export default function DialerPage() {
   const lastAdvancedLeadRef = useRef<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const savedDraftRef = useRef<string | null>(null);
   const draftFingerprint = JSON.stringify([currentCallId, selectedDisp?.id, noteText, callbackDate?.toISOString(), callbackTime, aptTitle, aptDate, aptStartTime, aptEndTime, aptNotes]);
+  // Hidden values left in a closed scheduler are not a draft for the current call.
+  const hasOutcomeDraft = savedDraftRef.current !== draftFingerprint
+    && !!(selectedDisp || noteText.trim() || showCallbackModal || showAppointmentModal);
+  const outcomeDraft = { hasDraft: hasOutcomeDraft, dispositionId: selectedDisp?.id ?? null,
+    fields: JSON.stringify([noteText, callbackDate?.toISOString(), callbackTime, aptTitle, aptDate, aptStartTime, aptEndTime, aptNotes]) };
+  const outcomeDraftRef = useRef(outcomeDraft);
+  outcomeDraftRef.current = outcomeDraft;
   pendingDispositionDraftRef.current = !!(currentCallId || selectedDisp || noteText.trim() || showWrapUp || showCallbackModal || showAppointmentModal)
     && savedDraftRef.current !== draftFingerprint;
   navigationGuardRef.current = () => navigationBlockReason({
@@ -842,6 +850,8 @@ export default function DialerPage() {
   const outboundDialStartedAtRef = useRef<number | null>(null);
   const deferredNoAnswerDisposeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const timeoutShouldAdvanceRef = useRef(false);
+  timeoutShouldAdvanceRef.current = settingsLoadedScope === navigationScope && autoDialEnabled && !isPaused;
   const sessionIdRef = useRef<string>(crypto.randomUUID());
   // DNC warning
   const [showDncWarning, setShowDncWarning] = useState(false);
@@ -2459,9 +2469,11 @@ export default function DialerPage() {
     intent, callState: twilioCallState, dispositionSavePending: dispositionSaveRef.current,
     pendingAdvanceForCurrentLead: pendingAdvanceRef.current === currentLead?.id,
     hasCurrentCall: !!currentCallId, showWrapUp,
-    hasDraft: savedDraftRef.current !== draftFingerprint && !!(selectedDisp || noteText.trim() || callbackDate || callbackTime || aptTitle || aptDate || aptNotes),
+    hasDraft: hasOutcomeDraft,
     ready: twilioStatus === "ready", hasLead: !!currentLead && !!selectedCampaign,
-    eligibilityError: lockMode && confirmedLockLeadId !== currentLead?.id
+    eligibilityError: currentLead?.dnc_suppressed || TERMINAL_STATUSES.includes(currentLead?.status || "")
+      ? "This lead is no longer eligible in the campaign queue."
+      : lockMode && confirmedLockLeadId !== currentLead?.id
       ? "Lead lock is not confirmed. Refresh the queue before calling."
       : currentLead?.lead_id ? contactChannels.call : null,
     busy: isBusy() || loadingLeads, readinessError: twilioErrorMessage,
@@ -2553,11 +2565,13 @@ export default function DialerPage() {
     window.setTimeout(() => { void reconcileTrustedStats(); }, 4000);
   }, [twilioCallDuration, twilioHangUp, reconcileTrustedStats]);
 
-  const handleAutoDispose = useCallback(async (disposition: Disposition) => {
+  const handleAutoDispose = useCallback(async (disposition: Disposition, advance = true) => {
     const lead = currentLead;
     if (!lead || dispositionSaveRef.current) return;
     if (!currentCallId) { setIsPaused(true); return; }
-    const visit = dispositionVisitRef.current.generation;
+    const ownsVisit = captureVisit();
+    const ownsCall = () => ownsVisit() && currentCallIdRef.current === currentCallId;
+    const savingDraft = outcomeDraftRef.current;
     const saveOwner = Symbol("disposition-save");
     dispositionSaveOwnerRef.current = saveOwner;
     dispositionSaveRef.current = true; setDispositionSaving(true);
@@ -2568,15 +2582,29 @@ export default function DialerPage() {
         dispositionId: disposition.id,
         notes: "",
         expectedVersion: lead.disposition_version ?? 0,
-        releaseLock: lockMode,
+        releaseLock: lockMode && advance,
       });
-      if (!advanced || dispositionVisitRef.current.generation !== visit) {
-        if (dispositionVisitRef.current.generation === visit) {
-          setShowWrapUp(true); setSelectedDisp(disposition); setIsPaused(true);
+      if (!advanced || !ownsCall()) {
+        if (ownsCall()) {
+          setShowWrapUp(true); setSelectedDisp(current => current ?? disposition); setIsPaused(true);
         }
         return;
       }
       lastAdvancedLeadRef.current = advanced;
+      const latestDraft = outcomeDraftRef.current;
+      const newerDraft = latestDraft.fields !== savingDraft.fields
+        || (latestDraft.dispositionId !== savingDraft.dispositionId && latestDraft.dispositionId !== disposition.id);
+      if (!advance || newerDraft) {
+        setLeadQueue(prev => applyPersistedDisposition(prev, lead.id, advanced));
+        if (lockMode) emitQueueMetricsRefresh();
+      }
+      if (newerDraft) {
+        // A slow automatic save must not erase edits made while it was pending.
+        if (lockMode && advance) { stopHeartbeat(); setConfirmedLockLeadId(null); }
+        setShowWrapUp(true); setIsPaused(true);
+        return;
+      }
+      savedDraftRef.current = null;
       setShowWrapUp(false);
       setSelectedDisp(null);
       setNoteText("");
@@ -2584,12 +2612,12 @@ export default function DialerPage() {
       setCurrentCallId(null);
       setIsEditingContact(false);
       setEditForm({});
-      if (lockMode) {
+      if (advance && lockMode) {
         stopHeartbeat();
         setConfirmedLockLeadId(null);
         const loaded = await loadLockModeLead();
         if (loaded === false) toast("Queue empty — no more leads available");
-      } else {
+      } else if (advance) {
         applyQueueLifecycle({ ...lead, ...advanced } as CampaignLead, disposition.name, null);
       }
       const contactId = lead.lead_id || lead.id;
@@ -2602,12 +2630,9 @@ export default function DialerPage() {
         dispositionSaveOwnerRef.current = null;
       }
     }
-  }, [currentCallId, currentLead, lockMode, applyQueueLifecycle, runAdvanceCampaignLead, loadLockModeLead, stopHeartbeat, reconcileTrustedStats, refreshHistoryForLeadQuiet]);
+  }, [currentCallId, currentLead, lockMode, applyQueueLifecycle, runAdvanceCampaignLead, loadLockModeLead, stopHeartbeat, reconcileTrustedStats, refreshHistoryForLeadQuiet, captureVisit, setLeadQueue]);
 
   // Keep refs aligned for async timers (strict ring timeout must not use stale state).
-  useEffect(() => {
-    currentCallIdRef.current = currentCallId;
-  }, [currentCallId]);
   useEffect(() => {
     twilioCallStateRef.current = twilioCallState;
   }, [twilioCallState]);
@@ -2723,7 +2748,7 @@ export default function DialerPage() {
   }, [twilioCallState]);
 
   // Trigger wrap-up when call ends (covers remote hangup).
-  // Ring timeout (call never answered) auto-dispositions as "No Answer" silently.
+  // Ring timeout records No Answer; only running Auto Dial moves to another lead.
   // Manual hang-up of an answered call ALWAYS shows the wrap-up panel.
   useEffect(() => {
     if (twilioCallState === "ended") {
@@ -2758,13 +2783,22 @@ export default function DialerPage() {
       // Twilio can emit `disconnect` before the org ring-timeout window elapses; wait the remainder
       // so auto-dial does not advance early while the PSTN leg may still be ringing.
       if (!wasAnswered) {
+        const ownsVisit = captureVisit();
+        const endedCallId = currentCallId;
         const ringSec = ringTimeoutRef.current;
         const startedAt = outboundDialStartedAtRef.current ?? Date.now();
         const elapsed = Date.now() - startedAt;
         const remainingMs = Math.max(0, ringSec * 1000 - elapsed);
 
         const runNoAnswerDispose = () => {
+          if (!ownsVisit() || !endedCallId || currentCallIdRef.current !== endedCallId) return;
           deferredNoAnswerDisposeTimerRef.current = null;
+          // Save Only can finish this call while its original ring window is still open.
+          // Its receipt wins; a late timer must not replace it with No Answer.
+          if (lastAdvancedLeadRef.current?.call_id === endedCallId) return;
+          // A deliberate repeat call may still be in session/DNC/caller-ID preflight.
+          // The old timer owns neither that action nor the new attempt.
+          if (isBusy() || !["ended", "idle"].includes(twilioCallStateRef.current)) return;
           isAutoDispositioningRef.current = true;
           try {
             console.log("[DialerPage] Call ended without being answered — auto-dispositioning as No Answer.");
@@ -2772,11 +2806,16 @@ export default function DialerPage() {
               dispositions.find((d) => d.name.toLowerCase() === "no answer") ||
               dispositions.find((d) => d.name.toLowerCase().includes("no answer"));
 
+            if (outcomeDraftRef.current.hasDraft) {
+              setShowWrapUp(true); setIsPaused(true);
+              if (noAnswerDisp) setSelectedDisp(current => current ?? noAnswerDisp);
+              return;
+            }
             if (noAnswerDisp) {
-              handleAutoDispose(noAnswerDisp);
+              void handleAutoDispose(noAnswerDisp, timeoutShouldAdvanceRef.current);
             } else {
-              console.warn('[DialerPage] No "No Answer" disposition found — advancing without disposition.');
-              handleAdvance();
+              setShowWrapUp(true); setIsPaused(true);
+              toast.error("No Answer is unavailable. Select an outcome to finish this call.");
             }
           } finally {
             callWasAnswered.current = false;
@@ -3372,6 +3411,7 @@ export default function DialerPage() {
 
 
   function handleSelectDisposition(d: Disposition) {
+    if (dispositionSaveRef.current) return;
     if (selectedDisp?.id === d.id) {
       setSelectedDisp(null);
       setAptTitle("");
@@ -4443,6 +4483,7 @@ export default function DialerPage() {
           callBlockedReason={callBlockedReason}
           skipBlockedReason={navigationGuardRef.current()}
           callPending={callPreflight}
+          outcomeSaving={dispositionSaveRef.current}
           voiceCallState={twilioCallState}
           voiceCallDuration={twilioCallDuration}
           claimRingActive={claimRingActive}
