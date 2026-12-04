@@ -4,9 +4,9 @@
 
 **Files.** Updated the Power Dialer page, LeadCard, ConversationHistory, DialerSmsComposer, shared contact controls and change dialog, From/affinity/session hooks, the narrow provider routing interface and campaign pool resolver. Updated the matching Reports V2 provider digest, mounted dialer, hook, provider and timeout regressions, native sticky-number browser fixtures, this plan, AGENT_RULES and the exact Vercel review-branch exclusion.
 
-**Verification.** Integrated onto main 8309f67b after the ring-timeout merge. All 716 focused tests across 53 suites passed, including 45 mounted dialer cases and 22 timeout/redial cases. Chromium passed 12 scenarios at 390, 820 and 1440 px on the mounted dialer. Eight more browser checks exercised Dialer, Conversations and Full Contact View with the current SMS Edge handler and a disposable PostgreSQL/PostgREST instance. Three simulated provider acceptances produced the expected database receipts. Root TypeScript and the Vite production build passed. Changed-file lint reported zero errors.
+**Verification.** Integrated onto main 8309f67b after the ring-timeout merge. All 716 focused tests across 53 suites passed, including 45 mounted dialer cases and 22 timeout/redial cases. Chromium passed 12 scenarios at 390, 820 and 1440 px on the mounted dialer. Eight more browser checks exercised Dialer, Conversations and Full Contact View with the current SMS Edge handler and a disposable PostgreSQL/PostgREST instance. Three simulated provider acceptances produced the expected database receipts. Root TypeScript and the Vite production build passed. Changed-file lint reported zero errors. The explicit application TypeScript comparison matched all 73 diagnostics on the PR base with zero additions or removals.
 
-**Release.** Frontend only. No migration or Edge deployment. No production data or real communications used during verification. Publish as a draft for review. Merge and production deployment remain pending.
+**Release.** Frontend only. No migration or Edge deployment. No production data or real communications used during verification. Draft PR #551 is available for review. Merge and production deployment remain pending.
 
 ## December 3, 2026 — Repair redial after a dialer ring timeout
 
