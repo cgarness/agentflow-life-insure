@@ -1,3 +1,13 @@
+## December 3, 2026 — Align the Power Dialer From number with Full Contact View
+
+**Review candidate.** The conversation header now uses the shared From selector with the agency's saved city/number labels. The lead details show the permanent Assigned Number, including separate Calls and Texts when needed. The SMS composer uses the same visit's sender intent. An unassigned lead starts on AI Local Presence when the verified campaign enables it or Campaign rotation when disabled. An explicit choice on an unassigned lead takes one visit with no confirmation. The next membership starts fresh. Existing assignments, one-time actions, personal-number permissions, SMS readiness, queue locks and campaign group limits remain enforced. The dialer waits for the current operator's campaign list to verify before acting on settings shown from cache.
+
+**Files.** Updated the Power Dialer page, LeadCard, ConversationHistory, DialerSmsComposer, shared contact controls and change dialog, From/affinity/session hooks, the narrow provider routing interface and campaign pool resolver. Updated the matching Reports V2 provider digest, mounted dialer, hook, provider and timeout regressions, native sticky-number browser fixtures, this plan, AGENT_RULES and the exact Vercel review-branch exclusion.
+
+**Verification.** Integrated onto main 8309f67b after the ring-timeout merge. All 716 focused tests across 53 suites passed, including 45 mounted dialer cases and 22 timeout/redial cases. Chromium passed 12 scenarios at 390, 820 and 1440 px on the mounted dialer. Eight more browser checks exercised Dialer, Conversations and Full Contact View with the current SMS Edge handler and a disposable PostgreSQL/PostgREST instance. Three simulated provider acceptances produced the expected database receipts. Root TypeScript and the Vite production build passed. Changed-file lint reported zero errors.
+
+**Release.** Frontend only. No migration or Edge deployment. No production data or real communications used during verification. Publish as a draft for review. Merge and production deployment remain pending.
+
 ## December 3, 2026 — Repair redial after a dialer ring timeout
 
 Chris reported that Auto Dial was off, the same lead remained visible after timeout, and Call was disabled. A mounted reproduction showed that a deferred No Answer callback could run after Save Only had already committed a different outcome. The server correctly refused the overwrite, but the browser selected the failed automatic outcome and blocked redial. Both empty-note and saved-note cases failed before the completed-receipt guard. The reported production browser session was not captured; recent read-only logs are consistent with that sequence but do not identify the exact failed call.

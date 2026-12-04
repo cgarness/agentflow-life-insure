@@ -26,6 +26,7 @@ const toastErrors = vi.hoisted(() => [] as string[]);
 const routingFixture = vi.hoisted(() => ({
   numbers: [] as Array<Record<string, unknown>>,
   groupMembers: [] as string[],
+  pendingMembers: null as Promise<string[]> | null,
   localPresenceEnabled: true,
   states: new Map<string, string>(),
 }));
@@ -88,7 +89,10 @@ vi.mock("@/integrations/supabase/client", () => {
       then(resolve: (v: unknown) => unknown) {
         let data: Record<string, unknown>[] = [];
         if (table === "phone_numbers") data = routingFixture.numbers.filter(row => !numberIds || numberIds.includes(row.id));
-        if (table === "number_group_members") data = routingFixture.groupMembers.map(id => ({ phone_number_id: id }));
+        if (table === "number_group_members") {
+          return (routingFixture.pendingMembers ?? Promise.resolve(routingFixture.groupMembers))
+            .then(ids => resolve({ data: ids.map(id => ({ phone_number_id: id })), error: null }));
+        }
         return Promise.resolve({ data, error: null }).then(resolve);
       },
     };
@@ -222,6 +226,7 @@ const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 beforeEach(() => {
   routingFixture.numbers = [{ phone_number: "+15550001111", status: "active", assignment_type: "agency", is_default: true }];
   routingFixture.groupMembers = [];
+  routingFixture.pendingMembers = null;
   routingFixture.localPresenceEnabled = true;
   routingFixture.states.clear();
   toastErrors.length = 0;
@@ -312,6 +317,76 @@ describe("Full Contact View local caller selection", () => {
     routingFixture.groupMembers = [];
     await act(async () => { result.current.voice.setCallerIdCampaignGroupId("empty"); });
     expect(await resolve()).toBe("");
+  });
+
+  it.each([true, false])("uses the campaign's local-presence setting (%s) without reusing a global manual choice", async enabled => {
+    routingFixture.numbers = [local, fallback];
+    routingFixture.localPresenceEnabled = !enabled;
+    const result = mountRouting();
+    act(() => result.current.voice.setSelectedCallerNumber(fallback.phone_number));
+    const resolve = () => result.current.routing.resolveContactLocalCaller(
+      "+12135550999", [local.phone_number, fallback.phone_number], { groupId: null, localPresenceEnabled: enabled },
+    );
+    await waitFor(async () => expect(await resolve()).toBe(enabled ? local.phone_number : fallback.phone_number));
+    expect(result.current.voice.selectedCallerNumber).toBe(fallback.phone_number);
+    expect(outbound.authorizations).toEqual([]);
+    act(() => result.current.voice.setSelectedCallerNumber(""));
+  });
+
+  it("requires current group membership for agency lines and preserves manual eligibility for an established capped line and own personal", async () => {
+    const capped = agency("capped", "+12135550102", { daily_call_count: 1, daily_call_limit: 1 });
+    const personal = agency("personal", "+12135550103", { assignment_type: "personal", assigned_to: USER });
+    const foreignPersonal = agency("another-agent", "+12135550104", { assignment_type: "personal", assigned_to: ROW });
+    routingFixture.numbers = [local, fallback, capped, personal, foreignPersonal];
+    const campaign = { groupId: "campaign-group", localPresenceEnabled: true };
+    const result = mountRouting();
+    const role = (row: typeof local) => result.current.routing.getContactCallerRole(row.id, row.phone_number, campaign);
+    const resolve = (ready: string[]) => result.current.routing.resolveContactLocalCaller("+12135550999", ready, campaign);
+    await waitFor(() => expect(result.current.routing.getContactCallerRole(local.id, local.phone_number)).toBe("agency"));
+    expect(role(local)).toBeNull();
+    expect(await resolve([local.phone_number])).toBe("");
+    let finishGroup!: (ids: string[]) => void;
+    routingFixture.pendingMembers = new Promise(resolve => { finishGroup = resolve; });
+    await act(async () => result.current.voice.setCallerIdCampaignGroupId(campaign.groupId));
+    expect(role(local)).toBeNull();
+    expect(await resolve([local.phone_number])).toBe("");
+    await act(async () => finishGroup([local.id, capped.id]));
+    expect(role(local)).toBe("agency");
+    expect(role(capped)).toBe("agency");
+    expect(role(fallback)).toBeNull();
+    expect(role(personal)).toBe("personal");
+    expect(role(foreignPersonal)).toBeNull();
+    expect(await resolve([capped.phone_number, personal.phone_number, fallback.phone_number])).toBe("");
+    expect(await resolve([local.phone_number, fallback.phone_number])).toBe(local.phone_number);
+    expect(await result.current.routing.resolveContactLocalCaller("+12135550999", [local.phone_number], {
+      groupId: null, localPresenceEnabled: true,
+    })).toBe("");
+  });
+
+  it("drops previous agency membership while the current agency reloads the same group", async () => {
+    const other = agency("new-number", local.phone_number, { organization_id: ORG2 });
+    const campaign = { groupId: "group", localPresenceEnabled: true };
+    routingFixture.numbers = [local];
+    routingFixture.groupMembers = [local.id];
+    const { result, rerender } = renderHook(() => ({
+      routing: React.useContext(ContactCallerRoutingContext)!,
+      voice: useTwilio(),
+    }), { wrapper: TwilioProvider });
+    const resolve = () => result.current.routing.resolveContactLocalCaller(local.phone_number, [local.phone_number], campaign);
+    await act(async () => result.current.voice.setCallerIdCampaignGroupId(campaign.groupId));
+    await waitFor(async () => expect(await resolve()).toBe(local.phone_number));
+    let finishGroup!: (ids: string[]) => void;
+    routingFixture.pendingMembers = new Promise(resolveMembers => { finishGroup = resolveMembers; });
+    routingFixture.numbers = [other];
+    authState.real = profileRow(ORG2);
+    rerender();
+    await waitFor(() => expect(result.current.routing.getContactCallerRole(other.id, other.phone_number)).toBe("agency"));
+    expect(result.current.routing.getContactCallerRole(other.id, other.phone_number, campaign)).toBeNull();
+    expect(result.current.routing.getContactCallerRole(local.id, local.phone_number, campaign)).toBeNull();
+    expect(await resolve()).toBe("");
+    await act(async () => finishGroup([other.id]));
+    expect(result.current.routing.getContactCallerRole(other.id, other.phone_number, campaign)).toBe("agency");
+    expect(await resolve()).toBe(other.phone_number);
   });
 });
 

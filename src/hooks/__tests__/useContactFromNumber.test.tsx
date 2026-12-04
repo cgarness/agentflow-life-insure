@@ -72,6 +72,128 @@ describe("contact FROM action ownership and readiness", () => {
     expect(api.change).not.toHaveBeenCalled();
   });
 
+  it("uses campaign rotation when geography is off and resets choices when another membership opens the same master", async () => {
+    const campaign = { groupId: "campaign-group", localPresenceEnabled: false };
+    const { wrapper, value } = routed();
+    const input = { ...props(unassigned), campaign, visitKey: "first-membership" };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { wrapper, initialProps: input });
+    await waitFor(() => expect(result.current.canCall).toBe(true));
+    expect(result.current.automaticLabel).toBe("Campaign rotation");
+    expect(value.resolveContactLocalCaller).toHaveBeenCalledWith(input.phone, [first.number, alternate.number], campaign);
+    act(() => result.current.select(first.id!));
+    const chosen = result.current.captureCallSelection();
+    expect(chosen).toMatchObject({ expectedCallerNumber: first.number });
+    rerender({ ...input, visitKey: "second-membership" });
+    expect(chosen?.isSelectionCurrent?.()).toBe(false);
+    await waitFor(() => expect(result.current.canCall).toBe(true));
+    expect(result.current.automatic).toBe(true);
+    expect(result.current.smsSelection).not.toHaveProperty("firstUse");
+    expect(api.change).not.toHaveBeenCalled();
+  });
+
+  it("preserves saved split SMS when the campaign blocks its voice line and permits an explicit qualified alternate", async () => {
+    const campaign = { groupId: "group", localPresenceEnabled: true };
+    const { wrapper } = routed({ getContactCallerRole: id => id === alternate.id ? "agency" : null });
+    const input = { ...props({ ...preview, sms: alternate, voice: { ...first, readiness: "group_conflict" } }), campaign };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { wrapper, initialProps: input });
+    await waitFor(() => expect(result.current.disabled).toBe(false));
+    expect(result.current.hasSplitAssignment).toBe(true);
+    expect(result.current.canText).toBe(true);
+    expect(result.current.smsSelection).toMatchObject({ expectedSenderId: alternate.id, overrideSenderId: null });
+    expect(result.current.captureCallSelection()).toBeNull();
+    expect(result.current.captureCampaignOneCall(first)).toBeNull();
+    const once = result.current.captureCampaignOneCall(alternate);
+    expect(once).toMatchObject({ oneCallNumberId: alternate.id, fromNumber: alternate.number });
+    expect(once?.isSelectionCurrent()).toBe(true);
+    rerender({ ...input, campaign: null });
+    expect(once?.isSelectionCurrent()).toBe(false);
+    expect(result.current.canText).toBe(false);
+  });
+
+  it("makes a one-text reply independent of both the selected voice line and the first-use SMS intent", async () => {
+    const campaign = { groupId: null, localPresenceEnabled: true };
+    const { wrapper } = routed();
+    const input = { ...props(unassigned), campaign };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { wrapper, initialProps: input });
+    await waitFor(() => expect(result.current.canCall).toBe(true));
+    act(() => result.current.select(alternate.id!));
+    const clear = vi.fn();
+    rerender({ ...input, model: { ...input.model, override: first, chooseOneText: clear } });
+    expect(result.current.smsSelection).toEqual({ senderPreference: first.number, overrideSenderId: first.id, expectedSenderId: first.id });
+    expect(result.current.captureCallSelection()?.fromNumber).toBe(alternate.number);
+    result.current.clearReplyOnce();
+    expect(clear).toHaveBeenCalledWith(null);
+  });
+
+  it("displays the legacy campaign default only after its off-mode preview, and blocks unknown campaign settings", async () => {
+    const data = { ...preview, sms_mode: "off" as const, voice_mode: "off" as const };
+    const input = { ...props(data), campaign: { groupId: null, localPresenceEnabled: true } };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { initialProps: input });
+    expect(result.current.campaignFallback).toBe(true);
+    expect(result.current.fallbackLabel).toBe("Existing caller selection");
+    expect(result.current.canCall).toBe(true);
+    rerender({ ...input, campaign: null });
+    expect(result.current.fallbackLabel).toBe("Checking numbers…");
+    expect(result.current.canCall).toBe(false);
+    expect(result.current.canText).toBe(false);
+    expect(api.options).not.toHaveBeenCalled();
+  });
+
+  it.each(["voice", "sms"] as const)("keeps the unguarded %s usable when the other channel needs review", async channel => {
+    const data = { ...preview, history: "needs_review" as const,
+      voice_mode: channel === "voice" ? "shadow" as const : "enforced" as const,
+      sms_mode: channel === "sms" ? "off" as const : "enforced" as const };
+    const input = { ...props(data), campaign: { groupId: null, localPresenceEnabled: true }, visitKey: "current" };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { initialProps: input });
+    await waitFor(() => expect(result.current.disabled).toBe(false));
+    if (channel === "voice") {
+      const captured = result.current.captureCallSelection();
+      expect(captured?.isSelectionCurrent?.()).toBe(true);
+      expect(captured?.fromNumber).toBeUndefined();
+      expect(result.current.canText).toBe(false);
+      await act(async () => rerender({ ...input, visitKey: "next" }));
+      expect(captured?.isSelectionCurrent?.()).toBe(false);
+    } else {
+      expect(result.current.canText).toBe(true);
+      expect(result.current.smsSelection).toEqual({ senderPreference: first.number, expectedSenderId: first.id, overrideSenderId: null });
+      expect(result.current.captureCallSelection()).toBeNull();
+    }
+  });
+
+  it("allows a verified first campaign call when SMS is in guard-only recovery", async () => {
+    const { wrapper, value } = routed();
+    const campaign = { groupId: "group", localPresenceEnabled: true };
+    const guardedText = { ...unassigned, sms_mode: "guard_only" as const,
+      sms: { ...unassigned.sms, id: null, number: null, readiness: "unavailable" } };
+    const input = { ...props(guardedText), campaign };
+    const { result, rerender } = renderHook((value: Props) => useContactFromNumber(value), { wrapper, initialProps: input });
+    await waitFor(() => expect(result.current.canCall).toBe(true));
+    expect(value.resolveContactLocalCaller).toHaveBeenCalledWith(input.phone, [first.number, alternate.number], campaign);
+    expect(result.current.voiceOnlyAutomatic).toBe(true);
+    expect(result.current.automatic).toBe(false);
+    expect(result.current.unassigned).toBe(false);
+    expect(result.current.canText).toBe(false);
+    const capture = result.current.captureCallSelection();
+    expect(capture).toMatchObject({ fromNumber: alternate.number, expectedCallerNumber: alternate.number });
+    expect(capture).not.toHaveProperty("oneCallNumberId");
+    act(() => result.current.select(alternate.id!));
+    expect(result.current.pending?.sender.id).toBe(alternate.id);
+    await act(() => result.current.confirm(false));
+    expect(result.current.voiceOnlyDefault).toBe(true);
+    expect(result.current.temporary).toBe(true);
+    act(() => result.current.select(""));
+    await waitFor(() => expect(result.current.voiceOnlyAutomatic).toBe(true));
+    expect(result.current.canText).toBe(false);
+    rerender({ ...props({ ...guardedText, history: "needs_review" }), campaign });
+    expect(capture?.isSelectionCurrent?.()).toBe(false);
+    expect(result.current.canCall).toBe(false);
+    expect(result.current.canText).toBe(false);
+    rerender({ ...props({ ...guardedText, voice: { ...guardedText.voice, readiness: "group_conflict" } }), campaign });
+    expect(result.current.captureCallSelection()).toBeNull();
+    expect(result.current.canText).toBe(false);
+    expect(api.change).not.toHaveBeenCalled();
+  });
+
   it("keeps a captured local caller valid through an equivalent options refresh, and invalidates a replaced row", async () => {
     const { wrapper, value } = routed();
     const input = props(unassigned);

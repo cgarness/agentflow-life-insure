@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { ChangeNumberModal } from "./ChangeNumberModal";
+import { ChangeNumberModal, type DialerNumberManagement } from "./ChangeNumberModal";
+export type { DialerNumberManagement } from "./ChangeNumberModal";
 import { readinessLabels, type ContactNumberAffinity } from "@/lib/number-affinity";
 import { dispatchQuickCall } from "@/lib/quick-call";
 import { formatPhoneNumber } from "@/utils/phoneUtils";
-import { contactAssignment } from "@/lib/contact-from-number";
+import { contactAssignment, contactNumberRevision, hasUnassignedContactNumbers } from "@/lib/contact-from-number";
 import type { useContactNumberAffinity } from "@/hooks/useContactNumberAffinity";
 
 type Props = {
@@ -13,14 +14,17 @@ type Props = {
  name?: string;
  variant?: "composer" | "details";
  assignedPreview?: ContactNumberAffinity;
+ dialerManagement?: DialerNumberManagement;
 };
 const detailClass = "min-w-0 rounded-md border border-border/70 bg-muted/40 px-2.5 py-2 text-xs";
 const labelClass = "text-[10px] uppercase tracking-wide text-muted-foreground";
 
-function AssignedNumberDetails({data}: {data: ContactNumberAffinity}) {
+function AssignedNumberDetails({data, action, children}: {data: ContactNumberAffinity; action?: ReactNode; children?: ReactNode}) {
  const assignment=contactAssignment(data);
  return <div className={detailClass} role="group" aria-label="Contact numbers">
-  <p className={`${labelClass} mb-1`}>Assigned Number</p>
+  {action ? <div className="mb-1 flex items-center justify-between gap-2">
+   <p className={labelClass}>Assigned Number</p>{action}
+  </div> : <p className={`${labelClass} mb-1`}>Assigned Number</p>}
   {assignment.split ? <div className="space-y-0.5 text-sm">
    <p><span className="mr-2 text-xs text-muted-foreground">Calls</span><span className="font-semibold tabular-nums">{formatPhoneNumber(assignment.voice!.number!)}</span></p>
    <p><span className="mr-2 text-xs text-muted-foreground">Texts</span><span className="font-semibold tabular-nums">{formatPhoneNumber(assignment.sms!.number!)}</span></p>
@@ -29,10 +33,31 @@ function AssignedNumberDetails({data}: {data: ContactNumberAffinity}) {
   </p>}
   {assignment.pending&&<p className="mt-1 text-xs text-muted-foreground">Text pending</p>}
   {assignment.review&&assignment.number&&<p className="mt-1 text-xs text-muted-foreground">Review required</p>}
+  {children}
  </div>;
 }
 
-export function ContactNumberControl({model,phone,name,variant="composer",assignedPreview}: Props) {
+function DialerDetails({ model, data, management }: {
+ model: Props["model"]; data: ContactNumberAffinity; management: DialerNumberManagement;
+}) {
+ const [open, setOpen] = useState(false);
+ const trigger = useRef<HTMLButtonElement>(null);
+ const reply = model.data?.reply;
+ return <AssignedNumberDetails data={data} action={
+  <Button ref={trigger} size="sm" variant="ghost" className="h-7 px-2" onClick={() => setOpen(true)}>Manage</Button>
+ }>
+  {reply?.number && <p className="mt-1 text-xs text-muted-foreground">
+   Last reply received on {formatPhoneNumber(reply.number)}.{" "}
+   <Button variant="link" className="h-6 px-1 text-xs" disabled={!reply.id || reply.readiness !== "ready"} onClick={() => model.chooseOneText(reply)}>Reply once</Button>
+  </p>}
+  {open && <ChangeNumberModal open onOpenChange={setOpen} onClosed={() => trigger.current?.focus()}
+   contactId={model.contactId!} type={model.type!} generation={data.generation}
+   dialerManagement={management} onChanged={() => void model.refresh()}
+   onOnce={(kind, choice) => { if (kind === "one_text") model.chooseOneText(choice); }} />}
+ </AssignedNumberDetails>;
+}
+
+export function ContactNumberControl({model,phone,name,variant="composer",assignedPreview,dialerManagement}: Props) {
  const [open,setOpen]=useState(false);const trigger=useRef<HTMLButtonElement>(null);
  const details=variant==="details";
  if(model.readOnly||!model.contactId||!model.type)return null;
@@ -44,8 +69,17 @@ export function ContactNumberControl({model,phone,name,variant="composer",assign
   {details&&<p className={labelClass}>Assigned Number</p>}
   <div className="flex items-center gap-2 text-xs text-destructive">Numbers unavailable<Button size="sm" variant="ghost" onClick={()=>void model.refetch()}>Retry</Button></div>
  </div>;
- if(model.data.voice_mode==="off"&&model.data.sms_mode==="off")return null;
- if(details)return <AssignedNumberDetails data={assignedPreview??model.data} />;
+ if(model.data.voice_mode==="off"&&model.data.sms_mode==="off"){
+  return details && dialerManagement && hasUnassignedContactNumbers(model.data)
+   ? <AssignedNumberDetails data={model.data} />
+   : null;
+ }
+ if(details){
+  const data = assignedPreview ?? model.data;
+  return dialerManagement
+   ? <DialerDetails key={JSON.stringify([dialerManagement.visitKey, model.contactId, contactNumberRevision(data)])} model={model} data={data} management={dialerManagement} />
+   : <AssignedNumberDetails data={data} />;
+ }
  const sms=model.sender;const review=model.data.history==="needs_review"||model.data.sms.state==="needs_review";
  return <div className="rounded-md border border-border bg-muted/20 p-2 text-xs" role="group" aria-label="Contact numbers">
   <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span>Calls <strong>{model.data.voice.number??"Eligible rotation"}</strong></span><span>Texts <strong>{sms?.number??"Review required"}</strong>{model.override&&" · once"}</span>

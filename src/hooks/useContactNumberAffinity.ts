@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { previewContactNumbers, type ContactNumberAffinity, type ContactNumberType, type SenderChoice } from "@/lib/number-affinity";
 import { toE164Plus } from "@/utils/phoneUtils";
-export function useContactNumberAffinity(contactId?: string, type?: ContactNumberType, campaign?: string, phone?: string) {
+export function useContactNumberAffinity(contactId?: string, type?: ContactNumberType, campaign?: string, phone?: string, visitKey?: string) {
  const {user,profile,isImpersonating}=useAuth();const client=useQueryClient();
  const key=["contact-numbers",profile?.organization_id,user?.id,contactId,type,campaign,...(phone===undefined?[]:[toE164Plus(phone)])];
- const scope=key.join(":");const [oneText,setOneText]=useState<{scope:string;sender:SenderChoice}|null>(null);
+ const scope=JSON.stringify([key,visitKey]);const [oneText,setOneText]=useState<{scope:string;sender:SenderChoice}|null>(null);
  useEffect(()=>setOneText(null),[scope]);
  const query=useQuery({queryKey:key,queryFn:()=>previewContactNumbers(contactId!,type!,campaign),enabled:!!contactId&&!!type&&!!user?.id&&profile?.id===user.id&&!isImpersonating,staleTime:5000,refetchInterval:15000,retry:false});
  const override=oneText?.scope===scope?oneText.sender:null;

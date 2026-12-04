@@ -494,7 +494,8 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // If a campaign group has no eligible Agency number, the pool is left EMPTY and the call is
   // blocked at makeCall — we never silently fall back to the full org pool.
   const [callerIdCampaignGroupId, setCallerIdCampaignGroupId] = useState<string | null>(null);
-  const [loadedPool, setLoadedPool] = useState<{ org: string; group: string | null; rows: CallerIdPhoneRow[] } | null>(null);
+  type PoolRow = CallerIdPhoneRow & { id: string };
+  const [loadedPool, setLoadedPool] = useState<{ org: string; group: string | null; rows: PoolRow[] } | null>(null);
   const callerIdPool = useMemo(() => loadedPool?.org === organizationId && loadedPool?.group === callerIdCampaignGroupId
     ? loadedPool.rows : [], [loadedPool, organizationId, callerIdCampaignGroupId]);
 
@@ -504,7 +505,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
     let cancelled = false;
-    const setCallerIdPool = (rows: CallerIdPhoneRow[]) => {
+    const setCallerIdPool = (rows: PoolRow[]) => {
       if (!cancelled) setLoadedPool({ org: organizationId, group: callerIdCampaignGroupId, rows });
     };
 
@@ -609,28 +610,34 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [organizationId, profile?.id]);
 
   const contactCallerRouting = useMemo<ContactCallerRouting>(() => ({
-    getContactCallerRole(numberId, number) {
+    getContactCallerRole(numberId, number, campaign) {
       if (!organizationId || !authUserId) return null;
+      if (campaign && campaign.groupId !== callerIdCampaignGroupId) return null;
       const row = availableNumbers.find(n => n.organization_id === organizationId && n.id === numberId && n.phone_number === number);
       if (!row || !isManualCallerIdAllowed(row, authUserId)) return null;
+      if (campaign?.groupId && row.assignment_type === "agency" &&
+        !callerIdPool.some(member => member.id === numberId && member.phone_number === number)) return null;
       return row.assignment_type === "personal" || row.assignment_type === "agency" ? row.assignment_type : null;
     },
-    async resolveContactLocalCaller(phone, eligibleNumbers) {
-      if (!phone || !authUserId || !organizationId || localPresenceSetting?.org !== organizationId) return "";
+    async resolveContactLocalCaller(phone, eligibleNumbers, campaign) {
+      if (!phone || !authUserId || !organizationId || (campaign && campaign.groupId !== callerIdCampaignGroupId)) return "";
+      const localPresenceEnabled = campaign?.localPresenceEnabled ??
+        (localPresenceSetting?.org === organizationId ? localPresenceSetting.enabled : undefined);
+      if (localPresenceEnabled === undefined) return "";
       const ready = new Set(eligibleNumbers);
-      const poolNumbers = new Set(filterAutomaticCallerIdPool(callerIdPool).map(row => row.phone_number));
+      const poolNumbers = new Map(filterAutomaticCallerIdPool(callerIdPool).map(row => [row.id, row.phone_number]));
       // availableNumbers includes the operator's latest usage increment. The campaign pool
       // and the contact's channel readiness can each impose a tighter limit than that list.
       const phones = filterAutomaticCallerIdPool(availableNumbers.filter(row =>
         row.organization_id === organizationId && row.assignment_type === "agency" &&
-        ready.has(row.phone_number) && poolNumbers.has(row.phone_number)));
+        ready.has(row.phone_number) && poolNumbers.get(row.id) === row.phone_number));
       return selectOutboundCallerId({
-        destinationPhone: phone, contactId: null, phones, localPresenceEnabled: localPresenceSetting.enabled,
+        destinationPhone: phone, contactId: null, phones, localPresenceEnabled,
         defaultFallback: "", didLastUsedAt: didLastUsedAtRef.current, now: Date.now(),
         stickyMinDurationSec: CALLER_ID_STICKY_MIN_DURATION_SEC,
       }, { queryStickyCaller: async () => null, getStateByAreaCode });
     },
-  }), [organizationId, authUserId, availableNumbers, callerIdPool, localPresenceSetting]);
+  }), [organizationId, authUserId, availableNumbers, callerIdCampaignGroupId, callerIdPool, localPresenceSetting]);
 
   // R5: the divergent name-only resolver effect (resolve_inbound_caller_display_name) is removed
   // from the runtime path. Inbound identity now flows from the canonical webhook-written row via

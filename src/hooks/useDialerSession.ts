@@ -61,6 +61,7 @@ interface UseDialerSessionReturn {
   campaigns: AnyRecord[];
   setCampaigns: React.Dispatch<React.SetStateAction<AnyRecord[]>>;
   campaignsLoading: boolean;
+  campaignsVerified: boolean;
   campaignsViewAll: boolean;
   refetchCampaigns: (opts?: { silent?: boolean }) => Promise<void>;
   selectedCampaignId: string | null;
@@ -116,6 +117,8 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
   const [campaigns, setCampaigns] = useState<AnyRecord[]>([]);
   const [campaignsLoading, setCampaignsLoading] = useState(true);
   const hasLoadedCampaignsRef = useRef(false);
+  const [verifiedCampaignScope, setVerifiedCampaignScope] = useState<string | null>(null);
+  const campaignRead = useRef(0);
   const [sessionStats, setSessionStats] = useState<SessionStats>({
     calls_made: 0,
     contacted_calls: 0,
@@ -345,6 +348,7 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
   const refetchCampaigns = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!organizationId || !user?.id || permissionsLoading) return;
+      const request = ++campaignRead.current;
       const silent = opts?.silent && hasLoadedCampaignsRef.current;
       if (!silent) setCampaignsLoading(true);
       const { data, error } = await supabase
@@ -355,8 +359,9 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
         .eq("organization_id", organizationId)
         .eq("status", "Active")
         .order("name", { ascending: true });
-      if (identityRef.current !== identity) return;
+      if (identityRef.current !== identity || campaignRead.current !== request) return;
       if (error) {
+        setVerifiedCampaignScope(null);
         console.error("[Dialer] campaigns fetch:", error);
         if (!silent) {
           toast.error(
@@ -375,6 +380,7 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
         // for dialing. The database enforces the same rule in can_dial_campaign.
         const visible = userId ? filterCampaignsForDialing(data, userId) : [];
         setCampaigns(visible);
+        setVerifiedCampaignScope(identity);
         hasLoadedCampaignsRef.current = true;
         if (organizationId && userId) {
           writeCampaignsCache(organizationId, userId, visible);
@@ -387,6 +393,7 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
 
   useEffect(() => {
     hasLoadedCampaignsRef.current = false;
+    setVerifiedCampaignScope(null);
     // Hydrate from cache for an instant first paint, then revalidate silently
     // so the user never sees an empty/placeholder buffer on hard refresh.
     let hydrated = false;
@@ -409,6 +416,7 @@ export function useDialerSession(canLeaveCampaign?: () => boolean): UseDialerSes
     campaigns,
     setCampaigns,
     campaignsLoading,
+    campaignsVerified: verifiedCampaignScope === identity && !permissionsLoading,
     campaignsViewAll,
     refetchCampaigns,
     selectedCampaignId,
