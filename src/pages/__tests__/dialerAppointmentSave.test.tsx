@@ -25,6 +25,9 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { emailSupabaseApi } from "@/lib/supabase-email";
 import { formatInTimeZone } from "date-fns-tz";
+import { ContactCallerRoutingContext, type ContactCallerCampaign } from "@/contexts/ContactCallerRoutingContext";
+import type { ContactNumberAffinity } from "@/lib/number-affinity";
+import { pendingSmsStore } from "@/lib/sms-send/pendingSmsStore";
 
 const { ORG, USER, CAMP, CL, LEAD, CLIENT, STAGE } = vi.hoisted(() => ({
   ORG: "aaaaaaaa-0000-4000-8000-00000000000a",
@@ -59,12 +62,42 @@ const h = vi.hoisted(() => ({
   contactDnc: false,
   emailOptOut: false,
   campaignType: "Personal",
+  localPresence: true,
+  campaignGroupId: null as string | null,
+  campaignListPending: null as Promise<void> | null,
+  numberPreview: null as ContactNumberAffinity | null,
+  numberOptions: [] as Array<{ id: string; number: string; readiness: string; voice_readiness: string; provisional: boolean }>,
   fetchAppointments: vi.fn(async (_opts?: { silent?: boolean }) => {}),
   toast: Object.assign(vi.fn(), {
     error: vi.fn(), success: vi.fn(), loading: vi.fn(() => "tid"), dismiss: vi.fn(),
     info: vi.fn(), warning: vi.fn(), message: vi.fn(),
   }),
 }));
+
+const LINES = [
+  { id: "90000000-0000-4000-8000-000000000001", number: "+13035550148", label: "Denver, CO" },
+  { id: "90000000-0000-4000-8000-000000000002", number: "+16025550132", label: "Phoenix, AZ" },
+];
+const dialerInventory = LINES.map(line => ({
+  id: line.id, phone_number: line.number, friendly_name: line.label,
+  assignment_type: "agency", organization_id: ORG, active: true, status: "active",
+}));
+const campaignRouting = {
+  resolveContactLocalCaller: vi.fn(async (_phone: string, candidates: readonly string[], campaign?: ContactCallerCampaign) =>
+    campaign?.localPresenceEnabled ? candidates.find(number => number === LINES[1].number) ?? "" : candidates[0] ?? ""),
+  getContactCallerRole: (id: string, number: string) =>
+    LINES.some(line => line.id === id && line.number === number) ? "agency" as const : null,
+};
+function contactPreview(split = false): ContactNumberAffinity {
+  const sender = (line: typeof LINES[number]) => ({
+    id: line.id, number: line.number, readiness: "ready",
+    state: split ? "established" : "unassigned", provisional: !split, version: split ? 1 : 0,
+  });
+  return {
+    voice_mode: "enforced", sms_mode: "enforced", history: split ? "reconciled" : "new",
+    generation: 3, voice: sender(LINES[0]), sms: sender(LINES[split ? 1 : 0]),
+  };
+}
 
 const LEAD_ROW = {
   id: CL, lead_id: LEAD, campaign_id: CAMP, organization_id: ORG, first_name: "Jane", last_name: "Probe", phone: "+15125550123",
@@ -97,6 +130,9 @@ function makeBuilder(table: string) {
     if (table === "calls" && op !== "select" && h.failCallWrite) {
       return Promise.resolve({ data: null, error: { message: "boom:calls" } }).then(res, rej);
     }
+    if (table === "campaigns" && !single && op === "select" && h.campaignListPending) {
+      return h.campaignListPending.then(() => ({ data: h.tableData.campaigns, error: null })).then(res, rej);
+    }
     const rows = h.tableData[table] ?? [];
     const data = op === "select" ? (single ? rows[0] ?? null : rows) : null;
     return Promise.resolve({ data, error: null }).then(res, rej);
@@ -115,6 +151,8 @@ vi.mock("@/integrations/supabase/client", () => ({
       if (name === "get_contact_communication_channels") return Promise.resolve({
         data: { email: h.emailOptOut ? "email_opt_out" : null, sms: h.contactDnc ? "dnc" : null, call: h.contactDnc ? "dnc" : null }, error: null,
       });
+      if (name === "preview_contact_numbers") return Promise.resolve({data:h.numberPreview, error:null});
+      if (name === "contact_number_options") return Promise.resolve({data:h.numberOptions, error:null});
       if (name === "check_dialer_dnc") return Promise.resolve({data:{blocked:false,match:null},error:null});
       if (name === "save_disposition_with_booking") {
         if (h.advancePending) return h.advancePending;
@@ -151,7 +189,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     },
     functions: { invoke: async () => ({ data: null, error: null }) },
     auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
+      getSession: async () => ({ data: { session: { access_token: "fixture-token", user: { id: USER } } }, error: null }),
       getUser: async () => ({ data: { user: { id: USER } }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     },
@@ -169,7 +207,7 @@ const stable = vi.hoisted(() => {
   const org = { organizationId: profile.organization_id, loading: false };
   const twilio = {
     status: "ready", errorMessage: null, callState: "idle", callDuration: 0,
-    currentCall: null, availableNumbers: [], selectedCallerNumber: null,
+    currentCall: null, availableNumbers: [] as typeof dialerInventory, selectedCallerNumber: null as string | null,
     setSelectedCallerNumber: () => {}, makeCall: vi.fn(async ():Promise<string|null> => null), hangUp: () => {},
     lastCallDirection: null, hangUpOrphan: () => {}, dismissOrphanCall: () => {},
     orphanCall: null, initializeClient: async () => {}, destroyClient: () => {},
@@ -271,6 +309,11 @@ beforeEach(() => {
   h.writes = []; h.rpc = []; h.events = []; h.failAppointmentInsert = false; h.campaignType = "Personal";
   h.failAdvance = false; h.failRelease = false;
   h.queueRows=null; h.advancePending=null; h.sessionPending=null;
+  h.localPresence = true; h.campaignGroupId = null; h.campaignListPending = null; h.numberPreview = contactPreview();
+  h.numberOptions = LINES.map(({ id, number }) => ({ id, number, readiness: "ready", voice_readiness: "ready", provisional: true }));
+  stable.twilio.availableNumbers = dialerInventory;
+  stable.twilio.selectedCallerNumber = null;
+  campaignRouting.resolveContactLocalCaller.mockClear();
   stable.twilio.status="ready"; stable.twilio.makeCall.mockReset().mockResolvedValue(null);
   h.failAppointmentWhen = null; h.refreshMode = "resolve"; calendar.v = null;
   h.failCallWrite = false; h.emptyQueue = false; h.renewal = "owned";
@@ -284,7 +327,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function mountOnLead(campaignType: "Personal" | "Team" | "Open Pool" = "Personal", master?: Record<string, unknown> | null) {
   h.campaignType = campaignType;
   h.tableData = {
-    campaigns: [{ id: CAMP, name: "Mine", type: campaignType, status: "Active", user_id: USER, assigned_agent_ids: [USER], created_by: USER }],
+    campaigns: [{ id: CAMP, name: "Mine", type: campaignType, status: "Active", user_id: USER, assigned_agent_ids: [USER], created_by: USER, local_presence_enabled: h.localPresence, number_group_id: h.campaignGroupId }],
     // One converting lead stage (read by the conversion gate and the lead-status colour lookup).
     pipeline_stages: [{ id: STAGE, name: "Sold", color: "#22c55e", convert_to_client: true, pipeline_type: "lead", order: 1 }],
     ...(master === undefined ? {} : { campaign_leads: [{ ...LEAD_ROW, lead: master }] }),
@@ -292,7 +335,9 @@ async function mountOnLead(campaignType: "Personal" | "Team" | "Open Pool" = "Pe
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   render(
     <MemoryRouter initialEntries={[`/dialer?campaign=${CAMP}`]}>
-      <QueryClientProvider client={qc}><DialerPage /></QueryClientProvider>
+      <QueryClientProvider client={qc}>
+        <ContactCallerRoutingContext.Provider value={campaignRouting}><DialerPage /></ContactCallerRoutingContext.Provider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
   await screen.findByRole("button", { name: /^call back$/i }, { timeout: 8000 });
@@ -806,5 +851,177 @@ describe("P0 real Dialer page actions", () => {
     expect(screen.getByRole("button",{name:/^Call$/})).toBeDisabled();
     expect(screen.getByText(/Phone is connecting/)).toBeInTheDocument();
     expect(stable.twilio.makeCall).not.toHaveBeenCalled();
+  });
+});
+
+describe("Power Dialer From and saved numbers", () => {
+  const from = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "From number" });
+  const currentLabel = () => from().selectedOptions[0]?.textContent;
+
+  beforeEach(() => {
+    // The preceding lock-heartbeat tests replace intervals. Give the lead-card
+    // transition a fresh frame clock here so jsdom paints the second lead.
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+    // A valid browser-wide manual number must not preselect the campaign lead's header.
+    localStorage.setItem("voice_manual_caller_id", LINES[0].number);
+    stable.twilio.selectedCallerNumber = LINES[0].number;
+    pendingSmsStore.reset();
+    pendingSmsStore.bindAuthority({ realUserId: USER, organizationId: ORG, impersonating: false });
+  });
+  afterEach(() => { cleanup(); pendingSmsStore.reset(); vi.unstubAllGlobals(); });
+
+  async function expectHeader(label: RegExp) {
+    await waitFor(() => {
+      expect(from()).toBeEnabled();
+      expect(currentLabel()).toMatch(label);
+    });
+    // Verify placement relative to Conversation History and the removal of the old composer strip.
+    const header = screen.getByText("Conversation History").parentElement!.parentElement!;
+    expect(within(header).getByLabelText("From number")).toBe(from());
+    // The only remaining "Contact numbers" group is the saved assignment in lead details.
+    await waitFor(() => {
+      const assignment = screen.getByRole("group", { name: "Contact numbers" });
+      expect(within(assignment).getByText("Assigned Number")).toBeVisible();
+    });
+  }
+  async function expectCallFrom(number: string, contactId = LEAD, membershipId = CL) {
+    const call = screen.getByRole("button", { name: /^Call$/ });
+    await waitFor(() => expect(call).toBeEnabled());
+    fireEvent.click(call);
+    await waitFor(() => expect(stable.twilio.makeCall).toHaveBeenCalledWith(
+      LEAD_ROW.phone, number, expect.objectContaining({ contactId, campaignId: CAMP, campaignLeadId: membershipId }),
+    ));
+  }
+  async function sendTestText() {
+    const transport = vi.fn<typeof fetch>();
+    transport.mockResolvedValueOnce(new Response(JSON.stringify({ error: "fixture_rejection" }), { status: 400 }));
+    vi.stubGlobal("fetch", transport);
+    fireEvent.change(screen.getByLabelText("SMS message"), { target: { value: "Synthetic test message" } });
+    const send = screen.getByTitle("Send SMS");
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+    const [url, init] = transport.mock.calls[0];
+    expect(url).toMatch(/\/functions\/v1\/twilio-sms$/);
+    return JSON.parse(String(init?.body));
+  }
+
+  it("shows AI in the header; automatic voice and SMS independently resolve their eligible numbers", async () => {
+    await mountOnLead();
+    await expectHeader(/AI Local Presence/);
+    expect(screen.getByText("Not assigned")).toBeVisible();
+    expect(stable.twilio.makeCall).not.toHaveBeenCalled();
+    expect(h.rpc).toContainEqual({ name: "preview_contact_numbers", args: { p_contact: LEAD, p_type: "lead", p_campaign: CAMP } });
+    const sms = await sendTestText();
+    expect(sms).toMatchObject({ contact_id: LEAD, from: LINES[0].number, expected_sender_id: LINES[0].id });
+    expect(sms.first_use).toBeUndefined();
+    expect(sms.override_sender_id).toBeUndefined();
+    await expectCallFrom(LINES[1].number);
+  });
+  it("selects a named line without confirmation and sends that agency line as ordinary first use", async () => {
+    await mountOnLead();
+    await expectHeader(/AI Local Presence/);
+    const namedOption = within(from()).getByRole("option", { name: /Phoenix, AZ/i }) as HTMLOptionElement;
+    fireEvent.change(from(), { target: { value: namedOption.value } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Not assigned")).toBeVisible();
+    const sms = await sendTestText();
+    expect(sms).toMatchObject({ contact_id: LEAD, first_use: { sender_id: LINES[1].id, generation: 3, body: "Synthetic test message" } });
+    expect(sms.override_sender_id).toBeUndefined();
+    expect(h.rpc.some(req => req.name === "change_contact_number")).toBe(false);
+  });
+  it("uses the manual caller on one lead, then resets to AI when the next lead loads", async () => {
+    localStorage.setItem("voice_manual_caller_id", LINES[1].number);
+    stable.twilio.selectedCallerNumber = LINES[1].number;
+    const next = {
+      ...LEAD_ROW, id: "d0000000-0000-4000-8000-000000000002",
+      lead_id: "e0000000-0000-4000-8000-000000000002", first_name: "Second",
+    };
+    h.queueRows = [LEAD_ROW, next];
+    await mountOnLead();
+    await expectHeader(/AI Local Presence/);
+    fireEvent.change(from(), { target: { value: LINES[0].id } });
+    await expectCallFrom(LINES[0].number);
+    expect(localStorage.getItem("voice_manual_caller_id")).toBe(LINES[1].number);
+    fireEvent.click(screen.getByTitle("Next Lead"));
+    await screen.findByText("Second Probe");
+    await expectHeader(/AI Local Presence/);
+    await expectCallFrom(LINES[1].number, next.lead_id, next.id);
+    expect(localStorage.getItem("voice_manual_caller_id")).toBe(LINES[1].number);
+  });
+  it("shows separate saved numbers and actually uses the saved voice and SMS lines", async () => {
+    h.numberPreview = contactPreview(true);
+    await mountOnLead();
+    await expectHeader(/Saved numbers/i);
+    const detail = screen.getByRole("group", { name: "Contact numbers" });
+    expect(within(detail).getByText("Calls").parentElement).toHaveTextContent(/303.*555.*0148/);
+    expect(within(detail).getByText("Texts").parentElement).toHaveTextContent(/602.*555.*0132/);
+    const sms = await sendTestText();
+    expect(sms).toMatchObject({ contact_id: LEAD, from: LINES[1].number, expected_sender_id: LINES[1].id });
+    expect(sms.override_sender_id).toBeUndefined();
+    await expectCallFrom(LINES[0].number);
+  });
+  it("cancels a pending call if the agent changes From during preflight", async () => {
+    let authorize!: (value: unknown) => void;
+    h.sessionPending = new Promise(resolve => { authorize = resolve; });
+    await mountOnLead();
+    await expectHeader(/AI Local Presence/);
+    const call = screen.getByRole("button", { name: /^Call$/ });
+    await waitFor(() => expect(call).toBeEnabled());
+    fireEvent.click(call);
+    await waitFor(() => expect(h.rpc.some(req => req.name === "start_dialer_session")).toBe(true));
+    fireEvent.change(from(), { target: { value: LINES[0].id } });
+    expect(from()).toHaveValue(LINES[0].id);
+    await act(async () => authorize({ data: { id:"session", campaign_id: CAMP, started_at: new Date().toISOString() }, error: null }));
+    await waitFor(() => expect(call).toBeEnabled());
+    expect(stable.twilio.makeCall).not.toHaveBeenCalled();
+    expect(h.writes.some(write => write.table === "calls")).toBe(false);
+  });
+  it("blocks both actions when the current lead's number preview fails", async () => {
+    h.numberPreview = null;
+    await mountOnLead();
+    await waitFor(() => expect(h.rpc.some(req => req.name === "preview_contact_numbers")).toBe(true));
+    fireEvent.change(screen.getByLabelText("SMS message"), { target: { value: "Should stay unsent" } });
+    expect(from()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Call$/ })).toBeDisabled();
+    expect(screen.getByTitle("Send SMS")).toBeDisabled();
+    expect(stable.twilio.makeCall).not.toHaveBeenCalled();
+  });
+  it("waits for the live dialable campaign list before using cached calling or texting settings", async () => {
+    const cacheKey = `af:dialer:campaigns:v1:${ORG}:${USER}`;
+    localStorage.setItem(cacheKey, JSON.stringify([{
+      id: CAMP, name: "Mine", type: "Personal", status: "Active", user_id: USER,
+      assigned_agent_ids: [USER], created_by: USER, local_presence_enabled: true, number_group_id: null,
+    }]));
+    h.localPresence = false;
+    h.campaignGroupId = "a5555555-0000-4000-8000-000000000005";
+    let finishCampaignRead!: () => void;
+    h.campaignListPending = new Promise(resolve => { finishCampaignRead = resolve; });
+    await mountOnLead();
+    await waitFor(() => expect(h.rpc.some(req => req.name === "preview_contact_numbers")).toBe(true));
+    fireEvent.change(screen.getByLabelText("SMS message"), { target: { value: "Synthetic draft" } });
+    expect(from()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Call$/ })).toBeDisabled();
+    expect(screen.getByTitle("Send SMS")).toBeDisabled();
+    expect(campaignRouting.resolveContactLocalCaller).not.toHaveBeenCalled();
+
+    await act(async () => { finishCampaignRead(); });
+    await expectHeader(/Campaign rotation/i);
+    expect(screen.getByTitle("Send SMS")).toBeEnabled();
+    await expectCallFrom(LINES[0].number);
+    expect(campaignRouting.resolveContactLocalCaller).toHaveBeenCalledWith(LEAD_ROW.phone, expect.any(Array),
+      { groupId: h.campaignGroupId, localPresenceEnabled: false });
+  });
+  it("honors campaign rotation when Local Presence is off, including with a browser-wide manual number", async () => {
+    h.localPresence = false;
+    localStorage.setItem("voice_manual_caller_id", LINES[1].number);
+    stable.twilio.selectedCallerNumber = LINES[1].number;
+    await mountOnLead();
+    await expectHeader(/Campaign rotation/i);
+    expect(within(from()).queryByRole("option", { name: "AI Local Presence" })).toBeNull();
+    await expectCallFrom(LINES[0].number);
+    expect(campaignRouting.resolveContactLocalCaller).toHaveBeenCalledWith(LEAD_ROW.phone, expect.any(Array),
+      expect.objectContaining({ localPresenceEnabled: false }));
   });
 });

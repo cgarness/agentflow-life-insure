@@ -1,3 +1,9 @@
+import { ContactFromNumberControl } from "@/components/contacts/ContactFromNumberControl";
+import { ContactNumberControl } from "@/components/contacts/ContactNumberControl";
+import { useContactFromNumber } from "@/hooks/useContactFromNumber";
+import { useContactNumberAffinity } from "@/hooks/useContactNumberAffinity";
+import { filterManualCallerIdOptions } from "@/lib/caller-id-selection";
+import { type ContactNumberOption, readinessLabels } from "@/lib/number-affinity";
 import { DialerSmsComposer } from "@/components/dialer/DialerSmsComposer";
 import { bookingTimes } from "@/lib/appointmentPersistence";
 import { useDispositionPersistence } from "@/hooks/useDispositionPersistence";
@@ -440,7 +446,7 @@ export default function DialerPage() {
   const [fetchingFromUrl, setFetchingFromUrl] = useState(false);
   const navigationGuardRef = useRef<() => string | null>(() => null);
   const {
-    campaigns, setCampaigns, campaignsLoading, campaignsViewAll, refetchCampaigns,
+    campaigns, setCampaigns, campaignsLoading, campaignsVerified, campaignsViewAll, refetchCampaigns,
     selectedCampaignId, setSelectedCampaignId, selectedCampaign,
     sessionStats, setSessionStats,
     activeSessionId, activeSessionCampaignId, sessionStartedAt, sessionElapsedDisplay, setBaseSessionSeconds,
@@ -541,8 +547,6 @@ export default function DialerPage() {
     callDuration: twilioCallDuration,
     currentCall: twilioCurrentCall,
     availableNumbers,
-    selectedCallerNumber,
-    setSelectedCallerNumber,
     makeCall: twilioMakeCall,
     hangUp: twilioHangUp,
     lastCallDirection,
@@ -556,7 +560,6 @@ export default function DialerPage() {
   } = useTwilio();
   const twilioHangUpRef = useRef(twilioHangUp);
   twilioHangUpRef.current = twilioHangUp;
-  const [displayedFromNumber, setDisplayedFromNumber] = useState<string>("");
 
   const [selectedDisp, setSelectedDisp] = useState<Disposition | null>(null);
   const [currentCallId, setCurrentCallId] = useState<string | null>(null);
@@ -1032,6 +1035,27 @@ export default function DialerPage() {
     role: (profile?.role as string | undefined) ?? null,
     isSuperAdmin: profile?.is_super_admin === true,
   });
+  const masterLeadId: string | undefined = currentLead?.lead_id || undefined;
+  const numberVisit = JSON.stringify([navigationScope, currentLead?.id]);
+  const campaignGroupId: string | null = selectedCampaign?.number_group_id ?? null;
+  const campaignRouting = campaignsVerified && selectedCampaign && selectedCampaign.id === selectedCampaignId
+    ? { groupId: campaignGroupId, localPresenceEnabled: selectedCampaign.local_presence_enabled !== false }
+    : null;
+  const canAssignNumber = !!masterLeadId && (lockMode ? canEditTeamOpen
+    : !permissionsLoading && !isImpersonating && hasContactsPermission("contacts.leads.edit"));
+  const contactNumbers = useContactNumberAffinity(masterLeadId, "lead", selectedCampaignId ?? undefined, currentLead?.phone, numberVisit);
+  const contactFrom = useContactFromNumber({
+    model: contactNumbers, phone: currentLead?.phone, canAssign: canAssignNumber,
+    legacyNumber: "", campaign: campaignRouting, visitKey: numberVisit,
+  });
+  const numberLabels = useMemo(() => filterManualCallerIdOptions(availableNumbers, user?.id ?? null)
+    .filter(row => row.organization_id === organizationId)
+    .map(row => {
+      const phone = formatPhoneNumber(row.phone_number);
+      const name = row.friendly_name?.trim();
+      return { agencyNumberId: row.id, number: row.phone_number, label: name ? `${name} - ${phone}` : phone };
+    }), [availableNumbers, organizationId, user?.id]);
+
   const handleTeamOpenSaved = useCallback(
     ({ context, campaignLeadId, master, snapshot }: TeamOpenSaved) => {
       // Explicit ids + the visit the save belonged to (never parsed from a composite key).
@@ -1544,21 +1568,7 @@ export default function DialerPage() {
     staleTime: 1000 * 60 * 60,
   });
 
-  // Late caller-ID previews must not label the next lead with the previous lead's number.
-  useEffect(() => {
-    let cancelled = false;
-    const resolve = async () => {
-      try {
-        const smartId = await getSmartCallerId(currentLead?.phone || "", currentLead?.lead_id || currentLead?.id || "", { localPresenceEnabled, contactType: "lead" });
-        if (!cancelled) setDisplayedFromNumber(smartId);
-      } catch { if (!cancelled) setDisplayedFromNumber(""); }
-    };
-    void resolve();
-    return () => { cancelled = true; };
-  }, [currentLead, selectedCallerNumber, getSmartCallerId, localPresenceEnabled]);
 
-  // ── Owned phone numbers (removed local fetching, now using TwilioContext) ──
-  const lastUsedCallerId = useRef<string>("");
 
   /* --- effects for syncing query data to state if needed --- */
   // Note: We prefer using the data from useQuery directly, but some effects or
@@ -1836,13 +1846,11 @@ export default function DialerPage() {
 
   // Scope the outbound caller-ID pool to this campaign's Number Group (Phase 2g).
   useEffect(() => {
-    const groupId =
-      (selectedCampaign as { number_group_id?: string | null } | undefined)?.number_group_id ?? null;
-    setCallerIdCampaignGroupId(groupId);
+    setCallerIdCampaignGroupId(campaignGroupId);
     return () => {
       setCallerIdCampaignGroupId(null);
     };
-  }, [selectedCampaign, setCallerIdCampaignGroupId]);
+  }, [campaignGroupId, setCallerIdCampaignGroupId]);
 
   // Load more leads when we get close to the end of the queue (Personal only)
   useEffect(() => {
@@ -2392,30 +2400,29 @@ export default function DialerPage() {
     return startServerSession(selectedCampaignId);
   }, [selectedCampaignId, startServerSession]);
 
-  const proceedWithCall = useCallback(async (leadPhone: string, callerNumber: string, contactId?: string, ownsAttempt = captureVisit()) => {
-    if (!ownsAttempt() || !(await ensureCampaignSession()) || !ownsAttempt()) return false;
+  type DialerFromSelection = NonNullable<ReturnType<typeof contactFrom.captureCallSelection>>;
+  const initiateCall = async (leadPhone: string, contactId: string, selection: DialerFromSelection, ownsVisit: () => boolean) => {
+    const isAttemptCurrent = () => ownsVisit() && selection.isSelectionCurrent?.() !== false;
+    if (!user?.id || !campaignRouting || !isAttemptCurrent()) return false;
+    const callerNumber = selection.fromNumber || await getSmartCallerId(leadPhone, contactId, {
+      localPresenceEnabled: campaignRouting.localPresenceEnabled, contactType: "lead",
+    });
+    if (!isAttemptCurrent() || !(await ensureCampaignSession()) || !isAttemptCurrent()) return false;
+    if (!callerNumber) throw new Error("No eligible outbound caller ID is available for this campaign.");
     lastDialCampaignLeadIdRef.current = currentLead?.id ?? null;
-    lastUsedCallerId.current = callerNumber;
     const opts: MakeCallOptions = {
-      contactId: contactId || null, contactType: "lead", campaignId: selectedCampaignId || null,
+      contactId: contactId || null, contactType: "lead", campaignId: selectedCampaignId,
       campaignLeadId: currentLead?.id || null,
-      contactName: `${currentLead?.first_name || ''} ${currentLead?.last_name || ''}`.trim() || null,
-      contactPhone: leadPhone, isAttemptCurrent: ownsAttempt,
+      contactName: [currentLead?.first_name, currentLead?.last_name].filter(Boolean).join(" ") || null,
+      contactPhone: leadPhone, isAttemptCurrent,
+      expectedCallerNumber: selection.expectedCallerNumber, oneCallNumberId: selection.oneCallNumberId,
     };
-    const callId = await twilioMakeCall(leadPhone, callerNumber || undefined, opts);
-    if (!ownsAttempt()) return false;
+    const callId = await twilioMakeCall(leadPhone, callerNumber, opts);
+    if (!ownsVisit()) return false;
     if (!callId) { setIsPaused(true); return false; }
     setCurrentCallId(callId);
     return true;
-  }, [twilioMakeCall, selectedCampaignId, currentLead, ensureCampaignSession, captureVisit]);
-
-  const initiateCall = useCallback(async (leadPhone: string, contactId: string, ownsAttempt = captureVisit()) => {
-    if (!user?.id) throw new Error("Sign in again before calling.");
-    const smartCallerId = await getSmartCallerId(leadPhone, contactId, { localPresenceEnabled, contactType: "lead" });
-    if (!ownsAttempt()) return false;
-    if (!smartCallerId) throw new Error("No eligible outbound caller ID is available for this campaign.");
-    return proceedWithCall(leadPhone, smartCallerId, contactId, ownsAttempt);
-  }, [getSmartCallerId, user?.id, proceedWithCall, localPresenceEnabled, captureVisit]);
+  };
 
   const handleSelectCampaign = useCallback(
     async (campaignId: string) => {
@@ -2465,7 +2472,11 @@ export default function DialerPage() {
     setSelectedCampaignId,
   ]);
 
-  const callGateInput = (intent: DialIntent) => ({
+  const fromBlock = !campaignRouting ? "Checking campaign phone settings…" : !masterLeadId || contactFrom.canCall ? null
+    : contactFrom.error || (contactFrom.pending ? "Confirm the From number before calling."
+      : contactFrom.disabled || contactFrom.readiness.call === "checking" ? "Checking the calling number…"
+      : readinessLabels[contactFrom.readiness.call] || "Review the From number before calling.");
+  const callGateInput = (intent: DialIntent, explicitOnce = false) => ({
     intent, callState: twilioCallState, dispositionSavePending: dispositionSaveRef.current,
     pendingAdvanceForCurrentLead: pendingAdvanceRef.current === currentLead?.id,
     hasCurrentCall: !!currentCallId, showWrapUp,
@@ -2475,17 +2486,35 @@ export default function DialerPage() {
       ? "This lead is no longer eligible in the campaign queue."
       : lockMode && confirmedLockLeadId !== currentLead?.id
       ? "Lead lock is not confirmed. Refresh the queue before calling."
-      : currentLead?.lead_id ? contactChannels.call : null,
+      : (masterLeadId && contactChannels.call) || (explicitOnce ? null : fromBlock),
     busy: isBusy() || loadingLeads, readinessError: twilioErrorMessage,
   });
   const callBlockedReason = callBlockReason(callGateInput("manual"));
-  const handleCall = async (intent: DialIntent = "manual") => {
-    const gate = callGateInput(intent);
+  const handleCall = async (intent: DialIntent = "manual", oneCallChoice?: ContactNumberOption) => {
+    const gate = callGateInput(intent, !!oneCallChoice);
     const blocked = callBlockReason(gate);
-    if (blocked) { if (intent === "manual") toast.error(blocked); return; }
-    if (getSelection().selectedId !== currentLead?.id) return;
+    if (blocked) {
+      if (oneCallChoice) throw new Error(blocked);
+      if (intent === "manual") toast.error(blocked);
+      return;
+    }
+    if (getSelection().selectedId !== currentLead?.id) {
+      if (oneCallChoice) throw new Error("The selected lead changed. Review the new lead before calling.");
+      return;
+    }
+    const selection = oneCallChoice ? contactFrom.captureCampaignOneCall(oneCallChoice)
+      : masterLeadId ? contactFrom.captureCallSelection() : {};
+    if (!selection) {
+      const message = "Review the From number before calling.";
+      if (oneCallChoice) throw new Error(message);
+      if (intent === "manual") toast.error(message);
+      return;
+    }
     const transition = beginTransition();
-    if (!transition) return;
+    if (!transition) {
+      if (oneCallChoice) throw new Error("Please wait for the current action to finish.");
+      return;
+    }
     const ownsAttempt = () => transition.isCurrent()
       && (!lockMode || confirmedLockLeadIdRef.current === currentLead?.id);
     const dialDecision = resolveManualDialDecision(gate);
@@ -2525,10 +2554,14 @@ export default function DialerPage() {
       },
       dispatch: () => {
         const contactId = currentLead.lead_id || currentLead.id || "";
-        return initiateCall(currentLead.phone, contactId, ownsAttempt);
+        return initiateCall(currentLead.phone, contactId, selection, ownsAttempt);
       },
     });
 
+    if (oneCallChoice && outcome !== "dispatched") {
+      throw new Error(outcome === "dnc-blocked" ? "The agency Do Not Call list blocked this call."
+        : "The call did not start. Review the lead and its calling number.");
+    }
     if (outcome === "dispatched" && dialDecision === "redial") {
       // The new Voice.js dialing transition clears any deferred No Answer timer
       // from the previous attempt. Only the newest attempt owns wrap-up/disposition.
@@ -3302,7 +3335,7 @@ export default function DialerPage() {
 
   // ── Two-Lane State Machine Hook ──
   const { machineState, autoDialCountdownActive, cancelAutoDialCountdown } = useDialerStateMachine({
-    isAutoDialEnabled: settingsLoadedScope === navigationScope && autoDialEnabled && !isPaused,
+    isAutoDialEnabled: settingsLoadedScope === navigationScope && autoDialEnabled && !isPaused && !fromBlock,
     twilioCallState,
     twilioStatus,
     currentLead,
@@ -4203,7 +4236,7 @@ export default function DialerPage() {
       )}
       <div className="flex flex-col h-full overflow-hidden bg-background text-foreground">
       {/* ── TOP CONTROL BAR ── */}
-      <div className="flex items-center border-b px-4 py-1 gap-4">
+      <div className="flex shrink-0 items-center overflow-x-auto border-b px-4 py-1 gap-4">
         {/* LEFT */}
         <button
           onClick={() => void handleEndDialerSession()}
@@ -4293,9 +4326,9 @@ export default function DialerPage() {
           )}
         </div>
       ) : (
-        <div className="flex flex-1 overflow-hidden p-3 gap-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden max-lg:[&>*]:w-full max-lg:[&>*]:shrink-0">
             {/* ── NEW LEFT COLUMN (Contact Info) ── */}
-            <div className="w-[340px] xl:w-[380px] 2xl:w-[420px] shrink-0 flex flex-col overflow-hidden">
+            <div className="flex w-full shrink-0 flex-col overflow-hidden lg:w-[340px] xl:w-[380px] 2xl:w-[420px]">
           <div className="bg-card border rounded-xl flex flex-col overflow-hidden h-full">
             {/* Header section — shrink-0 */}
             <div className="p-3 border-b flex flex-col gap-2 bg-card shrink-0">
@@ -4433,6 +4466,12 @@ export default function DialerPage() {
               isAdvancing={isAdvancing}
               fieldDescriptors={dialerLeadFieldDescriptors}
               agents={agentRoster}
+              assignedNumberDetails={masterLeadId && (
+                <ContactNumberControl key={numberVisit} variant="details" model={contactNumbers} assignedPreview={contactFrom.preview}
+                  dialerManagement={{ visitKey: numberVisit, canAssign: canAssignNumber,
+                    oneCallEligibility: choice => contactFrom.captureCampaignOneCall(choice) ? null : "Unavailable for this campaign lead",
+                    onOneCall: choice => handleCall("manual", choice) }} />
+              )}
               teamOpenDetails={
                 lockMode ? (
                   <TeamOpenLeadDetails
@@ -4460,10 +4499,14 @@ export default function DialerPage() {
           smsTab={smsTab}
           messageText={messageText}
           subjectText={subjectText}
-          selectedCallerNumber={selectedCallerNumber}
-          availableNumbers={availableNumbers}
-          currentUserId={user?.id ?? null}
-          smsComposer={<DialerSmsComposer key={currentLead?.lead_id || currentLead?.id || "none"} contactId={currentLead?.lead_id || undefined} phone={currentLead?.phone} blockReason={contactChannels.sms} onChannelChange={handleSmsTabChange} name={[currentLead?.first_name,currentLead?.last_name].filter(Boolean).join(" ")} text={messageText} onChange={setMessageText} onTemplates={handleOpenTemplates} onRefresh={()=>{if(currentLead?.lead_id)void fetchHistory(currentLead.lead_id,{campaignLeadId:currentLead.id});}} savedIds={history.filter(h=>h.type==="sms").map(h=>h.id)} />}
+          smsFromControl={masterLeadId && !isImpersonating ? <ContactFromNumberControl model={contactFrom}
+            legacyNumber="" legacyOptions={numberLabels} onLegacyChange={() => {}} /> : null}
+          smsComposer={<DialerSmsComposer key={numberVisit} contactId={masterLeadId} phone={currentLead?.phone}
+            numbers={contactNumbers} from={contactFrom} blockReason={contactChannels.sms} onChannelChange={handleSmsTabChange}
+            name={[currentLead?.first_name, currentLead?.last_name].filter(Boolean).join(" ")}
+            text={messageText} onChange={setMessageText} onTemplates={handleOpenTemplates}
+            onRefresh={() => { if (masterLeadId) void fetchHistory(masterLeadId, { campaignLeadId: currentLead.id }); }}
+            savedIds={history.filter(item => item.type === "sms").map(item => item.id)} />}
           onSmsTabChange={handleSmsTabChange}
           onOpenTemplates={handleOpenTemplates}
           onSendMessage={handleSendMessage}
@@ -4471,7 +4514,6 @@ export default function DialerPage() {
           sendingEmail={sendingEmail}
           onMessageChange={(text) => setMessageText(text)}
           onSubjectChange={(text) => setSubjectText(text)}
-          onCallerNumberChange={setSelectedCallerNumber}
           historyEndRef={historyEndRef}
           emailConnections={emailConnections}
           selectedEmailConnectionId={selectedEmailConnectionId}

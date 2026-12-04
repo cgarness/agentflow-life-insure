@@ -60,23 +60,33 @@ export function ContactFromNumberControl({ model, legacyNumber, legacyOptions, o
   return <div className="min-w-0">
     <label className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-accent/30 px-2 py-1">
       <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">From:</span>
-      <select ref={trigger} aria-label="From number" disabled={model.disabled}
-        value={model.enabled ? (model.automatic ? LOCAL_PRESENCE_OPTION : selectedId) : legacyNumber}
+      <select ref={trigger} aria-label="From number" disabled={model.disabled || model.campaignFallback}
+        value={model.campaignFallback ? "" : model.enabled ? (model.automatic ? LOCAL_PRESENCE_OPTION : model.voiceOnlyAutomatic ? "" : selectedId) : legacyNumber}
         onChange={event => model.enabled ? model.select(event.target.value) : onLegacyChange(event.target.value)}
         className="min-w-0 max-w-64 cursor-pointer border-none bg-transparent text-xs font-semibold text-foreground outline-none focus:ring-0">
-        {model.enabled ? <>
-          {model.unassigned && <option value={LOCAL_PRESENCE_OPTION}>AI Local Presence</option>}
-          {!model.unassigned && !selectedId && <option value="">{model.sender?.number ? `${formatPhoneNumber(model.sender.number)} · Unavailable` : "Choose a number"}</option>}
+        {model.campaignFallback ? <option value="">{model.fallbackLabel}</option> : model.enabled ? <>
+          {model.unassigned && <option value={LOCAL_PRESENCE_OPTION}>{model.automaticLabel}</option>}
+          {model.hasSplitAssignment && <option value="">Saved numbers</option>}
+          {model.voiceOnlyDefault && <option value="">Campaign calling number</option>}
+          {!model.hasSplitAssignment && !model.voiceOnlyDefault && !model.unassigned && !selectedId && <option value="">{model.sender?.number ? `${formatPhoneNumber(model.sender.number)} · Unavailable` : "Choose a number"}</option>}
           {missing && <option value={selectedId}>{stickyLabel(selectedId, model.sender?.number ?? "")}</option>}
           {choices.filter(row => row.id).map(row => <option key={row.id!} value={row.id!}>{stickyLabel(row.id!, row.number ?? "")}</option>)}
         </> : legacyOptions.length ? legacyOptions.map(row => <option key={row.number} value={row.number}>{row.label}</option>) :
           <option value="">{model.disabled ? "Checking numbers…" : "No numbers available"}</option>}
       </select>
     </label>
-    {model.enabled && !model.pending && <>
+    {model.enabled && !model.campaignFallback && !model.pending && (model.ordinaryCall || model.ordinaryText) &&
+      <p className="mt-1 text-xs text-muted-foreground">
+        {model.ordinaryCall ? "Calls use the existing caller selection." : "Texts use the agency’s SMS settings."}
+      </p>}
+    {model.nextText && <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      <span>Next text: {formatPhoneNumber(model.nextText.number ?? "")}</span>
+      <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={model.clearReplyOnce}>Cancel</Button>
+    </div>}
+    {(model.enabled || model.campaignFallback) && !model.pending && <>
       {model.error ? <div role="alert" className="mt-1 flex items-center gap-1 text-xs text-destructive">
         <span>{model.error}</span><Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={model.retry}>Retry</Button>
-      </div> : (model.automatic ? !model.disabled : model.sender) && <div className="mt-1 text-xs text-muted-foreground">
+      </div> : (model.automatic ? !model.disabled : model.sender || model.hasSplitAssignment || model.voiceOnlyAutomatic || model.ordinaryCall || model.ordinaryText) && <div className="mt-1 text-xs text-muted-foreground">
         {model.readiness.call !== "ready" && model.readiness.call !== "checking" && <p>Calls: {readinessLabels[model.readiness.call] ?? "Number unavailable"}</p>}
         {model.readiness.sms !== "ready" && <p>{readinessLabels[model.readiness.sms] ?? "Texting unavailable"}</p>}
       </div>}

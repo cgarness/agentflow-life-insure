@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ContactCallerRoutingContext } from "@/contexts/ContactCallerRoutingContext";
 
 const ids = vi.hoisted(() => ({
   org: "aaaaaaaa-0000-4000-8000-000000000001", user: "bbbbbbbb-0000-4000-8000-000000000001",
@@ -17,6 +18,8 @@ const ids = vi.hoisted(() => ({
   other: "eeeeeeee-0000-4000-8000-000000000002", noAnswer: "ffffffff-0000-4000-8000-000000000001",
 }));
 const fixtures = vi.hoisted(() => ({
+  line: { id: "99999999-0000-4000-8000-000000000199", number: "+15550000199" },
+  otherLine: { id: "99999999-0000-4000-8000-000000000198", number: "+15550000198" },
   first: { id: ids.first, lead_id: ids.contact, campaign_id: ids.campaign, organization_id: ids.org,
     first_name: "Jane", last_name: "Timeout", phone: "+15550000101", state: "TX", status: "Queued",
     call_attempts: 0, disposition_version: 0, last_called_at: null },
@@ -61,7 +64,8 @@ const stable = vi.hoisted(() => {
     twilio: {
       status: "ready", errorMessage: null, callState: "idle", callDuration: 0,
       currentCall: null as null | ReturnType<typeof fakeCall>, lastCallDirection: "outbound",
-      availableNumbers: [], selectedCallerNumber: null, setSelectedCallerNumber: () => {},
+      availableNumbers: [fixtures.line, fixtures.otherLine].map(line => ({ id: line.id, phone_number: line.number, friendly_name: "Campaign line",
+        organization_id: ids.org, assignment_type: "agency", status: "active" })), selectedCallerNumber: null, setSelectedCallerNumber: () => {},
       makeCall: vi.fn<(...args: unknown[]) => Promise<string | undefined>>(), hangUp: vi.fn(),
       hangUpOrphan: () => {}, dismissOrphanCall: () => {}, orphanCall: null,
       initializeClient: async () => {}, destroyClient: () => {},
@@ -110,6 +114,14 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   from: makeBuilder,
   rpc: (name: string, args: Record<string, unknown>) => {
     h.rpc.push({ name, args });
+    if (name === "preview_contact_numbers") {
+      const channel = { ...fixtures.line, state: "unassigned", provisional: true, readiness: "ready" };
+      return Promise.resolve({ data: { voice_mode: "enforced", sms_mode: "enforced", history: "new", generation: 0,
+        voice: channel, sms: channel }, error: null });
+    }
+    if (name === "contact_number_options") return Promise.resolve({ data: [fixtures.line, fixtures.otherLine].map(line => ({
+      ...line, readiness: "ready", voice_readiness: "ready", provisional: false,
+    })), error: null });
     if (name === "get_contact_communication_channels") return Promise.resolve({ data: { call: null, sms: null, email: null }, error: null });
     if (name === "check_dialer_dnc") return Promise.resolve({ data: { blocked: false, match: null }, error: null });
     if (name === "get_outbound_admission") return Promise.resolve({ data: { admitted: h.admitted }, error: null });
@@ -185,6 +197,10 @@ function LocationProbe() { return <output data-testid="location">{useLocation().
 const saves = () => h.rpc.filter(entry => entry.name === "save_disposition_with_booking").map(entry => entry.args.p_input as Record<string, unknown>);
 const selectedContact = () => new URLSearchParams(screen.getByTestId("location").textContent ?? "").get("contact");
 const callButton = () => screen.getByRole("button", { name: /^call$/i });
+const routing = {
+  getContactCallerRole: (id: string, number: string) => [fixtures.line, fixtures.otherLine].some(line => id === line.id && number === line.number) ? "agency" as const : null,
+  resolveContactLocalCaller: async (_phone: string, eligible: readonly string[]) => eligible.includes(fixtures.line.number) ? fixtures.line.number : "",
+};
 let queryClient: QueryClient | undefined;
 
 beforeEach(() => {
@@ -223,7 +239,9 @@ async function mountOnLead(type: "Personal" | "Team" | "Open Pool" = "Personal",
     retry_interval_minutes: 60, max_attempts: null }], pipeline_stages: [] };
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, gcTime: Infinity } } });
   await act(async () => { render(<MemoryRouter initialEntries={[`/dialer?campaign=${ids.campaign}`]}>
-    <QueryClientProvider client={queryClient!}><DialerPage /><LocationProbe /></QueryClientProvider>
+    <QueryClientProvider client={queryClient!}><ContactCallerRoutingContext.Provider value={routing}>
+      <DialerPage /><LocationProbe />
+    </ContactCallerRoutingContext.Provider></QueryClientProvider>
   </MemoryRouter>); });
   await tick(100);
   expect(callButton()).toBeEnabled();
@@ -258,6 +276,22 @@ describe("ring timeout retains a lead for deliberate manual redial", () => {
     expect(stable.twilio.currentCall!.id).not.toBe(firstAttempt);
     expect(stable.twilio.makeCall.mock.calls.map(args => (args[2] as { campaignLeadId: string }).campaignLeadId)).toEqual([ids.first, ids.first]);
     expect(saves()).toHaveLength(1);
+  });
+
+  it("keeps a lead-visit manual choice for redial after a confirmed timeout", async () => {
+    await mountOnLead("Team");
+    const from = screen.getByRole("combobox", { name: "From number" });
+    fireEvent.change(from, { target: { value: fixtures.otherLine.id } });
+    await dial();
+    await timeOut();
+    expect(from).toHaveValue(fixtures.otherLine.id);
+    expect(selectedContact()).toBe(ids.contact);
+    await dial();
+    expect(stable.twilio.makeCall.mock.calls.map(args => args[1])).toEqual([fixtures.otherLine.number, fixtures.otherLine.number]);
+    expect(stable.twilio.makeCall.mock.calls.map(args => args[2])).toEqual([
+      expect.objectContaining({campaignLeadId: ids.first, expectedCallerNumber: fixtures.otherLine.number}),
+      expect.objectContaining({campaignLeadId: ids.first, expectedCallerNumber: fixtures.otherLine.number}),
+    ]);
   });
 
   it("keeps redial blocked until the prior canonical save is confirmed", async () => {

@@ -44,6 +44,7 @@ interface LeadCardProps {
    * inside the full grid. Team may display it before a call; Open Pool retains its staged display.
    */
   teamOpenDetails?: React.ReactNode;
+  assignedNumberDetails?: React.ReactNode;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -125,6 +126,7 @@ export default function LeadCard({
   fieldDescriptors,
   agents,
   teamOpenDetails,
+  assignedNumberDetails,
 }: LeadCardProps) {
   // Track lead ID for fade transition on lead change
   const prevLeadId = useRef<string | null>(null);
@@ -231,6 +233,7 @@ export default function LeadCard({
         })}
       </div>
       )}
+      {assignedNumberDetails && <div className="mt-3">{assignedNumberDetails}</div>}
     </div>
   );
 }

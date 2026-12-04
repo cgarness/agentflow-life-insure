@@ -25,6 +25,7 @@ interface HistoryItem {
 
 interface ConversationHistoryProps {
   smsComposer?: React.ReactNode;
+  smsFromControl?: React.ReactNode;
   emailBlock?: string | null;
   sendingEmail?: boolean;
   history: HistoryItem[];
@@ -33,8 +34,8 @@ interface ConversationHistoryProps {
   smsTab: "sms" | "email";
   messageText: string;
   subjectText: string;
-  selectedCallerNumber: string;
-  availableNumbers: any[];
+  selectedCallerNumber?: string;
+  availableNumbers?: any[];
   /** Current user id — used to scope manual From-Number options (own Personal numbers only). */
   currentUserId?: string | null;
   onSmsTabChange: (tab: "sms" | "email") => void;
@@ -42,7 +43,7 @@ interface ConversationHistoryProps {
   onSendMessage: () => void;
   onMessageChange: (text: string) => void;
   onSubjectChange: (text: string) => void;
-  onCallerNumberChange: (num: string) => void;
+  onCallerNumberChange?: (num: string) => void;
   historyEndRef?: React.RefObject<HTMLDivElement>;
   emailConnections: UserEmailConnection[];
   selectedEmailConnectionId: string;
@@ -68,6 +69,7 @@ function renderHistoryIcon(type: string) {
 export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
   history,
   smsComposer,
+  smsFromControl,
   emailBlock,
   sendingEmail,
   loadingHistory,
@@ -111,15 +113,15 @@ export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
   );
 
   return (
-    <div className="flex-[1.5] flex flex-col overflow-hidden min-h-0 h-full">
+    <div className="flex-[1.5] flex min-w-0 flex-col overflow-hidden min-h-0 h-full max-lg:flex-none max-lg:h-[min(65dvh,32rem)] max-lg:min-h-72">
       <div className="flex flex-col flex-1 overflow-hidden bg-card border rounded-xl shadow-sm">
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-border bg-accent/5">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border bg-accent/5">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-primary" />
             <span className="font-semibold text-sm text-foreground">Conversation History</span>
           </div>
-          {!(smsTab === "sms" && smsComposer) && <div className="flex items-center gap-2 px-2 py-1 bg-background rounded-lg border border-border min-w-0 max-w-[min(100%,280px)]">
+          {smsTab === "sms" && smsComposer ? smsFromControl : <div className="flex items-center gap-2 px-2 py-1 bg-background rounded-lg border border-border min-w-0 max-w-[min(100%,280px)]">
             <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider shrink-0">From:</span>
             {smsTab === "email" ? (
               <select
@@ -143,7 +145,7 @@ export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
             ) : (
               <select
                 value={selectedCallerNumber}
-                onChange={(e) => onCallerNumberChange(e.target.value)}
+                onChange={(e) => onCallerNumberChange?.(e.target.value)}
                 className="bg-transparent border-none text-xs font-semibold text-foreground focus:ring-0 p-0 h-auto cursor-pointer outline-none transition-all min-w-0 flex-1"
               >
                 <option value="">AI Local Presence</option>
