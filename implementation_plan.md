@@ -10382,3 +10382,8 @@ Before editing: `src/pages/__tests__/reportsPage.test.tsx`. The full baseline co
 
 ### November 10, 2026 Pacific — approved production release closeout
 Chris approved the exact database update and subsequent frontend release. Before editing, closeout files: WORK_LOG.md, AGENT_RULES.md, docs/plans/2026-11-09-reports-cleanup/release.md, and this implementation_plan.md. Documentation only; preserve reviewed SQL and all application bytes. Supabase applied the reviewed content as generated history version 20261110191037; do not replay the pending source filename as a second migration.
+
+
+## December 3, 2026 — Dialer ring-timeout redial repair
+
+Chris reported that agents cannot redial the same lead after a ring timeout. The bounded diagnosis, exact files, implementation and verification plan is [Dialer ring-timeout redial repair](docs/plans/2026-12-03-dialer-ring-timeout/implementation_plan.md). Isolated bugfix work is authorized by this request; production release follows review of the verified candidate. Base: ecfca49f153db7a47b848a33f804145da44bc09c.

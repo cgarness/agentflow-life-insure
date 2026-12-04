@@ -20,6 +20,7 @@ interface DialerActionsProps {
   callBlockedReason?: string | null;
   skipBlockedReason?: string | null;
   callPending?: boolean;
+  outcomeSaving?: boolean;
   voiceCallState: string;
   voiceCallDuration: number;
   claimRingActive: boolean;
@@ -66,7 +67,7 @@ interface DialerActionsProps {
 }
 
 export const DialerActions: React.FC<DialerActionsProps> = ({
-  callBlockedReason, skipBlockedReason, callPending,
+  callBlockedReason, skipBlockedReason, callPending, outcomeSaving = false,
   voiceCallState,
   voiceCallDuration,
   claimRingActive,
@@ -145,7 +146,8 @@ export const DialerActions: React.FC<DialerActionsProps> = ({
 
         <div className="flex-1 overflow-y-auto p-4 min-h-0 bg-muted/5">
           {leftTab === "dispositions" && (
-            <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-right-2 duration-300">
+            <fieldset disabled={outcomeSaving} aria-label="Call outcome" aria-busy={outcomeSaving}
+              className="flex flex-col gap-6 min-w-0 animate-in fade-in slide-in-from-right-2 duration-300">
               <div>
                 <label className="text-[10px] uppercase tracking-widest font-bold text-muted-foreground mb-2 block">
                   Select Outcome
@@ -209,7 +211,8 @@ export const DialerActions: React.FC<DialerActionsProps> = ({
                       />
                       <TimeSelect
                         value={callbackTime}
-                        onChange={(v) => setCallbackTime?.(v)}
+                        disabled={outcomeSaving}
+                        onChange={(v) => { if (!outcomeSaving) setCallbackTime?.(v); }}
                         placeholder="Select time"
                         aria-label="Callback time"
                       />
@@ -238,13 +241,15 @@ export const DialerActions: React.FC<DialerActionsProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <TimeSelect
                         value={aptStartTime}
-                        onChange={(v) => setAptStartTime?.(v)}
+                        disabled={outcomeSaving}
+                        onChange={(v) => { if (!outcomeSaving) setAptStartTime?.(v); }}
                         placeholder="Start time"
                         aria-label="Appointment start time"
                       />
                       <TimeSelect
                         value={aptEndTime}
-                        onChange={(v) => setAptEndTime?.(v)}
+                        disabled={outcomeSaving}
+                        onChange={(v) => { if (!outcomeSaving) setAptEndTime?.(v); }}
                         minTime={aptStartTime}
                         placeholder="End time"
                         aria-label="Appointment end time"
@@ -270,7 +275,7 @@ export const DialerActions: React.FC<DialerActionsProps> = ({
                   </button>
                 </div>
               </div>
-            </div>
+            </fieldset>
           )}
 
           {leftTab === "queue" && (
