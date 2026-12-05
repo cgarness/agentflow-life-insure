@@ -1,3 +1,15 @@
+## December 5, 2026 — Agency-held permission for registered marketing SMS
+
+Chris approved this follow-up on an isolated review branch. Agents accept the existing communications agreement before access and take responsibility for permission to contact imported leads. The agency may keep its permission records outside AgentFlow where its registered campaign permits that arrangement. Select the permission source from the verified tenant, sender, campaign and purpose. Keep a website-only campaign on its registered source and keep the per-recipient-record option for an agency that uses it.
+
+**Files to change before review**
+- Add `supabase/migrations/20261205230000_agency_attested_automation_sms_eligibility.sql` and its matching inverse under `supabase/migrations/rollback/`. Expand only the allowed purpose/basis pair. A guarded rollback requires deliberate retirement of configurations that use the new pair.
+- Update `supabase/functions/_shared/sms/dispatch.ts` and `supabase/functions/_shared/automations/channel_test.ts` to accept and exercise the server-authorized marketing basis.
+- Update `scripts/tests/automations/channel-fixture.sql`, `scripts/tests/automations/channel-native.ts` and `e2e/automations-local/run.sh` to verify independent agencies, pre-access acceptance, scoped refusals, opt-outs at handoff, actual simulated handoffs, audit contents and rollback with existing dispatches.
+- Update `docs/plans/automations-v2/release-plan.md`, `AGENT_RULES.md`, `WORK_LOG.md`, this plan and the review branch exclusion in `vercel.json`.
+
+**Verification and release.** Run `npx tsc --noEmit`, workflow Vitest, focused Deno tests and the isolated Docker-backed SMS worker/browser rehearsal. Inspect the current provider registration read-only. The change installs zero agency routes. Review the migration, both dependent workers and guarded rollback as a separate production release. Enabling a sender requires a verified registration that accepts the agency's permission source. Do not send production test messages, change an opt-out, or resume an existing hold as part of this build.
+
 ## December 5, 2026 — Agency-owned messaging in the Automations builder
 
 Chris approved revising PR #552 and testing two isolated agencies. AgentFlow is the multi-agency platform. CG Financial is one customer. Underwriter Verified is an optional lead source and consent integration for an agency that chooses it. A user accepts the existing communications agreement before entering the CRM. Manual intake, imports and composing an automation require no additional acknowledgement. Each organization owns its provider configuration, permission and opt-out records.

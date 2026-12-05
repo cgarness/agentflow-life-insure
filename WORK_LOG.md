@@ -1,3 +1,11 @@
+## December 5, 2026 — Agency-held marketing SMS permission · review
+
+Chris approved using the existing pre-access communications agreement for eligible agency-managed SMS campaigns. Added a tenant-, sender- and campaign-scoped marketing option that accepts proof retained by the agency. The worker records the actual marketing purpose, publisher and agreement version. A revoked marketing permission blocks handoff until a newer valid grant in the same scope. The migration creates zero policies, and existing website and per-number routes keep their requirements.
+
+Changed the SMS dispatch worker, its Deno tests, the two-agency native worker fixture and rehearsal, the release procedure, implementation plan, AGENT_RULES and the Vercel review-branch exclusion. Added the forward and guarded inverse under `supabase/migrations/` and `supabase/migrations/rollback/` as `20261205230000_agency_attested_automation_sms_eligibility`. The previously released migration is unchanged.
+
+Local verification passed TypeScript, the production build, 173 workflow UI tests, 66 backend tests and the native test's type check. The review PR records the disposable database, browser, provider and rollback rehearsal. No production migration, configuration change, deployment or real text was executed. Verify an approved campaign's opt-in flow before proposing exact sender activation. [Release and rollback procedure](docs/plans/automations-v2/release-plan.md).
+
 ## December 5, 2026 — Agency texting settings released to AgentFlow production
 
 Chris approved release of `0c16e012642088e1c30fa78921bd5ff26e6e977c` from PR #552. All nine GitHub workflows passed on that revision. Primary Vercel deployment `dpl_Fq8gAqiaYrFwcgZmsxhb8ksfjMKx` serves www.fflagent.com, fflagent.com and agentflow-eta.vercel.app. The recovery deployment is `dpl_AqcBKNMeNR4zFtVJnQfuCZvQkepu`. The secondary Vercel project remained at its prior deployment. The primary was released by exact Git commit. Merging the review branch into main would also trigger the secondary project and is still pending.

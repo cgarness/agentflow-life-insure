@@ -610,17 +610,19 @@ Deno.test("agency permission cannot override a later refusal, changed campaign o
   }
 });
 
-Deno.test("marketing requires its own scoped website or agency-written proof", async () => {
+Deno.test("marketing follows its registered permission source through handoff", async () => {
   for (const [basis, consent, status] of [
-    ["agency_attested", "allowed", "held"], ["website", "no_grant", "held"], ["website", "allowed", "accepted"],
+    ["agency_attested", "no_grant", "accepted"], ["website", "no_grant", "held"], ["website", "allowed", "accepted"],
     ["agency_written", "no_grant", "accepted"],
   ] as const) {
     const path = smsPath([null], consent, "ok", [{ basis }]);
     const result = await sendText(path, 3, "marketing");
     assert(result.status === status && path.posts() === (status === "accepted" ? 1 : 0), JSON.stringify(result));
     if (status === "accepted") {
-      const evidence = path.reservations[0].p_evidence;
-      assert(Array.isArray(evidence) && evidence.length === (basis === "website" ? 1 : 0), "incorrect evidence basis");
+      const reservation = path.reservations[0];
+      assert(reservation.p_purpose === "marketing" && reservation.p_basis === basis, "reservation lost its permission source");
+      assert(Array.isArray(reservation.p_evidence) && reservation.p_evidence.length === (basis === "website" ? 1 : 0), "incorrect recipient evidence");
+      assert(path.calls.includes("consent") === (basis === "website"), "unexpected website lookup");
     }
   }
 });

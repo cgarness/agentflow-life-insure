@@ -298,14 +298,20 @@ async function verifyEligibility() {
   await sent(step(15), "Ask about our newest promotion.");
   const independent = await db.rpc("automation_claim_work_for_org", {p_organization_id: other, p_limit: 10});
   assert.ifError(independent.error);
-  const independentRuns: AutomationClaim[] = independent.data.filter((c: AutomationClaim) => c.contact_id === id(900));
-  assert.equal(independentRuns.length, 1);
-  const next = independentRuns[0];
+  const independentRuns: AutomationClaim[] = independent.data;
+  assert.equal(independentRuns.length, 7);
+  const imported = (n: number) => {
+    const matches = independentRuns.filter(c => c.contact_id === id(900 + n));
+    assert.equal(matches.length, 1);
+    return matches[0];
+  };
+  const next = imported(0);
   assert.equal(next.context?.sms_purpose, "campaign");
   const firstReads = websiteReads;
-  const check = async () => {
-    const result = await db.rpc("automation_sms_authorization", {p_org: other, p_run: next.run_id, p_token: next.lease_token,
-      p_node: next.node_id, p_recipient: phone(0), p_from: "+12025550181", p_purpose: "campaign"});
+  const check = async (n = 0) => {
+    const claim = imported(n);
+    const result = await db.rpc("automation_sms_authorization", {p_org: other, p_run: claim.run_id, p_token: claim.lease_token,
+      p_node: claim.node_id, p_recipient: phone(n), p_from: "+12025550181", p_purpose: "campaign"});
     assert.ifError(result.error);
     return result.data;
   };
@@ -314,11 +320,9 @@ async function verifyEligibility() {
     'informational','agency_attested','Independent registration',now()+interval '1 day',now()+interval '1 hour',true)`);
   // A different imported lead has no local recipient grant or website enrollment. Only the
   // publisher's agreement and the verified agency-held permission source apply.
-  const fresh: AutomationClaim[] = independent.data.filter((c: AutomationClaim) => c.contact_id === id(901));
-  assert.equal(fresh.length, 1);
   assert.equal(sql(`SELECT count(*) FROM private.automation_sms_permission_records WHERE organization_id='${other}' AND phone_e164='${phone(1)}'`), "0");
   assert.equal(sql(`SELECT count(*) FROM public.sms_enrollments WHERE organization_id='${other}' AND phone_e164='${phone(1)}'`), "0");
-  await sent(fresh[0], "Independent agency follow-up.");
+  await sent(imported(1), "Independent agency follow-up.");
   assert.equal(calls.at(-1)?.get("To"), phone(1));
   assert.match((await check()).issue, /declined informational/);
   sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
@@ -333,8 +337,59 @@ async function verifyEligibility() {
   sql(`DELETE FROM private.automation_sms_route_policies WHERE organization_id='${other}' AND purpose='marketing'`);
   await sent(next, "Independent agency follow-up.");
   assert.equal(calls.at(-1)?.get("From"), "+12025550181");
+  const mixedCampaign = "QE" + "b".repeat(32);
+  sql(`INSERT INTO private.automation_sms_route_policies
+    (organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until)
+    VALUES ('${other}','${id(92)}','${mixedCampaign}','marketing','agency_attested','Agency retains permission',
+      now()+interval '1 day',now()+interval '1 hour')`);
+  const acceptance = `actor_id='${id(91)}' AND organization_id='${other}'`;
+  sql(`UPDATE private.communications_agreement_acceptances SET version='synthetic-old' WHERE ${acceptance}`);
+  assert.match((await check(2)).issue, /accept.*agreement/i);
+  sql(`UPDATE private.communications_agreement_acceptances SET version='2026-11-28.1' WHERE ${acceptance}`);
+  await sent(imported(2), "Independent agency follow-up.");
+  assert.equal(calls.at(-1)?.get("To"), phone(2));
+  const dispatch = JSON.parse(sql(`SELECT to_jsonb(d) FROM public.sms_dispatches d
+    WHERE organization_id='${other}' AND request_key='automation:${imported(2).run_id}:${imported(2).node_id}'`));
+  assert.equal(dispatch.state, "accepted");
+  assert.equal(dispatch.purpose, "marketing");
+  assert.equal(dispatch.automation_sms_basis, "agency_attested");
+  assert.deepEqual(dispatch.evidence_ids, []);
+  assert.equal(dispatch.automation_sms_authorization.publisher, id(91));
+  assert.equal(dispatch.automation_sms_authorization.agreement_version, "2026-11-28.1");
+  assert.equal(dispatch.automation_sms_authorization.route_reference, "Agency retains permission");
+  assert.equal(dispatch.automation_sms_authorization.proof_id, null);
+  assert.equal(sql(`SELECT (SELECT count(*) FROM private.automation_sms_permission_records WHERE organization_id='${other}' AND phone_e164='${phone(2)}')
+    + (SELECT count(*) FROM public.sms_enrollments WHERE organization_id='${other}' AND phone_e164='${phone(2)}')`), "0");
+
+  const grant = (n: number, recorded: string, revoked = "NULL", sid = mixedCampaign) =>
+    sql(`INSERT INTO private.automation_sms_permission_records
+      (organization_id,phone_e164,purpose,decision,campaign_sid,reference,recorded_at,valid_until,revoked_at)
+      VALUES ('${other}','${phone(n)}','marketing','written_permission','${sid}','Synthetic grant',${recorded},now()+interval '1 day',${revoked})`);
+  grant(4, "now()");
+  const finalRestrictions: [number, string, RegExp][] = [
+    [3, `SELECT public.sms_record_suppression('${other}','${phone(3)}','stop','independent-stop')`, /opted out|stop/i],
+    [4, `UPDATE private.automation_sms_permission_records SET revoked_at=now()
+         WHERE organization_id='${other}' AND phone_e164='${phone(4)}'`, /declined marketing/i],
+    [5, `INSERT INTO public.dnc_list(organization_id,phone_number,reason,added_by)
+         VALUES ('${other}','${phone(5)}','Synthetic agency refusal','${id(91)}')`, /do.not.call/i],
+  ];
+  for (const [n, statement, reason] of finalRestrictions) {
+    const before = calls.length;
+    interceptOnce(finalCheck, async () => { sql(statement); });
+    const result = await attempt(imported(n));
+    assert.match(result.status, /^(held|skipped)$/);
+    assert.match(result.reason ?? "", reason);
+    assert.equal(pendingInterceptors(), 0);
+    assert.equal(calls.length, before);
+  }
+  grant(6, "now()-interval '2 hours'", "now()-interval '30 minutes'");
+  grant(6, "now()-interval '1 hour'");
+  grant(6, "now()", "NULL", campaign);
+  assert.match((await check(6)).issue, /declined marketing/i);
+  grant(6, "now()");
+  await sent(imported(6), "Independent agency follow-up.");
   assert.equal(websiteReads, firstReads, "Independent tenant must never call a website integration");
   console.log(
-    `Passed ${claims.length + 2} runs across two agencies with ${calls.length} simulated handoffs. Verified four wording origins, no website calls or recipient enrollment for independent sending, reauthorization, STOP, DNC, mixed campaigns, immutable versions and duplicate prevention.`,
+    `Passed ${claims.length + independentRuns.length} runs across two agencies with ${calls.length} simulated handoffs. Verified agency-held marketing permission without a recipient record, scoped reauthorization, STOP and DNC at handoff, four wording origins, immutable versions and duplicate prevention.`,
   );
 }

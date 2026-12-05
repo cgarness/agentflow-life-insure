@@ -140,13 +140,15 @@ if [[ $mode == sms-eligibility ]]; then
   sql=(docker exec -i -e PGPASSWORD -e PGOPTIONS "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1)
   forward=supabase/migrations/20261205120000_automation_sms_eligibility.sql
   inverse=supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
-  python3 - "$forward" "$inverse" <<'PYHASH'
+  managed=supabase/migrations/20261205230000_agency_attested_automation_sms_eligibility.sql
+  managed_inverse=supabase/migrations/rollback/20261205230000_agency_attested_automation_sms_eligibility.rollback.sql
+  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
         print(name, hashlib.sha256(source.read()).hexdigest(), flush=True)
 PYHASH
-  for file in supabase/migrations/20261129{052751,052901,052927,052929,052931,052933}_*.sql "$forward" \
+  for file in supabase/migrations/20261129{052751,052901,052927,052929,052931,052933}_*.sql "$forward" "$managed" \
       supabase/tests/automation_v2_authoring.sql supabase/tests/communications_automation_channels.sql; do
     "${sql[@]}" -f - < "$file"
   done
@@ -166,12 +168,41 @@ PYHASH
     "${sql[@]}" -Atc "select md5(string_agg(to_jsonb(d)::text,'|' order by organization_id,request_key)) from public.sms_dispatches d"
   }
   original=$(receipts)
+  if "${sql[@]}" -f - < "$managed_inverse" >"$dir/managed-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted a configured marketing attestation.' >&2
+    exit 1
+  fi
+  grep -Fq 'Retire agency-attested marketing routes' "$dir/managed-inverse.log"
+  independent_org=aacc0000-0000-4000-8000-000000000090
+  independent_sender=aacc0000-0000-4000-8000-000000000092
+  managed_route="organization_id='$independent_org' and sender_id='$independent_sender'
+    and campaign_sid='QE'||repeat('b',32) and purpose='marketing' and basis='agency_attested'"
+  [[ $("${sql[@]}" -Atc "select count(*) from private.automation_sms_route_policies where $managed_route") == 1 ]]
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -c "delete from private.automation_sms_route_policies where $managed_route"
+  "${sql[@]}" -f - < "$managed_inverse"
+  "${sql[@]}" -f - <<'SQL'
+DO $test$
+BEGIN
+  BEGIN
+    INSERT INTO private.automation_sms_route_policies
+      (organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until)
+      SELECT organization_id,sender_id,campaign_sid,'marketing','agency_attested','Rollback test',valid_until,refusals_current_until
+      FROM private.automation_sms_route_policies WHERE organization_id='aacc0000-0000-4000-8000-000000000090' AND purpose='informational';
+  EXCEPTION WHEN check_violation THEN RETURN;
+  END;
+  RAISE EXCEPTION 'Rollback failed to restore the original permission-source constraint.';
+END $test$;
+SQL
+  [[ $(receipts) == "$original" ]]
   "${sql[@]}" -f - < "$inverse"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','3') is null and to_regprocedure('public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text)') is null") == t ]]
   [[ $(receipts) == "$original" ]]
   "${sql[@]}" -f - < "$forward"
+  "${sql[@]}" -f - < "$managed"
+  [[ $("${sql[@]}" -Atc "select count(*) from private.automation_sms_route_policies where purpose='marketing' and basis='agency_attested'") == 0 ]]
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','3') is not null") == t && $(receipts) == "$original" ]]
-  echo 'PASS: v3 disabled on rollback, then reinstalled with identical SMS receipts.'
+  echo 'PASS: configured routes guarded rollback. Both releases rolled back and reinstalled with identical SMS receipts and zero new routes.'
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected

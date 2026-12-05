@@ -108,7 +108,6 @@ export async function dispatch(
       throw new SmsError("CONSENT_MAPPING", "The registered campaign’s website permission source changed.");
     }
     if (!isAutomationBasis(data.basis) || !data.from_number ||
-        (data.basis === "agency_attested" && data.purpose !== "informational") ||
         (data.basis === "agency_written" && data.purpose !== "marketing")) {
       throw new SmsError("SMS_ROUTE", "The registered campaign’s permission rules do not authorize this purpose.");
     }
