@@ -156,12 +156,12 @@ PYHASH
     node_modules/.bin/vite --config e2e/team-open-local/vite.local.config.ts >"$dir/vite.log" 2>&1 &
   processes+=("$!")
   curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent http://127.0.0.1:8089/login >/dev/null
-  node e2e/automations-local/v2-editor.mjs sms-eligibility
   export AUTOMATION_TEST_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" AUTOMATION_TEST_ACCOUNT_SUFFIX=a1
   "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
     --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
     scripts/tests/automations/channel-native.ts sms-eligibility
+  node e2e/automations-local/v2-editor.mjs sms-eligibility
   receipts() {
     "${sql[@]}" -Atc "select md5(string_agg(to_jsonb(d)::text,'|' order by organization_id,request_key)) from public.sms_dispatches d"
   }

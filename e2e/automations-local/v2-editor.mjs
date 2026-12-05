@@ -151,8 +151,18 @@ async function verifySmsEligibility() {
       await button(rows(page).nth(1), 'Send SMS').press('Enter');
       await field(page, 'Text purpose').waitFor();
       assert.equal(await field(page, 'Text purpose').inputValue(), 'informational');
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'No horizontal overflow');
-      if (width === 375) await button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done').press('Enter');
+      // Layout changes at the breakpoint while the mobile sheet animates in. Check the open inspector.
+      const done = button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done');
+      if (width === 375) await done.click({trial: true});
+      await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth, null, {timeout: 3000}).catch(async error => {
+        const layout = await page.evaluate(() => ({
+          viewport: window.innerWidth, page: document.documentElement.scrollWidth,
+          elements: [...document.querySelectorAll('body *')].filter(element => element.getBoundingClientRect().right > window.innerWidth)
+            .slice(0, 8).map(element => ({element: element.tagName, classes: element.className.toString(), right: element.getBoundingClientRect().right})),
+        }));
+        throw new Error(`Horizontal overflow in the ${width}px ${tone} inspector: ${JSON.stringify(layout)}`, {cause: error});
+      });
+      if (width === 375) await done.press('Enter');
       else await closeDesktop.click();
     }
   }
