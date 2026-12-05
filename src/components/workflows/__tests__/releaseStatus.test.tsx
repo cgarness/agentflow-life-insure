@@ -77,7 +77,22 @@ describe("workflow release settings", () => {
     expect(screen.getByText(/could not be confirmed/)).toBeVisible();
   });
 
+  it.each(["failure", "stale revision", "missing step", "different purpose"])("blocks publish on %s in SMS review", async reason => {
+    vi.mocked(automationApi.status).mockResolvedValue(snapshot);
+    const row = {revision: 1, node_id: action, purpose: "informational" as const, basis: "author" as const, previous_purpose: null};
+    if (reason === "failure") vi.mocked(automationApi.smsRequirements).mockRejectedValueOnce(new Error("offline"));
+    else vi.mocked(automationApi.smsRequirements).mockResolvedValueOnce(
+      reason === "stale revision" ? [{...row, revision: 2}] : reason === "different purpose" ? [{...row, purpose: "marketing"}] : []);
+    render(<QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter><AutomationEditor record={document} scope="fixture" session={3} onBack={vi.fn()} onSaved={vi.fn()}/></MemoryRouter>
+    </QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", {name: "Save & review"}));
+    expect(await screen.findByRole("button", {name: "Publish version"})).toBeDisabled();
+    expect(automationApi.publish).not.toHaveBeenCalled();
+  });
+
   it("requires another review when controls change before confirmation, then uses the confirmed state", async () => {
+    vi.mocked(automationApi.smsRequirements).mockResolvedValue([{revision: 1, node_id: action, purpose: "informational", basis: "author", previous_purpose: null}]);
     let current = {...snapshot, status:"draft" as "active" | "draft", trigger_type:null as string | null};
     vi.mocked(automationApi.status).mockImplementation(async () => current);
     vi.mocked(automationApi.publish).mockImplementationOnce(async () => {

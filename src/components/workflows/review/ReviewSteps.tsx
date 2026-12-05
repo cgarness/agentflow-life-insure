@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import type { SmsRequirement } from "@/lib/automation-api";
+import type { SmsPurpose, SmsRequirement } from "@/lib/automation-api";
 import type { EmailSender } from "@/lib/automation-channels";
 import { triggerContactKinds, type SummaryNames } from "../../../../supabase/functions/_shared/automations/blockRegistry";
 import { graphBlock, stepSummary, stepTitle } from "../../../../supabase/functions/_shared/automations/graph";
@@ -17,14 +17,9 @@ interface Props {
   triggerType?: string;
 }
 
-const PURPOSES: Record<SmsRequirement["purpose"], string> = {
-  marketing: "Requires marketing consent",
-  informational: "Informational",
-};
-const BASES: Record<SmsRequirement["basis"], string> = {
-  saved_message: "unchanged saved message",
-  custom: "custom wording",
-  author: "chosen by the author",
+const PURPOSES: Record<SmsPurpose, string> = {
+  marketing: "Promotional or marketing",
+  informational: "Inquiry or service follow-up",
 };
 
 function text(value: unknown): string {
@@ -61,11 +56,13 @@ export default function ReviewSteps({steps, names, senders, requirements, trigge
         {block?.editor === "task" && text(node.config.notes) && <p className="whitespace-pre-wrap">
           <span className="text-muted-foreground">Notes: </span>{text(node.config.notes)}
         </p>}
-        {block?.editor === "sms" && (requirement
+        {block?.editor === "sms" && (requirement?.purpose
           ? <Badge variant={requirement.purpose === "marketing" ? "info" : "neutral"}>
-            {(PURPOSES[requirement.purpose] ?? "Consent required") + " · " + (BASES[requirement.basis] ?? "set at publish")}
+            {PURPOSES[requirement.purpose]}
           </Badge>
-          : <p className="text-xs text-muted-foreground">Consent requirement: Unknown</p>)}
+          : <p className="text-xs text-muted-foreground">Could not verify the purpose of this text. Review the draft again.</p>)}
+        {block?.editor === "sms" && requirement?.purpose && requirement.previous_purpose && requirement.previous_purpose !== requirement.purpose &&
+          <p className="text-xs text-muted-foreground">Previously published as {PURPOSES[requirement.previous_purpose].toLowerCase()}.</p>}
       </li>;
     })}
   </ol>;

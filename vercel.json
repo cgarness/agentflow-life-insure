@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "review/automation-sms-eligibility": false,
       "fix/power-dialer-from-number": false,
       "fix/dialer-ring-timeout-redial": false,
       "feat/phone-system-directory": false,

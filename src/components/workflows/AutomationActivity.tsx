@@ -25,6 +25,7 @@ type Run = {
   version_revision: number;
   message_status: string | null;
   step_reason: string | null;
+  skipped_texts?: { node_id: string; name: string; reason: string }[] | null;
   reason: string | null;
   updated_at: string;
   can_stop: boolean;
@@ -119,6 +120,7 @@ export function AutomationActivity({ workflowId, contactId, contactType }: Props
         {rows.map((run) => {
           const status = runStatusBadge(run.status);
           const block = run.node_label || run.node_type?.replace(/_/g, " ") || run.node_id;
+          const reason = run.reason || run.step_reason;
           return (
           <li key={run.run_id} className="space-y-1 rounded-md border bg-card p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -136,9 +138,12 @@ export function AutomationActivity({ workflowId, contactId, contactType }: Props
             {run.message_status && (
               <p className="text-sm">Message {run.message_status.replace(/_/g, " ")}</p>
             )}
-            {(run.reason || run.step_reason) && (
-              <p className="text-sm">{run.reason || run.step_reason}</p>
+            {reason && !run.skipped_texts?.some(step => step.reason === reason) && (
+              <p className="text-sm">{reason}</p>
             )}
+            {run.skipped_texts?.map(step => (
+              <p className="text-sm" key={step.node_id}>{step.name} skipped · {step.reason}</p>
+            ))}
             {run.can_stop && !impersonatedUser && (
               <Button
                 type="button"

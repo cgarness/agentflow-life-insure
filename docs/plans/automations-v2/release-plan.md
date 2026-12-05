@@ -1,5 +1,15 @@
 # Automations V2 release and rollback plan
 
+## Update a published text step · December 5 review candidate
+
+1. In Automations, open the workflow and edit the draft. Open each text step you want to update. Under **Text purpose**, choose **Inquiry or service follow-up** or **Promotional or marketing** according to the wording. If the step already has a purpose and offers **Update to current SMS rules**, use that action to adopt the new checks. A service response to an inquiry and a promotion have different requirements. Personal and agency saved messages copy wording into the step.
+2. Choose **Save & review**. Confirm the exact wording, purpose, audience, enrollment and delivery settings. **Publish version** activates the reviewed version for new enrollments. Existing drafts can be reopened before choosing a purpose.
+3. To check a previously enrolled contact, open **Activity** and look at the run's version and text status. That run keeps its original wording and purpose. To prevent a queued message before handoff, use **Stop this run**. A provider-accepted message cannot be recalled.
+
+**Release order.** Keep the affected agencies' enrollment and dispatch controls closed during the coordinated change. Inventory any pending dispatches and leases, verify the exact approved preimages, and apply the forward migration. Deploy the compatible worker bundles (including the organization worker and resume worker) and frontend. Rehearse with a simulated provider, verify scoped access and immutable queued versions, then restore the approved controls. External permission requires independent verification of the actual purpose, sender and registered campaign before configuring a route. Each registered sender/campaign has one proof rule per purpose. An informational agency route requires a current publisher agreement and verified coverage of recipient refusals. An external marketing route also requires a current, independently recorded written-permission reference for this number, purpose and campaign. A missing or expired required record holds the text. The migration enables zero external routes. CG Financial's documented website campaign continues to require website proof and confirmed enrollment.
+
+**Recovery.** Close enrollment and dispatch for the affected agencies. Pause workflows with version 3 text steps and keep their runs away from an older worker, which cannot execute the new step definition. Allow in-flight leases to settle and reconcile outstanding provider attempts by their existing receipts. Preserve every version, purpose pin, external proof reference and dispatch record. Revert the frontend and affected Edge bundles to the recorded pre-release versions and apply the reviewed inverse, `supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql`, under the same closed controls. Verify that no such run is claimable before restoring eligible legacy traffic. Resolve new-version runs individually from the preserved history. An uncertain provider attempt requires reconciliation before any further action.
+
 ## Signed production receipts and connected-inbox frontend candidate
 
 `automation-provider-receipt` v1 is live. ID `6f267282-f206-4b88-b293-6a489c977d28`. Each of its 13 files matched the reviewed production candidate. The service uses provider-specific signature checks. Request 188579 (GET) returned 405. Request 188580 (unsigned Resend callback, signing unavailable) returned 503. Neither request could create a delivery. Two pilot Google connections had Gmail read and send scopes and recent syncs when checked at 16:30 Pacific.
@@ -142,7 +152,7 @@ No worker is released with this. Production has no Automations worker today, and
 
 Two effects start once the seven files are in and do not wait for the frontend:
 
-- A version published afterwards, from either editor, gets its SMS consent requirement pinned by the server. Custom wording requires marketing consent even when the first-release editor shows the author an informational choice. Versions published before keep their stored purpose.
+- Under the November V2 release, the server pinned custom wording to marketing even when the first-release editor showed an informational choice. Runs enrolled on those published versions keep their pins. The December 5 candidate introduces explicit purpose selection for newly reviewed wording.
 - A stale draft save, publish or session change now answers HTTP 409 at once. Before, the request never answered because PostgREST retries SQLSTATE 40001 without limit.
 
 Turning enrollment on is not part of this release. When it is later turned on for an agency, V2 tasks and callbacks are created as soon as a published automation is active. Message delivery stays behind its own switch.

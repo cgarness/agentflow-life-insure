@@ -76,6 +76,97 @@ $$;
 
 create temporary table versions(doc integer primary key, id uuid) on commit drop;
 grant select,insert on versions to authenticated;
+-- The original fixture is also used to rehearse the historical V2 installation.
+-- Exercise the candidate contract when that migration has been installed.
+select private.automation_block_fields('send_sms','3') is not null as explicit_sms_purpose \gset
+\if :explicit_sms_purpose
+insert into public.message_templates(id,organization_id,name,type,scope,content,sms_purpose,created_by) values
+  (pg_temp.id(35),pg_temp.id(1),'Saved inquiry','sms','agency','Following up on your inquiry.','informational',pg_temp.id(10)),
+  (pg_temp.id(36),pg_temp.id(1),'Personal inquiry','sms','personal','Following up on your inquiry.',null,pg_temp.id(10));
+-- Pre-existing V2 version with a queued lead. Its old pin remains strict even after the owner republishes.
+insert into public.workflows(id,organization_id,name,status,trigger_type,automation_graph,automation_draft_name,automation_revision)
+  values (pg_temp.id(50),pg_temp.id(1),'Inquiry','active','lead_created',
+    pg_temp.graph('{"type":"lead_created","config":{}}',
+      '[{"type":"send_sms","version":2,"config":{"body":"Old follow-up"}}]'),'Inquiry',2);
+insert into public.workflow_versions(id,organization_id,workflow_id,name,revision,graph,published_at,published_by)
+  select pg_temp.id(51),organization_id,id,name,1,automation_graph,now()-interval '1 day',pg_temp.id(10)
+    from public.workflows where id=pg_temp.id(50);
+insert into private.automation_sms_purposes(organization_id,version_id,node_id,purpose,basis)
+  values (pg_temp.id(1),pg_temp.id(51),pg_temp.id(501)::text,'marketing','custom');
+insert into public.automation_intervals(organization_id,workflow_id,version_id,starts_at)
+  values (pg_temp.id(1),pg_temp.id(50),pg_temp.id(51),now()-interval '1 day');
+update public.workflows set automation_version_id=pg_temp.id(51) where id=pg_temp.id(50);
+update private.automation_release_controls set enrollment_enabled=true,dispatch_enabled=true where organization_id=pg_temp.id(1);
+insert into public.leads(id,organization_id,first_name,phone,state) values(pg_temp.id(70),pg_temp.id(1),'First','+12025550113','CA');
+select public.automation_process_events(25);
+select pg_temp.ok(exists(select from private.automation_runs where organization_id=pg_temp.id(1)
+  and contact_id=pg_temp.id(70) and version_id=pg_temp.id(51) and status='queued'),'pre-existing version has a queued run');
+
+set local role authenticated;
+do $$
+declare s bigint:=pg_temp.session(10); controls jsonb:='{"enrollment_enabled":true,"dispatch_enabled":true}';
+  problems jsonb; needs jsonb; draft jsonb; published jsonb; original_purpose text; new_version uuid;
+begin
+  -- An owner reopening an ambiguous V2 step can see the earlier pin and save without publishing.
+  needs:=public.automation_sms_requirements(pg_temp.id(50));
+  perform pg_temp.ok(jsonb_array_length(needs)=1 and needs#>>'{0,previous_purpose}'='marketing'
+    and needs#>'{0,purpose}'='null'::jsonb and needs#>>'{0,revision}'='2','previous pin is advisory on an ambiguous draft');
+  perform pg_temp.ok(pg_temp.says(public.validate_automation_draft(pg_temp.id(50)),'Choose the SMS purpose'),'ambiguous draft has a specific issue');
+  perform pg_temp.refused(format('select public.publish_automation(%L,2,%s,%L)',pg_temp.id(50),s,controls),'22023');
+
+  -- Config needs the same explicit choice whether typed, copied, or edited. Personal and agency
+  -- copies carry IDs solely for authoring provenance. The steps deliberately have identical text.
+  draft:=pg_temp.graph('{"type":"lead_created","config":{}}',(
+    select jsonb_agg(jsonb_build_object('type','send_sms','version',3,'config',
+      jsonb_strip_nulls(jsonb_build_object('body','Following up on your inquiry.','purpose','informational','template_id',id))) order by n)
+    from (values (1,null::uuid),(2,pg_temp.id(30)),(3,pg_temp.id(35)),(4,pg_temp.id(36))) source(n,id)
+  ));
+  problems:=pg_temp.issues(50,jsonb_set(draft,'{nodes,1,config,purpose}','"manual"'),2,s);
+  perform pg_temp.ok(pg_temp.says(problems,'Choose the SMS purpose'),'manual purpose is refused in an automation');
+  perform pg_temp.refused(format('select public.publish_automation(%L,3,%s,%L)',pg_temp.id(50),s,controls),'22023');
+  perform pg_temp.ok(pg_temp.issues(50,draft,3,s)='[]'::jsonb,'each wording origin validates with the same chosen purpose');
+  needs:=public.automation_sms_requirements(pg_temp.id(50));
+  perform pg_temp.ok(jsonb_array_length(needs)=4 and (select bool_and(item->>'purpose'='informational'
+    and item->>'basis'='author' and item->>'revision'='4') from jsonb_array_elements(needs) item),'reviews match the current draft revision');
+  perform pg_temp.refused(format('select public.publish_automation(%L,3,%s,%L)',pg_temp.id(50),s,controls),'PT409');
+  published:=public.publish_automation(pg_temp.id(50),4,s,controls);
+  new_version:=(published->>'version_id')::uuid;
+  perform pg_temp.ok(new_version<>pg_temp.id(51),'republish creates a new version');
+  insert into versions values (50,new_version);
+  perform pg_temp.ok(public.publish_automation(pg_temp.id(50),5,s,controls)->>'version_id'=new_version::text,
+    'replaying a current publication creates no duplicate version');
+
+  -- Existing V1 drafts keep their declared purpose, including marketing. The worker still
+  -- uses the original authorization contract until a v3 step is published.
+  foreach original_purpose in array array['informational','marketing'] loop
+    draft:=pg_temp.graph('{"type":"lead_created","config":{}}',
+      jsonb_build_array(jsonb_build_object('type','send_sms','version',1,'config',
+        jsonb_build_object('body','A legacy draft','purpose',original_purpose))));
+    perform pg_temp.ok(pg_temp.issues(60,draft,case original_purpose when 'informational' then 0 else 1 end,s)='[]'::jsonb,
+      'explicit legacy purpose validates');
+    needs:=public.automation_sms_requirements(pg_temp.id(60));
+    perform pg_temp.ok(needs#>>'{0,purpose}'=original_purpose,'review preserves explicit legacy purpose');
+  end loop;
+  perform pg_temp.refused('select count(*) from private.automation_sms_purposes','42501');
+  perform pg_temp.session(12);
+  perform pg_temp.refused(format('select public.automation_sms_requirements(%L)',pg_temp.id(50)),'42501');
+  perform pg_temp.refused(format('select public.publish_automation(%L,5,%s,%L)',pg_temp.id(50),pg_temp.session(12),controls),'42501');
+end $$;
+reset role;
+select pg_temp.ok((select count(*)=4 and bool_and(organization_id=pg_temp.id(1) and purpose='informational' and basis='author'
+  and template_id is null and template_hash is null) from private.automation_sms_purposes
+  where version_id=(select id from versions where doc=50)),'published pins match all four reviewed purposes');
+insert into public.leads(id,organization_id,first_name,phone,state) values(pg_temp.id(71),pg_temp.id(1),'Second','+12025550114','CA');
+select public.automation_process_events(25);
+-- Claim both messages after republication through the actual worker RPC. Graph and purpose must follow the enrollment.
+with claims as (select c from public.automation_claim_work(25) c)
+select pg_temp.ok(
+  exists(select from claims where c->>'contact_id'=pg_temp.id(70)::text and c->>'version_id'=pg_temp.id(51)::text
+    and c#>>'{graph,nodes,1,config,body}'='Old follow-up' and c#>>'{context,sms_purpose}'='marketing') and
+  exists(select from claims where c->>'contact_id'=pg_temp.id(71)::text and c->>'version_id'=(select id::text from versions where doc=50)
+    and c#>>'{graph,nodes,1,config,body}'='Following up on your inquiry.' and c#>>'{context,sms_purpose}'='informational'),
+  'queued and future enrollments receive their own published wording and purpose');
+\else
 set local role authenticated;
 do $$
 declare s bigint:=pg_temp.session(10); found jsonb; g jsonb; controls jsonb:='{"enrollment_enabled":false,"dispatch_enabled":false}';
@@ -378,4 +469,5 @@ reset role;
 select pg_temp.ok((select purpose='marketing' and basis='custom' from private.automation_sms_purposes
   where version_id=(select id from versions where doc=50)) and not exists(select from private.automation_sms_purposes
   where version_id=pg_temp.id(51)),'the new version is pinned to marketing consent and the earlier version is left as it was');
+\endif
 rollback;

@@ -23,11 +23,10 @@ export function patchConfig(node: AutomationNode, patch: Record<string, unknown>
   return {...node, config};
 }
 
-/** The first text step definition stored a purpose chosen by the author. Editing moves the step to the current one. */
+/** Wording edits preserve an explicit purpose. Older copied text still needs the author's choice. */
 export function currentSms(node: AutomationNode): AutomationNode {
-  if (node.type !== "send_sms" || node.version !== 1) return node;
-  const {purpose: _purpose, ...config} = node.config;
-  return {...node, version: 2, config};
+  if (node.type !== "send_sms" || node.version >= 3) return node;
+  return {...node, version: 3};
 }
 
 /** The validator names the field at the start of its message, which lets the message sit under that field. */

@@ -1,7 +1,25 @@
 // Run after channel-fixture.sql on a disposable local AgentFlow database, with Deno network limited to loopback.
 import assert from "node:assert/strict";
 import { dispatchChannel } from "../../../supabase/functions/_shared/automations/channel.ts";
-import { allowConsent, calls, db, endpoint, id, testFetch } from "./channel-transport.ts";
+import {
+  type AutomationClaim,
+  runAutomationClaim,
+} from "../../../supabase/functions/_shared/automations/runtime.ts";
+import {
+  allowConsent,
+  calls,
+  db,
+  endpoint,
+  id,
+  interceptOnce,
+  pendingInterceptors,
+  testFetch,
+} from "./channel-transport.ts";
+if (Deno.args[0] === "sms-eligibility") {
+  await verifyEligibility();
+  Deno.exit(0);
+}
+
 allowConsent(false);
 const send = (n: number) =>
   dispatchChannel(
@@ -54,3 +72,230 @@ assert.match(history.data?.provider_message_id ?? "", /^SM[0-9a-f]{32}$/);
 console.log(
   "Verified native Automation SMS consent hold, sticky eligibility, one synthetic provider request, replay and attributed history.",
 );
+
+/** The four inquiry runs share a lead and differ only in how their owner prepared the draft. */
+async function verifyEligibility() {
+  // The helper verifies the disposable container label, internal network and synthetic token claims before SQL.
+  const { sql } = await import("../../../e2e/automations-local/fixture.mjs");
+  const org = id(1), other = id(90);
+  const campaign = "QE" + "a".repeat(32);
+  const phone = (n: number) => "+120255501" + (50 + n);
+  const route = (purpose: "informational" | "marketing") => {
+    const basis = purpose === "informational"
+      ? "agency_attested"
+      : "agency_written";
+    sql(
+      `INSERT INTO private.automation_sms_route_policies(organization_id,sender_id,campaign_sid,purpose,basis,
+      verification_reference,valid_until,refusals_current_until) VALUES ('${org}','${
+        id(3)
+      }','${campaign}',
+      '${purpose}','${basis}','Synthetic campaign verification',now()+interval '1 day',now()+interval '1 hour')`,
+    );
+  };
+  const record = (
+    n: number,
+    decision: "written_permission" | "refused",
+    tenant = org,
+  ) =>
+    sql(
+      `INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,
+      reference,valid_until) VALUES ('${tenant}','${phone(n)}','${
+        decision === "refused" ? "informational" : "marketing"
+      }',
+      '${decision}','${campaign}','Synthetic evidence reference',now()+interval '1 day')`,
+    );
+  const stop = (n: number) =>
+    sql(
+      `select public.sms_record_suppression('${org}','${
+        phone(n)
+      }','stop','fixture-${n}')`,
+    );
+  const dnc = (n: number) =>
+    sql(
+      `INSERT INTO public.dnc_list(organization_id,phone_number,reason,added_by)
+    VALUES('${org}','${phone(n)}','Synthetic agency refusal','${id(2)}')`,
+    );
+  const { data, error } = await db.rpc("automation_claim_work_for_org", {
+    p_organization_id: org,
+    p_limit: 25,
+  });
+  assert.ifError(error);
+  const claims: AutomationClaim[] = data.filter((c: AutomationClaim) =>
+    c.contact_id && c.contact_id >= id(300)
+  );
+  assert.equal(
+    claims.length,
+    19,
+    "four independent inquiry enrollments and fifteen controls",
+  );
+  const step = (n: number) => {
+    const found = claims.filter((c) => c.contact_id === id(300 + n));
+    assert.equal(found.length, 1, "one control run for case " + n);
+    return found[0];
+  };
+  const leased = step(1);
+  const foreign = await db.rpc("automation_sms_authorization", {
+    p_org: other, p_run: leased.run_id, p_token: leased.lease_token,
+    p_node: leased.node_id, p_recipient: phone(1), p_from: "+12025550141", p_purpose: "informational",
+  });
+  assert.ifError(foreign.error);
+  assert.match(foreign.data?.issue ?? "", /leased/i);
+  assert.equal(foreign.data?.basis, undefined);
+  async function attempt(claim: AutomationClaim) {
+    let result: { status: string; reason?: string } | undefined;
+    await runAutomationClaim(
+      db,
+      claim,
+      async (client, leased, node, contact) => {
+        result = await dispatchChannel(client, leased, node, contact, {
+          env: (k) => k === "SUPABASE_URL" ? endpoint : undefined,
+          fetch: testFetch,
+        });
+        return result;
+      },
+    );
+    assert.ok(result);
+    return result;
+  }
+  async function denied(n: number, reason: RegExp) {
+    const count = calls.length;
+    const result = await attempt(step(n));
+    assert.match(
+      result.status,
+      /^(held|skipped)$/,
+      "case " + n + ": " + result.reason,
+    );
+    assert.match(result.reason ?? "", reason, "case " + n + ": " + result.reason);
+    assert.equal(
+      calls.length,
+      count,
+      "provider handoffs for blocked case " + n,
+    );
+  }
+  async function sent(claim: AutomationClaim, expected: string) {
+    const before = calls.length;
+    const result = await attempt(claim);
+    assert.equal(result.status, "accepted", result.reason);
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls[before].get("Body"), expected);
+  }
+  // No route authorization: the website-only contract still applies when an agency holds other proof.
+  allowConsent(false);
+  await denied(1, /permission|website|enrollment|consent/i);
+  allowConsent(true);
+  await denied(2, /confirm|enroll/i);
+  sql(
+    `INSERT INTO public.sms_enrollments(organization_id,phone_e164,informational_confirmed) VALUES('${org}','${
+      phone(3)
+    }',true)`,
+  );
+  await sent(step(3), "Following up on your inquiry.");
+
+  allowConsent(false);
+  route("informational");
+  // A real refusal on this phone in another tenant must not leak into these authorized runs.
+  record(0, "refused", other);
+  const origins = claims.filter((c) => c.contact_id === id(300));
+  for (const claim of origins) {
+    assert.equal(claim.context?.sms_purpose, "informational");
+    await sent(claim, "Following up on your inquiry.");
+    assert.equal(calls.at(-1)?.get("To"), phone(0));
+  }
+  assert.equal(
+    sql(
+      `select count(*) from public.sms_enrollments where organization_id='${org}' and phone_e164='${
+        phone(0)
+      }'`,
+    ),
+    "0",
+  );
+  // The finished lease may report stale work or replay the receipt. Neither path may call the provider again.
+  const before = calls.length;
+  const replay = origins[0];
+  const node = replay.graph.nodes.find((node) => node.id === replay.node_id)!;
+  const replayResult = await dispatchChannel(
+    db,
+    replay,
+    { type: "send_sms", version: node.version, config: node.config },
+    { phone: phone(0) },
+    {
+      env: (k) => k === "SUPABASE_URL" ? endpoint : undefined,
+      fetch: testFetch,
+    },
+  );
+  assert.match(replayResult.status, /^(held|accepted)$/);
+  assert.equal(calls.length, before);
+
+  stop(4);
+  await denied(4, /opted out|stop/i);
+  dnc(5);
+  await denied(5, /do.not.call|DNC/i);
+  const finalCheck = (url: URL) =>
+    url.pathname.endsWith("/rpc/automation_begin_message");
+  interceptOnce(finalCheck, async () => {
+    stop(6);
+  });
+  await denied(6, /opted out|stop/i);
+  interceptOnce(finalCheck, async () => {
+    dnc(7);
+  });
+  await denied(7, /do.not.call|DNC/i);
+  assert.equal(
+    pendingInterceptors(),
+    0,
+    "both late restrictions occurred after reservation",
+  );
+  record(8, "refused");
+  await denied(8, /declined|refus/i);
+  sql(
+    `update private.automation_sms_route_policies set refusals_current_until=now() where organization_id='${org}'`,
+  );
+  await denied(9, /refusal/i);
+  sql(
+    `update private.automation_sms_route_policies set refusals_current_until=now()+interval '1 day' where organization_id='${org}'`,
+  );
+  sql(
+    `update private.automation_channel_policies set local_start=((now() at time zone 'UTC')+interval '2 hours')::time,
+      local_end=((now() at time zone 'UTC')+interval '3 hours')::time where organization_id='${org}' and channel='sms'`,
+  );
+  await denied(10, /window|hours/i);
+  sql(
+    `update private.automation_channel_policies set local_start=((now() at time zone 'UTC')-interval '1 hour')::time,
+      local_end=((now() at time zone 'UTC')+interval '1 hour')::time where organization_id='${org}' and channel='sms'`,
+  );
+  sql(
+    `update public.a2p_numbers set pool_member=false where organization_id='${org}'`,
+  );
+  await denied(11, /sender|registered|number|texting/i);
+  sql(
+    `update public.a2p_numbers set pool_member=true where organization_id='${org}'`,
+  );
+  const raced = calls.length;
+  const race = await Promise.allSettled([attempt(step(12)), attempt(step(12))]);
+  assert.ok(race.some(result => result.status === "fulfilled" && result.value.status === "accepted"));
+  assert.equal(
+    calls.length,
+    raced + 1,
+    "concurrent retry made exactly one provider handoff",
+  );
+  assert.equal(
+    sql(
+      `select count(*) from public.sms_dispatches where organization_id='${org}' and request_key='automation:${
+        step(12).run_id
+      }:${step(12).node_id}' and provider_sid is not null`,
+    ),
+    "1",
+  );
+  assert.equal(sql(`select count(*) from public.sms_dispatches where organization_id='${org}'
+    and phone_e164='${phone(0)}' and automation_sms_basis='agency_attested' and cardinality(evidence_ids)=0 and state='accepted'`), "4");
+  route("marketing");
+  assert.equal(step(13).context?.sms_purpose, "marketing");
+  await denied(13, /written|marketing/i);
+  record(14, "written_permission", other);
+  await denied(14, /written|marketing/i);
+  record(15, "written_permission");
+  await sent(step(15), "Ask about our newest promotion.");
+  console.log(
+    "Passed four equivalent inquiry sends, late and pre-reservation STOP and DNC, website evidence and confirmation, refusal, quiet hours, sender, cross-agency proof, marketing, immutable queued text and single provider handoff on retry.",
+  );
+}

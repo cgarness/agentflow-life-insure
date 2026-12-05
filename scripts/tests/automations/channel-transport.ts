@@ -98,7 +98,8 @@ export const testFetch: typeof fetch = async (input, init) => {
       ...payload,
       allowed: permitted,
       checked_at: new Date().toISOString(),
-      evidence: [{ id: id(99) }],
+      reason: permitted ? 'granted' : 'no_grant',
+      evidence: permitted ? [{ id: id(99) }] : [],
     });
   }
   if (url.hostname === "api.twilio.com" && url.pathname.endsWith("/Messages.json")) {

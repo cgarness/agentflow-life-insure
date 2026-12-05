@@ -107,6 +107,30 @@ function sourceSummary(config: Config) {
   return config.lead_source ? "Source: " + String(config.lead_source) : "";
 }
 
+const authoredSms = {
+  type: "send_sms",
+  version: 1,
+  editor: "sms",
+  after: MESSAGE_TRIGGERS,
+  preview: previewSms,
+  execute: runMessage("send_sms"),
+  label: "Send SMS",
+  description: "Texts the contact.",
+  keywords: ["sms", "text", "message"],
+  category: "action",
+  schema: (z) =>
+    z.object({
+      body: z.string().max(3200),
+      purpose: z.enum(["informational", "marketing"]),
+      template_id: z.string().uuid().optional(),
+    }).strict(),
+  check: (c, trigger) =>
+    !["informational", "marketing"].includes(String(c.purpose))
+      ? "Choose the SMS purpose."
+      : required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
+  summary: (c) => excerpt(c.body, "Write a message"),
+} satisfies BlockDefinition;
+
 export const registrations: BlockDefinition[] = [
   {
     type: "lead_created",
@@ -233,29 +257,7 @@ export const registrations: BlockDefinition[] = [
     schema: (z) => z.object({}).strict(),
     summary: () => "Confirmed policy issuances",
   },
-  {
-    type: "send_sms",
-    version: 1,
-    editor: "sms",
-    after: MESSAGE_TRIGGERS,
-    preview: previewSms,
-    execute: runMessage("send_sms"),
-    label: "Send SMS",
-    description: "Texts the contact.",
-    keywords: ["sms", "text", "message"],
-    category: "action",
-    schema: (z) =>
-      z.object({
-        body: z.string().max(3200),
-        purpose: z.enum(["informational", "marketing"]),
-        template_id: z.string().uuid().optional(),
-      }).strict(),
-    check: (c, trigger) =>
-      !["informational", "marketing"].includes(String(c.purpose))
-        ? "Choose the SMS purpose."
-        : required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
-    summary: (c) => excerpt(c.body, "Write a message"),
-  },
+  authoredSms,
   {
     type: "send_sms",
     version: 2,
@@ -271,6 +273,7 @@ export const registrations: BlockDefinition[] = [
     check: (c, trigger) => required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
     summary: (c) => excerpt(c.body, "Write a message"),
   },
+  { ...authoredSms, version: 3 },
   {
     type: "send_email",
     version: 1,

@@ -609,3 +609,21 @@ Deno.test("verified legacy agency STOP uses its account credential, preserves SM
   assert.ok(f.blocked());
   await assert.rejects(() => inboundCredential(f.db, org, { ...callback, AccountSid: "AC" + "2".repeat(32) }));
 });
+
+
+Deno.test("an agency permission route accepts only a fresh, scoped website decision and never creates website evidence", async () => {
+  const missing = {
+    organization_id: p.organization_id, profile_id: p.uv_profile_id, phone: input.to, purpose: "informational",
+    checked_at: new Date().toISOString(), allowed: false, reason: "no_grant", evidence: [],
+  };
+  const read = (patch: Record<string, unknown>, route: "agency" | "website" = "agency") =>
+    eligibility(p, input.to, "informational", async () => Response.json({ ...missing, ...patch }), route);
+  assert.deepEqual(await read({}), []);
+  await assert.rejects(() => read({}, "website"), /requires website permission for informational/);
+  await assert.rejects(() => read({ reason: "suppressed" }), /opted out/);
+  for (const patch of [
+    { reason: "not_permitted" }, { reason: "no_grant", evidence: [{ id: id(2) }] },
+    { purpose: "marketing" }, { organization_id: id(8) }, { phone: "+12125550111" }, { profile_id: id(88) },
+    { checked_at: "2020-01-01" }, { allowed: true }, { allowed: true, reason: "granted", evidence: [null] },
+  ]) await assert.rejects(() => read(patch));
+});

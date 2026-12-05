@@ -12,6 +12,7 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const rows = page => page.getByRole('list', { name: 'Ordered steps' }).getByRole('listitem');
 const picker = page => page.getByRole('dialog').and(page.locator('[data-state="open"]'));
 const blake = 'ba921000-0000-4000-8000-000000000020';
+const currentSms = sql("select private.automation_block_fields('send_sms','3'::jsonb) is not null") === 't';
 const sent = { sms: [], email: [] };
 
 async function login(n) {
@@ -174,6 +175,7 @@ try {
   await one.getByLabel('Time before', { exact: true }).fill('1');
   await one.getByLabel('Unit', { exact: true }).selectOption('days');
   await add(one, 1, 'Send SMS');
+  if (currentSms) await one.getByLabel('Text purpose', {exact: true}).selectOption('informational');
   await one.getByLabel('Message', { exact: true }).fill('Reminder: your appointment is ');
   await insertField(one, 'Message', 'Appointment date');
   await one.getByLabel('Message', { exact: true }).press('End');
@@ -302,10 +304,11 @@ try {
   await create(one, 'V2 Consent check', 'New lead created');
   await one.getByLabel('Lead source', { exact: true }).selectOption('Consent check');
   await add(one, 0, 'Send SMS');
+  if (currentSms) await one.getByLabel('Text purpose', {exact: true}).selectOption('marketing');
   await one.getByLabel('Message', { exact: true }).fill('Hello {{first_name}}, a new offer for you.');
   const consent = await publish(one);
   assert.equal(sql(`select purpose||'|'||basis from private.automation_sms_purposes p join public.workflow_versions v on v.id=p.version_id
-    where v.workflow_id='${consent}'`), 'marketing|custom');
+    where v.workflow_id='${consent}'`), currentSms ? 'marketing|author' : 'marketing|custom');
   const casey = randomUUID();
   sql(`insert into public.leads(id,organization_id,first_name,phone,lead_source,user_id,assigned_agent_id)
     values ('${casey}','${agency}','Casey','+12025550193','Consent check','${owner}','${owner}')`);
@@ -320,7 +323,7 @@ try {
     assert.deepEqual(item.net.blocked.filter(url => !/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url)), [],
       'The browser attempted a request to an outside service');
   }
-  console.log('PASS consent: hand-written wording was pinned to marketing consent and held (' + held.split('|')[1] + '). ' +
+  console.log('PASS consent: promotional text was pinned to marketing consent and held (' + held.split('|')[1] + '). ' +
     'In total one synthetic text, zero emails and zero requests to any outside service.');
 } catch (error) {
   for (const context of browser.contexts()) for (const page of context.pages()) {

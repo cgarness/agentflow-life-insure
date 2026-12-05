@@ -44,7 +44,21 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  const smsSteps = graph.nodes.filter(node => node.type === "send_sms");
+  const previous = useQuery({
+    queryKey: ["automation-previous-sms-purposes", scope, id, revision],
+    queryFn: () => automationApi.smsRequirements(id),
+    enabled: Boolean(record?.automation_version_id && smsSteps.some(step => !step.config.purpose)),
+    retry: false,
+  });
+
   const localIssues: Issue[] = validateGraph(graph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
+  for (const node of smsSteps) {
+    if (node.version === 2) localIssues.push({node_id: node.id, message: "Choose the SMS purpose."});
+    const issue = localIssues.find(item => item.node_id === node.id);
+    const prior = previous.data?.find(item => item.node_id === node.id && item.revision === revision);
+    if (issue && !node.config.purpose && prior?.previous_purpose) issue.previousSmsPurpose = prior.previous_purpose;
+  }
   // Saved problems stay visible. The open step shows what is still missing as the author fills it in, in place of its
   // saved problems: the two checks word the same problem differently, so showing both would count it twice.
   const openLocal = localIssues.filter(issue => issue.node_id === selected);
@@ -79,10 +93,11 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     const checked = nameSchema.safeParse(name);
     if (!checked.success) throw new Error(checked.error.issues[0].message);
     if (readOnly) throw new Error("This format is available for inspection.");
-    if (!dirty && revision > 0) return;
+    if (!dirty && revision > 0) return revision;
     const saved = await automationApi.save(id, checked.data, graph, revision, session);
     if (!mounted.current) throw new Error("The editor session changed.");
     setRevision(saved.revision); setDirty(false); onSaved(id);
+    return saved.revision;
   }
   const saveDraft = () => act(async () => {
     await save();
@@ -91,7 +106,8 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   });
   const review = () => act(async () => {
     // A draft may be incomplete, so it is saved either way. Only a complete draft moves on to the review.
-    await save();
+    setReviewed(null); setRequirements(null);
+    const savedRevision = await save();
     if (localIssues.length) {
       const saved = await automationApi.validate(id).catch(() => []);
       setIssues(saved.length ? saved : localIssues); setMode("edit");
@@ -100,13 +116,15 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     }
     const [errors, matches, latest, needs] = await Promise.all([
       automationApi.validate(id), automationApi.overlap(id), live.refetch(),
-      // The consent each text will need is a review aid. A failed lookup shows as Unknown and never blocks the review.
-      Promise.resolve().then(() => automationApi.smsRequirements(id)).catch(() => null),
+      smsSteps.length ? automationApi.smsRequirements(id).catch(() => null) : [],
     ]);
     setReviewed(latest.isSuccess ? latest.data.controls : null);
-    setIssues(errors); setOverlap(matches); setRequirements(needs); setMode("review");
+    const verified = Array.isArray(needs) && needs.length === smsSteps.length && smsSteps.every(step => needs.some(item =>
+      item?.node_id === step.id && item.revision === savedRevision && item.basis === "author" &&
+      (item.purpose === "marketing" || item.purpose === "informational") && item.purpose === step.config.purpose));
+    setIssues(errors); setOverlap(matches); setRequirements(verified ? needs : null); setMode("review");
   });
-  const canPublish = mode === "review" && !dirty && !issues.length && !readOnly && !!reviewed && reviewMatches && revisionMatches;
+  const canPublish = mode === "review" && requirements !== null && !dirty && !issues.length && !readOnly && !!reviewed && reviewMatches && revisionMatches;
   const publish = () => act(async () => {
     if (!canPublish || !reviewed) return;
     try {

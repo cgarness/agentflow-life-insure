@@ -83,6 +83,96 @@ async function shot(page, name, { fullPage = false } = {}) {
   screenshots.push(file);
 }
 
+// A standalone check for the current publisher, on the isolated database after the eligibility migration.
+async function verifySmsEligibility() {
+  const { page } = await login('one');
+  const body = 'Following up on your inquiry.';
+  const seed = randomUUID().slice(0, 8);
+  const name = 'SMS purpose ' + seed;
+  const owner = sql(`select id from profiles where organization_id='${agency}' and email='${email('one')}'`);
+  assert.match(owner, /^[a-f0-9-]{36}$/);
+  sql(`update private.automation_release_controls set builder_visible=true,enrollment_enabled=false,dispatch_enabled=false
+      where organization_id='${agency}';
+    insert into public.message_templates(id,organization_id,name,type,scope,content,sms_purpose,created_by) values
+      ('${randomUUID()}','${agency}','Agency ${seed}','sms','agency','${body}','marketing','${owner}'),
+      ('${randomUUID()}','${agency}','Earlier ${seed}','sms','agency','Thank you for your inquiry.','informational','${owner}'),
+      ('${randomUUID()}','${agency}','Personal ${seed}','sms','personal','${body}',null,'${owner}');`);
+  await page.goto(APP + '/automations', { waitUntil: 'domcontentloaded' });
+  const agreement = page.getByRole('heading', { name: 'Communications agreement' });
+  const create = button(page, 'Create automation');
+  await agreement.or(create).first().waitFor();
+  if (await agreement.isVisible()) {
+    await page.getByRole('checkbox').check();
+    await button(page, 'Continue').click();
+  }
+  await create.click();
+  await field(page, 'Automation name').fill(name);
+  await button(page, 'Choose trigger').click();
+  await button(picker(page), 'New lead created').click();
+  await listView(page);
+  for (const [index, origin] of ['typed', 'edited', 'personal', 'agency'].entries()) {
+    await add(page, index, 'Send SMS');
+    const message = field(page, 'Message');
+    if (origin === 'typed') await message.fill(body);
+    if (origin === 'edited') {
+      await useSaved(page, 'Earlier ' + seed);
+      await message.fill(body);
+      await page.getByText('Edited', {exact: true}).waitFor();
+    }
+    if (origin === 'personal') await useSaved(page, 'Personal ' + seed);
+    if (origin === 'agency') await useSaved(page, 'Agency ' + seed);
+    assert.equal(await message.inputValue(), body);
+    const purpose = field(page, 'Text purpose');
+    assert.equal(await purpose.inputValue(), '', origin + ' has no preset purpose');
+    await purpose.focus();
+    await purpose.press('ArrowDown');
+    assert.equal(await purpose.inputValue(), 'informational');
+  }
+  await button(page, 'Save & review').click();
+  const review = page.getByRole('list', { name: 'Steps to publish' });
+  await review.waitFor();
+  assert.equal(await review.getByText('Inquiry or service follow-up', { exact: true }).count(), 4);
+  const id = new URL(page.url()).searchParams.get('workflow');
+  assert.match(id, /^[a-f0-9-]{36}$/);
+  assert.equal(count(`public.workflow_versions where organization_id='${agency}' and workflow_id='${id}'`), 0);
+  await button(page, 'Publish version').click();
+  await page.getByText('Version published.', { exact: true }).waitFor();
+  assert.equal(sql(`select count(*)||'|'||count(distinct p.purpose)||'|'||min(p.purpose)||'|'||min(p.basis)
+      from private.automation_sms_purposes p join public.workflow_versions v on v.id=p.version_id and v.organization_id=p.organization_id
+      where v.organization_id='${agency}' and v.workflow_id='${id}'`), '4|1|informational|author');
+  assert.equal(count(`private.automation_runs where organization_id='${agency}' and workflow_id='${id}'`), 0);
+  await listView(page);
+  const closeDesktop = button(page, 'Close step settings');
+  if (await closeDesktop.isVisible()) await closeDesktop.click();
+  for (const tone of ['light', 'dark']) {
+    await theme(page, tone);
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({width, height: 860});
+      await button(rows(page).nth(1), 'Send SMS').press('Enter');
+      await field(page, 'Text purpose').waitFor();
+      assert.equal(await field(page, 'Text purpose').inputValue(), 'informational');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'No horizontal overflow');
+      if (width === 375) await button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done').press('Enter');
+      else await closeDesktop.click();
+    }
+  }
+  console.log('PASS current SMS builder: four origins, one reviewed and published purpose, zero runs, desktop and mobile in both themes.');
+}
+
+if (process.argv[2] === 'sms-eligibility') {
+  try {
+    await verifySmsEligibility();
+  } catch (error) {
+    for (const context of browser.contexts()) for (const page of context.pages()) {
+      console.error(new URL(page.url()).pathname, (await page.locator('body').innerText().catch(() => '')).slice(-1200));
+    }
+    console.error(evidence.sessions.map(item => ({label: item.label, errors: item.consoleErrors.slice(-3), api: item.net.httpErrors.slice(-6)})));
+    throw error;
+  } finally { await browser.close(); }
+  process.exit(0);
+}
+
+const currentSms = sql("select private.automation_block_fields('send_sms','3'::jsonb) is not null") === 't';
 try {
   const { page, net } = await login('one');
   const owner = sql(`select id from profiles where email='${email('one')}'`);
@@ -137,6 +227,7 @@ try {
   const message = field(page, 'Message');
   await message.waitFor();
   for (const gone of ['Agency template', 'Write my own', 'SMS purpose', 'Message purpose']) assert.equal(await page.getByText(gone, { exact: true }).count(), 0, gone);
+  if (currentSms) await field(page, 'Text purpose').selectOption('informational');
   await message.pressSequentially('Typed straight away');
   assert.equal(await message.inputValue(), 'Typed straight away');
   // Choosing a saved message over existing wording asks first.
@@ -157,6 +248,7 @@ try {
 
   // A second text step: hand-written wording with fields inserted where the cursor is.
   await add(page, 1, 'Send SMS');
+  if (currentSms) await field(page, 'Text purpose').selectOption('marketing');
   await message.fill('Hello , welcome');
   await caret(message, 6);
   await insert(page, 'Message', 'First name');
@@ -241,8 +333,8 @@ try {
   await button(page, 'Save & review').click();
   const review = page.getByRole('list', { name: 'Steps to publish' });
   await review.waitFor();
-  await review.getByText('Informational · unchanged saved message').waitFor();
-  await review.getByText('Requires marketing consent · custom wording').waitFor();
+  await review.getByText(currentSms ? 'Inquiry or service follow-up' : 'Informational · unchanged saved message').waitFor();
+  await review.getByText(currentSms ? 'Promotional or marketing' : 'Requires marketing consent · custom wording').waitFor();
   await page.getByRole('region', { name: 'Publish review controls', exact: true }).getByText('Agency message delivery: On', { exact: true }).waitFor();
   assert.equal(sql(`select status||'|'||(select count(*) from public.workflow_versions where workflow_id='${id}')||'|'||automation_draft_name from public.workflows where id='${id}'`),
     'draft|0|' + title + ' (renamed)');
@@ -253,7 +345,7 @@ try {
   await status.getByText('Agency enrollment: On', { exact: true }).waitFor();
   assert.equal(sql(`select w.status||'|'||count(v.*) from public.workflows w join public.workflow_versions v on v.workflow_id=w.id where w.id='${id}' group by w.status`), 'active|1');
   assert.equal(sql(`select string_agg(purpose||'/'||basis,',' order by purpose) from private.automation_sms_purposes p
-    join public.workflow_versions v on v.id=p.version_id where v.workflow_id='${id}'`), 'informational/saved_message,marketing/custom');
+    join public.workflow_versions v on v.id=p.version_id where v.workflow_id='${id}'`), currentSms ? 'informational/author,marketing/author' : 'informational/saved_message,marketing/custom');
   // A failed status lookup reads Unknown. It never shows a switch as on or off.
   await page.route('**/rest/v1/rpc/automation_access*', route => route.abort());
   await button(status, 'Refresh status').click();

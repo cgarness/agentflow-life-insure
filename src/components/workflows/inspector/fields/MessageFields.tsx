@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,11 +11,15 @@ import SavedMessageMenu from "../SavedMessageMenu";
 import { savedMessageCopy } from "../savedMessages";
 import { currentSms, patchConfig, textValue, type EditorProps } from "../stepConfig";
 import SenderField from "./SenderField";
+import Field from "../Field";
+import { selectStyle } from "../../lib/fieldStyles";
 
-const PURPOSES = ["informational", "marketing"];
+const PURPOSE_LABELS = {informational: "Inquiry or service follow-up", marketing: "Promotional or marketing"};
 
 /** Text and email steps open on the wording itself. Saved messages and fields are optional helpers. */
 export default function MessageFields({graph, node, scope, issues, onChange}: EditorProps) {
+  const purposeId = useId();
+  const previousPurpose = issues.find(issue => issue.previousSmsPurpose)?.previousSmsPurpose;
   const email = node.type === "send_email";
   const channel = email ? "email" : "sms";
   const trigger = triggerNode(graph)?.type;
@@ -27,7 +31,6 @@ export default function MessageFields({graph, node, scope, issues, onChange}: Ed
   const origin = saved ? savedMessageCopy(saved) : null;
   const edited = !!origin && (body !== origin.body || (email && subject !== origin.subject));
 
-  // Any change made here leaves a text step on the current definition, which has no author-chosen purpose.
   const change = (patch: Record<string, unknown>) => onChange(patchConfig(currentSms(node), patch));
 
   function applySaved(message: SavedMessage) {
@@ -51,23 +54,26 @@ export default function MessageFields({graph, node, scope, issues, onChange}: Ed
       onChange={value => change({body: value})}
       tools={<SavedMessageMenu scope={scope} channel={channel} trigger={trigger} buttonRef={menu} onChoose={choose}/>}/>
     {savedId && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      <p className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {saved ? "Started from “" + saved.name + "”" : "Started from a saved message"}
         {edited && <Badge variant="neutral">Edited</Badge>}
-      </p>
+      </div>
       <Button type="button" variant="link" size="sm" className="h-11 px-0 text-xs md:h-8" onClick={() => change({template_id: undefined})}>
         Clear saved message
       </Button>
     </div>}
-    {!email && <p className="text-xs text-muted-foreground">
-      An agency saved message used unchanged keeps the consent type it was saved with. Any other wording, a personal
-      saved message included, needs the contact's marketing consent.
-      The requirement is set when you publish, and your agency's texting rules choose the sender.
-    </p>}
-    {!email && node.version === 1 && !PURPOSES.includes(String(node.config.purpose)) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-3 text-xs">
-      <p>This step was written in an earlier version of the builder.</p>
-      <Button type="button" variant="outline" size="sm" className="h-11 md:h-8" onClick={() => change({})}>Update step</Button>
-    </div>}
+    {!email && <Field id={purposeId} label="Text purpose"
+      hint={previousPurpose && "Previously published as " + PURPOSE_LABELS[previousPurpose].toLowerCase() + "."}>
+      <select id={purposeId} className={selectStyle} value={textValue(node, "purpose")}
+        aria-describedby={previousPurpose ? purposeId + "-hint" : undefined}
+        onChange={event => change({purpose: event.target.value || undefined})}>
+        <option value="">Choose a purpose</option>
+        <option value="informational">{PURPOSE_LABELS.informational}</option>
+        <option value="marketing">{PURPOSE_LABELS.marketing}</option>
+      </select>
+      {node.version === 1 && <Button type="button" variant="outline" size="sm" className="h-11 md:h-8"
+        onClick={() => change({})}>Update to current SMS rules</Button>}
+    </Field>}
     <ReplaceMessageDialog message={asking} onReplace={applySaved} onClose={() => setAsking(null)} onClosed={() => menu.current?.focus()}/>
   </>;
 }

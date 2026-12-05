@@ -54,3 +54,77 @@ BEGIN
  END LOOP;
 END $$;
 COMMIT;
+
+-- Only the custom eligibility rehearsal installs the post-agreement schema.
+\if :{?sms_eligibility}
+BEGIN;
+CREATE FUNCTION pg_temp.sid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
+ SELECT ('aacc0000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid
+$$;
+UPDATE private.automation_session_cutover SET visibility_cutover_at=installed_at WHERE visibility_cutover_at IS NULL;
+INSERT INTO auth.sessions(id,user_id,created_at) VALUES(pg_temp.sid(100),pg_temp.sid(2),clock_timestamp());
+UPDATE public.a2p_registrations SET campaign_sid='QE'||repeat('a',32) WHERE organization_id=pg_temp.sid(1);
+UPDATE private.automation_channel_policies SET daily_limit=100 WHERE organization_id=pg_temp.sid(1) AND channel='sms';
+INSERT INTO public.organizations(id,name,slug) VALUES(pg_temp.sid(90),'Second synthetic agency','second-synthetic-sms');
+INSERT INTO public.message_templates(id,organization_id,created_by,name,type,scope,content,sms_purpose) VALUES
+ (pg_temp.sid(101),pg_temp.sid(1),pg_temp.sid(2),'My inquiry','sms','personal','Following up on your inquiry.','informational'),
+ (pg_temp.sid(102),pg_temp.sid(1),pg_temp.sid(2),'Agency inquiry','sms','agency','Following up on your inquiry.','informational');
+
+CREATE FUNCTION pg_temp.publish(n int, purpose text, body text, previous_revision bigint DEFAULT 0) RETURNS void
+ LANGUAGE plpgsql AS $$
+DECLARE sid bigint:=(public.automation_session_context()->>'revision')::bigint;
+  requirements jsonb; cfg jsonb; graph jsonb; revision bigint:=previous_revision;
+BEGIN
+ cfg:=jsonb_build_object('body',body,'purpose',purpose);
+ IF n IN (3,4) THEN cfg:=cfg||jsonb_build_object('template_id',pg_temp.sid(98+n)); END IF;
+ graph:=jsonb_build_object('format',1,'settings','{"reentry":"once","stop_on_reply":false}'::jsonb,
+   'nodes',jsonb_build_array(jsonb_build_object('type','lead_created','version',1,'id',pg_temp.sid(400),'config','{}'::jsonb),
+     jsonb_build_object('type','send_sms','version',3,'id',pg_temp.sid(401),'config',cfg)),
+   'edges',jsonb_build_array(jsonb_build_object('source',pg_temp.sid(400),'target',pg_temp.sid(401),'id',pg_temp.sid(402))));
+ IF n=2 AND revision=0 THEN
+   PERFORM public.save_automation_draft(pg_temp.sid(200+n),'Edited inquiry',jsonb_set(graph,'{nodes,1,config,body}','"Initial draft"'),revision,sid);
+   revision:=revision+1;
+ END IF;
+ PERFORM public.save_automation_draft(pg_temp.sid(200+n),'SMS fixture '||n,graph,revision,sid);
+ requirements:=public.automation_sms_requirements(pg_temp.sid(200+n));
+ IF jsonb_array_length(requirements)<>1 OR requirements#>>'{0,purpose}' IS DISTINCT FROM purpose
+    OR requirements#>>'{0,revision}' IS DISTINCT FROM (revision+1)::text THEN
+   RAISE EXCEPTION 'Incorrect review requirements: %',requirements;
+ END IF;
+ PERFORM public.publish_automation(pg_temp.sid(200+n),revision+1,sid,'{"dispatch_enabled":true,"enrollment_enabled":true}');
+END $$;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub',pg_temp.sid(2)::text,true);
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.sid(2),'role','authenticated','session_id',pg_temp.sid(100),
+   'app_metadata',jsonb_build_object('organization_id',pg_temp.sid(1)))::text,true);
+SELECT public.accept_communications_agreement('2026-11-28.1',pg_temp.sid(2),pg_temp.sid(1));
+SELECT pg_temp.publish(n,'informational','Following up on your inquiry.') FROM generate_series(1,4) n;
+RESET ROLE;
+-- A normal lead event admits all four published workflows for the same destination.
+INSERT INTO public.leads(id,organization_id,first_name,phone,user_id,assigned_agent_id) VALUES
+  (pg_temp.sid(300),pg_temp.sid(1),'Alex','+12025550150',pg_temp.sid(2),pg_temp.sid(2));
+DO $$ BEGIN
+ IF public.automation_process_events_for_org(pg_temp.sid(1),25)<>4 THEN RAISE EXCEPTION 'Expected four inquiry enrollments'; END IF;
+END $$;
+-- Keep the other checks independent by admitting each remaining synthetic lead only for the workflow under test.
+CREATE FUNCTION pg_temp.add_run(n int,w int) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE destination text:='+120255501'||(n+50)::text; e private.automation_events; active_interval uuid;
+BEGIN
+ INSERT INTO public.leads(id,organization_id,first_name,phone,user_id,assigned_agent_id)
+   VALUES(pg_temp.sid(300+n),pg_temp.sid(1),'Alex',destination,pg_temp.sid(2),pg_temp.sid(2));
+ SELECT * INTO STRICT e FROM private.automation_events WHERE organization_id=pg_temp.sid(1) AND contact_id=pg_temp.sid(300+n) AND event_type='lead_created';
+ SELECT id INTO STRICT active_interval FROM public.automation_intervals WHERE organization_id=e.organization_id AND workflow_id=pg_temp.sid(200+w) AND ends_at IS NULL;
+ IF private.automation_admit_event(e,active_interval)<>1 THEN RAISE EXCEPTION 'Expected admission for %',n; END IF;
+ UPDATE private.automation_events SET processed_at=now() WHERE id=e.id;
+END $$;
+SELECT pg_temp.add_run(n,1) FROM generate_series(1,12) n;
+-- Re-publish after admission. The 16 existing runs must still use their original informational wording and purpose.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.publish(1,'marketing','Ask about our newest promotion.',2);
+RESET ROLE;
+SELECT pg_temp.add_run(n,1) FROM generate_series(13,15) n;
+INSERT INTO private.automation_recipient_facts(organization_id,contact_id,contact_type,channel,destination,timezone_name,valid_until,evidence_reference)
+ SELECT pg_temp.sid(1),id,'lead','sms',phone,'UTC',clock_timestamp()+interval '1 day','Synthetic timezone'
+ FROM public.leads WHERE organization_id=pg_temp.sid(1) AND id BETWEEN pg_temp.sid(300) AND pg_temp.sid(315);
+COMMIT;
+\endif
