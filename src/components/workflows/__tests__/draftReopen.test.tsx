@@ -47,12 +47,13 @@ beforeEach(() => {
 });
 
 describe("reopening a saved draft", () => {
-  it("adopts agency settings for an older step only when the owner saves", async () => {
+  it.each([{version: 2, config: {}}, {version: 1, config: {purpose: null}}])(
+    "adopts agency settings for an incomplete v$version step only when the owner saves", async legacy => {
     const start = "00000000-0000-4000-8000-000000000001", sms = "00000000-0000-4000-8000-000000000002";
     const saved = {...record("Follow-up", 3), automation_version_id: "published",
       automation_graph: {...emptyGraph(), nodes: [
         {id: start, type: "lead_created", version: 1, config: {}},
-        {id: sms, type: "send_sms", version: 2, config: {body: "Following up on your inquiry."}},
+        {id: sms, type: "send_sms", version: legacy.version, config: {...legacy.config, body: "Following up on your inquiry."}},
       ], edges: [{id: "00000000-0000-4000-8000-000000000003", source: start, target: sms}]}};
     h.load.mockResolvedValueOnce(saved);
     h.smsRequirements.mockResolvedValue([{node_id: sms, revision: 3, purpose: null, basis: null, previous_purpose: "marketing"}]);

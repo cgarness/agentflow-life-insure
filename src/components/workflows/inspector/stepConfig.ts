@@ -23,10 +23,12 @@ export function patchConfig(node: AutomationNode, patch: Record<string, unknown>
   return {...node, config};
 }
 
-/** Wording edits preserve an explicit purpose. Older copied text still needs the author's choice. */
+/** Editing preserves an explicit legacy purpose. Incomplete older steps adopt the agency campaign rule. */
 export function currentSms(node: AutomationNode): AutomationNode {
   if (node.type !== "send_sms" || node.version >= 3) return node;
-  return {...node, version: 3};
+  const next = {...node, version: 3};
+  return node.config.purpose === "informational" || node.config.purpose === "marketing"
+    ? next : patchConfig(next, {purpose: undefined});
 }
 
 /** The validator names the field at the start of its message, which lets the message sit under that field. */

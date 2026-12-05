@@ -2,7 +2,7 @@
 
 Chris approved a two-agency implementation on PR #552. New and edited text can be reviewed and published without a purpose dropdown. The server pins the agency campaign rule, resolves the selected sender at delivery and rechecks current restrictions. An independent agency can use verified agency-held permission with no website profile or request. A website-connected campaign retains its evidence and confirmation checks. Explicit refusals survive imports and can be superseded by later verified recipient permission for the same scope. The existing agreement and connected email authorizations remain in effect.
 
-Changed the editor, review, versioned SMS definition, worker, SMS dispatcher, website status and suppression relay, the unreleased migration and inverse, tests, release plan and project guidance. Root TypeScript, the Vite production build, 172 workflow UI cases and the four focused Deno suites passed locally. The isolated two-agency database, browser and rollback rehearsal is part of the PR checks. No production migration, deployment or delivery was authorized.
+Changed the editor, review, versioned SMS definition, worker, SMS dispatcher, website status and suppression relay, the unreleased migration and inverse, tests, release plan and project guidance. Root TypeScript, the Vite production build, 173 workflow UI cases and 66 focused Deno tests including Gmail passed locally. The explicit application typecheck matched the prior 73 diagnostics. The two-agency database, browser and rollback rehearsal runs on each relevant PR change. No production migration, deployment or delivery was authorized.
 
 ## December 5, 2026 — Custom SMS eligibility in Automations · review candidate
 

@@ -157,9 +157,11 @@ SELECT public.accept_communications_agreement('2026-11-28.1',pg_temp.sid(91),pg_
 SELECT pg_temp.publish(80,NULL,'Independent agency follow-up.');
 RESET ROLE;
 INSERT INTO public.leads(id,organization_id,first_name,phone,state,user_id,assigned_agent_id)
- VALUES(pg_temp.sid(900),pg_temp.sid(90),'Alex','+12025550150','CA',pg_temp.sid(91),pg_temp.sid(91));
+ VALUES(pg_temp.sid(900),pg_temp.sid(90),'Alex','+12025550150','CA',pg_temp.sid(91),pg_temp.sid(91)),
+ (pg_temp.sid(901),pg_temp.sid(90),'Sam','+12025550151','CA',pg_temp.sid(91),pg_temp.sid(91));
 SELECT public.automation_process_events_for_org(pg_temp.sid(90),25);
 INSERT INTO private.automation_recipient_facts(organization_id,contact_id,contact_type,channel,destination,timezone_name,valid_until,evidence_reference)
- VALUES(pg_temp.sid(90),pg_temp.sid(900),'lead','sms','+12025550150','UTC',now()+interval '1 day','Synthetic timezone');
+ VALUES(pg_temp.sid(90),pg_temp.sid(900),'lead','sms','+12025550150','UTC',now()+interval '1 day','Synthetic timezone'),
+ (pg_temp.sid(90),pg_temp.sid(901),'lead','sms','+12025550151','UTC',now()+interval '1 day','Synthetic timezone');
 COMMIT;
 \endif

@@ -5,6 +5,8 @@ import { automationApi, type DraftRecord, type Issue, type Option, type SmsRequi
 import { readReleaseControls, sameReleaseControls, type ReleaseControls } from "@/lib/automation-release";
 import { emptyGraph, graphBlock, validateGraph, type AutomationGraph } from "../../../../supabase/functions/_shared/automations/graph";
 
+import { currentSms } from "../inspector/stepConfig";
+
 const nameSchema = z.string().trim().max(100, "Use 100 characters or fewer.");
 export type EditorMode = "edit" | "preview" | "review" | "activity";
 export interface Notice { text: string; tone: "status" | "error" }
@@ -46,9 +48,9 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
 
   // Adopt an older unclassified step only on an explicit save. Validate the same graph that will be saved.
   const needsUpgrade = (node: AutomationGraph["nodes"][number]) => node.type === "send_sms" &&
-    (node.version === 2 || (node.version === 1 && node.config.purpose == null));
+    (node.version === 2 || (node.version === 1 && !["informational", "marketing"].includes(String(node.config.purpose))));
   const nextGraph = graph.nodes.some(needsUpgrade) ? {...graph, nodes: graph.nodes.map(node =>
-    needsUpgrade(node) ? {...node, version: 3} : node)} : graph;
+    needsUpgrade(node) ? currentSms(node) : node)} : graph;
   const smsSteps = nextGraph.nodes.filter(node => node.type === "send_sms");
   const localIssues: Issue[] = validateGraph(nextGraph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
   // Saved problems stay visible. The open step shows what is still missing as the author fills it in, in place of its

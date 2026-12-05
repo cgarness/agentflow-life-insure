@@ -312,6 +312,14 @@ async function verifyEligibility() {
   assert.match((await check()).issue, /configure.*permission source/i);
   sql(`INSERT INTO private.automation_sms_route_policies(organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until,informational_only) VALUES ('${other}','${id(92)}','QE'||repeat('b',32),
     'informational','agency_attested','Independent registration',now()+interval '1 day',now()+interval '1 hour',true)`);
+  // A different imported lead has no local recipient grant or website enrollment. Only the
+  // publisher's agreement and the verified agency-held permission source apply.
+  const fresh: AutomationClaim[] = independent.data.filter((c: AutomationClaim) => c.contact_id === id(901));
+  assert.equal(fresh.length, 1);
+  assert.equal(sql(`SELECT count(*) FROM private.automation_sms_permission_records WHERE organization_id='${other}' AND phone_e164='${phone(1)}'`), "0");
+  assert.equal(sql(`SELECT count(*) FROM public.sms_enrollments WHERE organization_id='${other}' AND phone_e164='${phone(1)}'`), "0");
+  await sent(fresh[0], "Independent agency follow-up.");
+  assert.equal(calls.at(-1)?.get("To"), phone(1));
   assert.match((await check()).issue, /declined informational/);
   sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
     VALUES ('${other}','${phone(0)}','informational','written_permission','QE'||repeat('a',32),'Wrong campaign',now()+interval '1 day')`);
@@ -327,6 +335,6 @@ async function verifyEligibility() {
   assert.equal(calls.at(-1)?.get("From"), "+12025550181");
   assert.equal(websiteReads, firstReads, "Independent tenant must never call a website integration");
   console.log(
-    "Passed four equivalent inquiry sends, late and pre-reservation STOP and DNC, website evidence and confirmation, refusal, quiet hours, sender, cross-agency proof, marketing, immutable queued text and single provider handoff on retry.",
+    `Passed ${claims.length + 2} runs across two agencies with ${calls.length} simulated handoffs. Verified four wording origins, no website calls or recipient enrollment for independent sending, reauthorization, STOP, DNC, mixed campaigns, immutable versions and duplicate prevention.`,
   );
 }

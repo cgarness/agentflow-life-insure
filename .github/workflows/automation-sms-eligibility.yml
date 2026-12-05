@@ -33,6 +33,11 @@ jobs:
           deno-version: v2.5.6
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit && npx vitest run src/components/workflows/__tests__
+      - name: Verify SMS, email and worker authorization
+        run: |
+          deno test --node-modules-dir=manual --no-lock --allow-env --import-map=e2e/automations-local/import-map.json \
+            supabase/functions/_shared/automations/{graph,channel,gmail}_test.ts \
+            supabase/functions/_shared/sms/sms_test.ts supabase/functions/workflow-executor/communications_test.ts
       - name: Install the fixture browser
         run: |
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
