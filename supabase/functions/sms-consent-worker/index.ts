@@ -19,12 +19,7 @@ export async function handle(req: Request) {
         new Date(Date.now() - 86400000).toISOString(),
       ),
     );
-    const stops = checked(
-      await db.from("sms_suppressions").select("*").is("synced_at", null).lte(
-        "retry_at",
-        new Date().toISOString(),
-      ).limit(5),
-    );
+    const stops = checked(await db.rpc("sms_pending_website_suppressions"));
     for (const s of stops ?? []) {
       let ok = false;
       try {

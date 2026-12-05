@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 
 describe("reopening a saved draft", () => {
-  it("lets the owner confirm a purpose on an older published step without changing its saved draft on open", async () => {
+  it("adopts agency settings for an older step only when the owner saves", async () => {
     const start = "00000000-0000-4000-8000-000000000001", sms = "00000000-0000-4000-8000-000000000002";
     const saved = {...record("Follow-up", 3), automation_version_id: "published",
       automation_graph: {...emptyGraph(), nodes: [
@@ -58,17 +58,14 @@ describe("reopening a saved draft", () => {
     h.smsRequirements.mockResolvedValue([{node_id: sms, revision: 3, purpose: null, basis: null, previous_purpose: "marketing"}]);
     mount("/automations?workflow=saved");
     fireEvent.click(await screen.findByRole("button", {name: "Send SMS"}));
-    const purpose = await screen.findByLabelText("Text purpose");
-    await waitFor(() => expect(purpose).toHaveAccessibleDescription("Previously published as promotional or marketing."));
-    expect(purpose).toHaveValue("");
+    expect(screen.queryByLabelText("Text purpose")).toBeNull();
     expect(h.save).not.toHaveBeenCalled();
-    fireEvent.change(purpose, {target: {value: "informational"}});
     fireEvent.click(screen.getByRole("button", {name: "Done"}));
     h.save.mockResolvedValueOnce({id: "saved", revision: 4});
     fireEvent.click(screen.getByRole("button", {name: "Save draft"}));
     await screen.findByText("Draft saved.");
     expect(h.save.mock.calls[0][2].nodes[1]).toEqual({id: sms, type: "send_sms", version: 3,
-      config: {body: "Following up on your inquiry.", purpose: "informational"}});
+      config: {body: "Following up on your inquiry."}});
   });
 
   it("waits for the current record instead of mounting the copy from the last visit", async () => {

@@ -273,7 +273,13 @@ export const registrations: BlockDefinition[] = [
     check: (c, trigger) => required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
     summary: (c) => excerpt(c.body, "Write a message"),
   },
-  { ...authoredSms, version: 3 },
+  {
+    ...authoredSms,
+    version: 3,
+    schema: (z) => z.object({ body: z.string().max(3200), template_id: z.string().uuid().optional(),
+      purpose: z.enum(["informational", "marketing"]).optional() }).strict(),
+    check: (c, trigger) => required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
+  },
   {
     type: "send_email",
     version: 1,

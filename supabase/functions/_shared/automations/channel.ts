@@ -81,7 +81,7 @@ export async function dispatchChannel(
   const rawSubject = String(config.subject ?? config.subject_override ?? "");
   // A version published under the current rules carries a pinned purpose. Earlier versions keep their stored one.
   const purpose = claim.context?.sms_purpose ?? ((node.version ?? 1) === 1 ? config.purpose : undefined);
-  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing") {
+  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing" && !(node.version === 3 && purpose === "campaign")) {
     return { status: "held", reason: "SMS purpose could not be established. Republish this automation." };
   }
   // Asked before a provider request is reserved: an appointment moved or cancelled since the lease holds the

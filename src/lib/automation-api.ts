@@ -34,7 +34,7 @@ export interface DraftRecord {
   automation_version_id: string | null;
 }
 
-export interface Issue { node_id?: string; message: string; previousSmsPurpose?: SmsPurpose }
+export interface Issue { node_id?: string; message: string }
 export interface Option { id: string; name: string }
 export interface DispositionOption { id: string; name: string; color: string }
 export interface SavedMessage {
@@ -47,11 +47,11 @@ export interface SavedMessage {
   sms_purpose: "informational" | "marketing" | null;
 }
 /** Consent requirement the server will pin for an SMS step when this draft is published. */
-export type SmsPurpose = "informational" | "marketing";
+export type SmsPurpose = "informational" | "marketing" | "campaign";
 export interface SmsRequirement {
   node_id: string;
   purpose: SmsPurpose | null;
-  basis: "author" | null;
+  basis: "author" | "campaign" | null;
   revision: number;
   previous_purpose: SmsPurpose | null;
 }

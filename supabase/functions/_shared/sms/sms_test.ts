@@ -611,15 +611,14 @@ Deno.test("verified legacy agency STOP uses its account credential, preserves SM
 });
 
 
-Deno.test("an agency permission route accepts only a fresh, scoped website decision and never creates website evidence", async () => {
+Deno.test("a website permission route requires fresh, scoped affirmative evidence", async () => {
   const missing = {
     organization_id: p.organization_id, profile_id: p.uv_profile_id, phone: input.to, purpose: "informational",
     checked_at: new Date().toISOString(), allowed: false, reason: "no_grant", evidence: [],
   };
-  const read = (patch: Record<string, unknown>, route: "agency" | "website" = "agency") =>
-    eligibility(p, input.to, "informational", async () => Response.json({ ...missing, ...patch }), route);
-  assert.deepEqual(await read({}), []);
-  await assert.rejects(() => read({}, "website"), /requires website permission for informational/);
+  const read = (patch: Record<string, unknown>) =>
+    eligibility(p, input.to, "informational", async () => Response.json({ ...missing, ...patch }), "website");
+  await assert.rejects(() => read({}), /requires website permission for informational/);
   await assert.rejects(() => read({ reason: "suppressed" }), /opted out/);
   for (const patch of [
     { reason: "not_permitted" }, { reason: "no_grant", evidence: [{ id: id(2) }] },

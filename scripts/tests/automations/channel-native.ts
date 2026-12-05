@@ -14,6 +14,7 @@ import {
   interceptOnce,
   pendingInterceptors,
   testFetch,
+  websiteReads,
 } from "./channel-transport.ts";
 if (Deno.args[0] === "sms-eligibility") {
   await verifyEligibility();
@@ -295,6 +296,32 @@ async function verifyEligibility() {
   await denied(14, /written|marketing/i);
   record(15, "written_permission");
   await sent(step(15), "Ask about our newest promotion.");
+  const independent = await db.rpc("automation_claim_work_for_org", {p_organization_id: other, p_limit: 10});
+  assert.ifError(independent.error);
+  const independentRuns: AutomationClaim[] = independent.data.filter((c: AutomationClaim) => c.contact_id === id(900));
+  assert.equal(independentRuns.length, 1);
+  const next = independentRuns[0];
+  assert.equal(next.context?.sms_purpose, "campaign");
+  const firstReads = websiteReads;
+  const check = async () => {
+    const result = await db.rpc("automation_sms_authorization", {p_org: other, p_run: next.run_id, p_token: next.lease_token,
+      p_node: next.node_id, p_recipient: phone(0), p_from: "+12025550181", p_purpose: "campaign"});
+    assert.ifError(result.error);
+    return result.data;
+  };
+  assert.match((await check()).issue, /configure.*permission source/i);
+  sql(`INSERT INTO private.automation_sms_route_policies VALUES ('${other}','${id(92)}','QE'||repeat('b',32),
+    'informational','agency_attested','Independent registration',now()+interval '1 day',now()+interval '1 hour')`);
+  assert.match((await check()).issue, /declined informational/);
+  sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
+    VALUES ('${other}','${phone(0)}','informational','written_permission','QE'||repeat('a',32),'Wrong campaign',now()+interval '1 day')`);
+  assert.match((await check()).issue, /declined informational/);
+  sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
+    VALUES ('${other}','${phone(0)}','informational','written_permission','QE'||repeat('b',32),'Subsequent signed permission',now()+interval '1 day')`);
+  assert.equal((await check()).purpose, "informational");
+  await sent(next, "Independent agency follow-up.");
+  assert.equal(calls.at(-1)?.get("From"), "+12025550181");
+  assert.equal(websiteReads, firstReads, "Independent tenant must never call a website integration");
   console.log(
     "Passed four equivalent inquiry sends, late and pre-reservation STOP and DNC, website evidence and confirmation, refusal, quiet hours, sender, cross-agency proof, marketing, immutable queued text and single provider handoff on retry.",
   );

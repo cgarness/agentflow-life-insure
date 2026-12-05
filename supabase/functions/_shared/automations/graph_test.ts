@@ -363,14 +363,14 @@ Deno.test("preview skips texts and emails for a client or recruit and carries on
   }
 });
 
-Deno.test("current SMS steps require the same explicit purpose regardless of the wording source", () => {
+Deno.test("current SMS steps use agency settings for every wording source and preserve explicit older choices", () => {
   const graph = taskGraph("lead_created");
   const action = graph.nodes.find(node => node.type === "create_task")!;
   action.type = "send_sms";
   action.version = 3;
   for (const provenance of [{}, {template_id: "00000000-0000-4000-8000-000000000008"}]) {
     action.config = {body: "Following up on your inquiry", ...provenance};
-    assert(validateGraph(graph).some(issue => issue.nodeId === action.id && issue.message === "Choose the SMS purpose."), "unclassified");
+    assert(!validateGraph(graph).some(issue => issue.nodeId === action.id), "uses agency rules");
     for (const purpose of ["marketing", "informational"]) {
       action.config.purpose = purpose;
       assert(!validateGraph(graph).some(issue => issue.nodeId === action.id), purpose);

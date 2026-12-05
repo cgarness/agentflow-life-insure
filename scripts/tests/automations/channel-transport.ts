@@ -21,6 +21,7 @@ for (const [token, role] of [[config.SERVICE_ROLE_KEY, "service_role"], [config.
     throw new Error("Current isolated fixture credentials required");
   }
 }
+export let websiteReads = 0;
 export const calls: URLSearchParams[] = [];
 export const emails: { subject: string; text: string; from: string; reply_to: string }[] = [];
 let permitted = true;
@@ -93,6 +94,7 @@ export const testFetch: typeof fetch = async (input, init) => {
     return Response.json({ id: crypto.randomUUID() });
   }
   if (url.pathname.endsWith("/agentflow-consent")) {
+    websiteReads++;
     const payload = JSON.parse(String(init?.body));
     return Response.json({
       ...payload,
@@ -108,11 +110,12 @@ export const testFetch: typeof fetch = async (input, init) => {
     return Response.json({ sid: "SM" + crypto.randomUUID().replaceAll("-", ""), status: "queued" });
   }
   if (url.hostname === "api.twilio.com" || url.hostname === "messaging.twilio.com") {
+    const senderSuffix = /(?:PN|MG)0{30}b1/i.test(url.pathname) ? "b1" : suffix;
     return Response.json({
       sid: url.pathname.match(/PN[0-9a-f]{32}/i)?.[0],
       account_sid: account,
-      phone_number: suffix === "b1" ? "+12025550181" : "+12025550141",
-      service_sid: "MG" + "0".repeat(30) + suffix,
+      phone_number: senderSuffix === "b1" ? "+12025550181" : "+12025550141",
+      service_sid: "MG" + "0".repeat(30) + senderSuffix,
       capabilities: { sms: true },
     });
   }

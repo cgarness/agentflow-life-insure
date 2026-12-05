@@ -4,8 +4,8 @@ export interface Policy {
   organization_id: string;
   enforced: boolean;
   send_enabled: boolean;
-  uv_profile_id: string;
-  uv_project: string;
+  uv_profile_id: string | null;
+  uv_project: string | null;
   sender_name: string;
   selected_phone_ids: string[];
   active_from: string | null;
@@ -48,7 +48,7 @@ export async function bridge(
   payload: Record<string, unknown>,
   transport = fetch,
 ) {
-  if (p.uv_project !== "jzdzeevjpootbeuniygx" || !UUID.test(p.uv_profile_id)) {
+  if (p.uv_project !== "jzdzeevjpootbeuniygx" || !p.uv_profile_id || !UUID.test(p.uv_profile_id)) {
     throw new SmsError(
       "CONSENT_MAPPING",
       "Consent connection needs review.",
@@ -88,7 +88,7 @@ export async function eligibility(
   recipient: string,
   messagePurpose: unknown,
   transport = fetch,
-  requirement: "website" | "agency" | "legacy" = "legacy",
+  requirement: "website" | "legacy" = "legacy",
 ) {
   const normalized = phone(recipient), category = purpose(messagePurpose);
   const result = await bridge(p, {
@@ -109,20 +109,9 @@ export async function eligibility(
       503,
     );
   }
-  // Under a verified agency route, a scoped no_grant means only that the
-  // website supplies no grant. The worker obtains permission separately.
-  if (requirement !== "legacy") {
-    const decision = result.allowed ? result.reason === "granted"
-      : ["suppressed", "no_grant"].includes(result.reason);
-    if (!decision || !Array.isArray(result.evidence)) {
-      throw new SmsError("CONSENT_RESPONSE", "The website permission decision could not be verified.", 503);
-    }
-    if (requirement === "agency" && !result.allowed && result.reason === "no_grant") {
-      if (result.evidence.length) {
-        throw new SmsError("CONSENT_RESPONSE", "The website permission evidence conflicts with its decision.", 503);
-      }
-      return [];
-    }
+  if (requirement === "website" && (!(result.allowed ? result.reason === "granted" :
+    ["suppressed", "no_grant"].includes(result.reason)) || !Array.isArray(result.evidence))) {
+    throw new SmsError("CONSENT_RESPONSE", "The website permission decision could not be verified.", 503);
   }
   if (!result.allowed) {
     throw new SmsError(

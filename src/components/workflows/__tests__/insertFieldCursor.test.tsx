@@ -51,15 +51,11 @@ describe("Insert field", () => {
       expect((screen.getByLabelText(label) as TextControl).maxLength).toBeGreaterThanOrEqual("😀".repeat(limit).length);
     });
 
-  it("opens an existing unclassified draft with its wording intact and requires a purpose", () => {
-    const view = mountInspector(cases[0].node, {issues: [{message: "Choose the SMS purpose.", previousSmsPurpose: "marketing"}]});
-    expect(screen.getByLabelText("Text purpose")).toHaveValue("");
-    expect(screen.getByLabelText("Text purpose")).toHaveAccessibleDescription("Previously published as promotional or marketing.");
-    expect(screen.getByText("Choose the SMS purpose.")).toBeVisible();
+  it("opens an existing draft without changing the wording or asking for a purpose", () => {
+    const view = mountInspector(cases[0].node);
+    expect(screen.getByLabelText("Message")).toHaveValue("Hello , welcome");
+    expect(screen.queryByLabelText("Text purpose")).toBeNull();
     expect(view.changes).toHaveLength(0);
-    fireEvent.change(screen.getByLabelText("Text purpose"), {target: {value: "informational"}});
-    expect(view.latest()).toMatchObject({version: 3, config: {body: "Hello , welcome", purpose: "informational"}});
-    expect(screen.queryByText(/An agency saved message used unchanged/)).toBeNull();
   });
 
   it.each(["typed", "edited", "personal", "agency"])("keeps the same inquiry purpose for %s wording", async origin => {
@@ -68,14 +64,15 @@ describe("Insert field", () => {
       scope: origin === "personal" ? "personal" : "agency", sms_purpose: "marketing", subject: null};
     api.savedMessages.mockResolvedValue({items: [item], more: false});
     const view = mountInspector(step("send_sms", {}, {version: 3}));
-    fireEvent.change(screen.getByLabelText("Text purpose"), {target: {value: "informational"}});
+    expect(screen.queryByLabelText("Text purpose")).toBeNull();
     if (origin === "typed") fireEvent.change(screen.getByLabelText("Message"), {target: {value: body}});
     else {
       fireEvent.click(screen.getByRole("button", {name: "Use saved message"}));
       fireEvent.click(await screen.findByRole("button", {name: item.name}));
       if (origin === "edited") fireEvent.change(screen.getByLabelText("Message"), {target: {value: body}});
     }
-    expect(view.latest().config).toMatchObject({body, purpose: "informational"});
+    expect(view.latest().config.body).toBe(body);
+    expect(view.latest().config).not.toHaveProperty("purpose");
   });
 
   it("keeps explicit marketing when editing first-generation wording", () => {

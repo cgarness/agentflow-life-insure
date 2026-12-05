@@ -1,4 +1,7 @@
 BEGIN;
+-- Retain purpose pins and optional mappings as audit history. Closed controls
+-- keep agencies without a website mapping away from older website-only workers.
+
 
 CREATE OR REPLACE FUNCTION public.automation_activity(p_session_revision bigint,p_viewer_id uuid,p_workflow uuid default null,p_contact uuid default null,p_type text default null,
   p_before_at timestamptz default null,p_before_run uuid default null)
@@ -78,12 +81,13 @@ BEGIN
     RAISE EXCEPTION 'automation_sms_issue:The published SMS permission rules require a compatible worker.';
   END IF;
   PERFORM private.affinity_lock(NEW.organization_id,NEW.phone_e164);
-  IF EXISTS(SELECT FROM private.automation_sms_permission_records f WHERE f.organization_id=NEW.organization_id
-      AND f.phone_e164=NEW.phone_e164 AND f.purpose=NEW.purpose AND f.decision='refused') THEN
+  IF private.automation_sms_refused(NEW.organization_id,NEW.phone_e164,NEW.purpose,
+    (SELECT campaign_sid FROM public.a2p_registrations WHERE organization_id=NEW.organization_id)) THEN
     RAISE EXCEPTION 'automation_sms_issue:skip:The recipient declined % text messages.',NEW.purpose;
   END IF;
   RETURN NEW;
 END $$;
+DROP FUNCTION public.sms_pending_website_suppressions();
 DROP FUNCTION public.automation_prepare_sms_dispatch(uuid,uuid,uuid,text,text,text,text,text,text,uuid[],text,boolean);
 DROP FUNCTION public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text);
 DROP FUNCTION private.affinity_prepare_original(uuid,text,text,text,text,text,text,uuid[],uuid,uuid,text,uuid);

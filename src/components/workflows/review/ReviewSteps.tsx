@@ -18,6 +18,7 @@ interface Props {
 }
 
 const PURPOSES: Record<SmsPurpose, string> = {
+  campaign: "Uses agency texting settings",
   marketing: "Promotional or marketing",
   informational: "Inquiry or service follow-up",
 };

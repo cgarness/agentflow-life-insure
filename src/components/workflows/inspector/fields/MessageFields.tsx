@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,15 +11,9 @@ import SavedMessageMenu from "../SavedMessageMenu";
 import { savedMessageCopy } from "../savedMessages";
 import { currentSms, patchConfig, textValue, type EditorProps } from "../stepConfig";
 import SenderField from "./SenderField";
-import Field from "../Field";
-import { selectStyle } from "../../lib/fieldStyles";
-
-const PURPOSE_LABELS = {informational: "Inquiry or service follow-up", marketing: "Promotional or marketing"};
 
 /** Text and email steps open on the wording itself. Saved messages and fields are optional helpers. */
 export default function MessageFields({graph, node, scope, issues, onChange}: EditorProps) {
-  const purposeId = useId();
-  const previousPurpose = issues.find(issue => issue.previousSmsPurpose)?.previousSmsPurpose;
   const email = node.type === "send_email";
   const channel = email ? "email" : "sms";
   const trigger = triggerNode(graph)?.type;
@@ -62,18 +56,6 @@ export default function MessageFields({graph, node, scope, issues, onChange}: Ed
         Clear saved message
       </Button>
     </div>}
-    {!email && <Field id={purposeId} label="Text purpose"
-      hint={previousPurpose && "Previously published as " + PURPOSE_LABELS[previousPurpose].toLowerCase() + "."}>
-      <select id={purposeId} className={selectStyle} value={textValue(node, "purpose")}
-        aria-describedby={previousPurpose ? purposeId + "-hint" : undefined}
-        onChange={event => change({purpose: event.target.value || undefined})}>
-        <option value="">Choose a purpose</option>
-        <option value="informational">{PURPOSE_LABELS.informational}</option>
-        <option value="marketing">{PURPOSE_LABELS.marketing}</option>
-      </select>
-      {node.version === 1 && <Button type="button" variant="outline" size="sm" className="h-11 md:h-8"
-        onClick={() => change({})}>Update to current SMS rules</Button>}
-    </Field>}
     <ReplaceMessageDialog message={asking} onReplace={applySaved} onClose={() => setAsking(null)} onClosed={() => menu.current?.focus()}/>
   </>;
 }

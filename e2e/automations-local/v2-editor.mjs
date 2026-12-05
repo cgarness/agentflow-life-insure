@@ -122,16 +122,12 @@ async function verifySmsEligibility() {
     if (origin === 'personal') await useSaved(page, 'Personal ' + seed);
     if (origin === 'agency') await useSaved(page, 'Agency ' + seed);
     assert.equal(await message.inputValue(), body);
-    const purpose = field(page, 'Text purpose');
-    assert.equal(await purpose.inputValue(), '', origin + ' has no preset purpose');
-    await purpose.focus();
-    await purpose.press('ArrowDown');
-    assert.equal(await purpose.inputValue(), 'informational');
+    assert.equal(await field(page, 'Text purpose').count(), 0, origin + ' uses agency settings');
   }
   await button(page, 'Save & review').click();
   const review = page.getByRole('list', { name: 'Steps to publish' });
   await review.waitFor();
-  assert.equal(await review.getByText('Inquiry or service follow-up', { exact: true }).count(), 4);
+  assert.equal(await review.getByText('Uses agency texting settings', { exact: true }).count(), 4);
   const id = new URL(page.url()).searchParams.get('workflow');
   assert.match(id, /^[a-f0-9-]{36}$/);
   assert.equal(count(`public.workflow_versions where organization_id='${agency}' and workflow_id='${id}'`), 0);
@@ -139,7 +135,7 @@ async function verifySmsEligibility() {
   await page.getByText('Version published.', { exact: true }).waitFor();
   assert.equal(sql(`select count(*)||'|'||count(distinct p.purpose)||'|'||min(p.purpose)||'|'||min(p.basis)
       from private.automation_sms_purposes p join public.workflow_versions v on v.id=p.version_id and v.organization_id=p.organization_id
-      where v.organization_id='${agency}' and v.workflow_id='${id}'`), '4|1|informational|author');
+      where v.organization_id='${agency}' and v.workflow_id='${id}'`), '4|1|campaign|campaign');
   assert.equal(count(`private.automation_runs where organization_id='${agency}' and workflow_id='${id}'`), 0);
   await listView(page);
   const closeDesktop = button(page, 'Close step settings');
@@ -149,8 +145,8 @@ async function verifySmsEligibility() {
     for (const width of [375, 1440]) {
       await page.setViewportSize({width, height: 860});
       await button(rows(page).nth(1), 'Send SMS').press('Enter');
-      await field(page, 'Text purpose').waitFor();
-      assert.equal(await field(page, 'Text purpose').inputValue(), 'informational');
+      await field(page, 'Message').waitFor();
+      assert.equal(await field(page, 'Text purpose').count(), 0);
       // Layout changes at the breakpoint while the mobile sheet animates in. Check the open inspector.
       const done = button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done');
       if (width === 375) await done.click({trial: true});
@@ -237,7 +233,7 @@ try {
   const message = field(page, 'Message');
   await message.waitFor();
   for (const gone of ['Agency template', 'Write my own', 'SMS purpose', 'Message purpose']) assert.equal(await page.getByText(gone, { exact: true }).count(), 0, gone);
-  if (currentSms) await field(page, 'Text purpose').selectOption('informational');
+  if (currentSms) assert.equal(await field(page, 'Text purpose').count(), 0);
   await message.pressSequentially('Typed straight away');
   assert.equal(await message.inputValue(), 'Typed straight away');
   // Choosing a saved message over existing wording asks first.
@@ -258,7 +254,7 @@ try {
 
   // A second text step: hand-written wording with fields inserted where the cursor is.
   await add(page, 1, 'Send SMS');
-  if (currentSms) await field(page, 'Text purpose').selectOption('marketing');
+  if (currentSms) assert.equal(await field(page, 'Text purpose').count(), 0);
   await message.fill('Hello , welcome');
   await caret(message, 6);
   await insert(page, 'Message', 'First name');
@@ -343,8 +339,11 @@ try {
   await button(page, 'Save & review').click();
   const review = page.getByRole('list', { name: 'Steps to publish' });
   await review.waitFor();
-  await review.getByText(currentSms ? 'Inquiry or service follow-up' : 'Informational · unchanged saved message').waitFor();
-  await review.getByText(currentSms ? 'Promotional or marketing' : 'Requires marketing consent · custom wording').waitFor();
+  if (currentSms) await review.getByText('Uses agency texting settings', {exact:true}).nth(1).waitFor();
+  else {
+    await review.getByText('Informational · unchanged saved message').waitFor();
+    await review.getByText('Requires marketing consent · custom wording').waitFor();
+  }
   await page.getByRole('region', { name: 'Publish review controls', exact: true }).getByText('Agency message delivery: On', { exact: true }).waitFor();
   assert.equal(sql(`select status||'|'||(select count(*) from public.workflow_versions where workflow_id='${id}')||'|'||automation_draft_name from public.workflows where id='${id}'`),
     'draft|0|' + title + ' (renamed)');
@@ -355,7 +354,7 @@ try {
   await status.getByText('Agency enrollment: On', { exact: true }).waitFor();
   assert.equal(sql(`select w.status||'|'||count(v.*) from public.workflows w join public.workflow_versions v on v.workflow_id=w.id where w.id='${id}' group by w.status`), 'active|1');
   assert.equal(sql(`select string_agg(purpose||'/'||basis,',' order by purpose) from private.automation_sms_purposes p
-    join public.workflow_versions v on v.id=p.version_id where v.workflow_id='${id}'`), currentSms ? 'informational/author,marketing/author' : 'informational/saved_message,marketing/custom');
+    join public.workflow_versions v on v.id=p.version_id where v.workflow_id='${id}'`), currentSms ? 'campaign/campaign,campaign/campaign' : 'informational/saved_message,marketing/custom');
   // A failed status lookup reads Unknown. It never shows a switch as on or off.
   await page.route('**/rest/v1/rpc/automation_access*', route => route.abort());
   await button(status, 'Refresh status').click();

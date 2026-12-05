@@ -45,20 +45,7 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const smsSteps = graph.nodes.filter(node => node.type === "send_sms");
-  const previous = useQuery({
-    queryKey: ["automation-previous-sms-purposes", scope, id, revision],
-    queryFn: () => automationApi.smsRequirements(id),
-    enabled: Boolean(record?.automation_version_id && smsSteps.some(step => !step.config.purpose)),
-    retry: false,
-  });
-
   const localIssues: Issue[] = validateGraph(graph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
-  for (const node of smsSteps) {
-    if (node.version === 2) localIssues.push({node_id: node.id, message: "Choose the SMS purpose."});
-    const issue = localIssues.find(item => item.node_id === node.id);
-    const prior = previous.data?.find(item => item.node_id === node.id && item.revision === revision);
-    if (issue && !node.config.purpose && prior?.previous_purpose) issue.previousSmsPurpose = prior.previous_purpose;
-  }
   // Saved problems stay visible. The open step shows what is still missing as the author fills it in, in place of its
   // saved problems: the two checks word the same problem differently, so showing both would count it twice.
   const openLocal = localIssues.filter(issue => issue.node_id === selected);
@@ -93,9 +80,14 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     const checked = nameSchema.safeParse(name);
     if (!checked.success) throw new Error(checked.error.issues[0].message);
     if (readOnly) throw new Error("This format is available for inspection.");
-    if (!dirty && revision > 0) return revision;
-    const saved = await automationApi.save(id, checked.data, graph, revision, session);
+    // The owner explicitly saves or reviews. Only this draft adopts the current rules.
+    const upgrade = smsSteps.some(node => node.version === 2);
+    if (!dirty && revision > 0 && !upgrade) return revision;
+    const next = upgrade ? {...graph, nodes: graph.nodes.map(node => node.type === "send_sms" && node.version === 2
+      ? {...node, version: 3} : node)} : graph;
+    const saved = await automationApi.save(id, checked.data, next, revision, session);
     if (!mounted.current) throw new Error("The editor session changed.");
+    if (upgrade) setGraph(next);
     setRevision(saved.revision); setDirty(false); onSaved(id);
     return saved.revision;
   }
@@ -120,8 +112,9 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     ]);
     setReviewed(latest.isSuccess ? latest.data.controls : null);
     const verified = Array.isArray(needs) && needs.length === smsSteps.length && smsSteps.every(step => needs.some(item =>
-      item?.node_id === step.id && item.revision === savedRevision && item.basis === "author" &&
-      (item.purpose === "marketing" || item.purpose === "informational") && item.purpose === step.config.purpose));
+      item?.node_id === step.id && item.revision === savedRevision &&
+      (step.config.purpose ? item.basis === "author" && item.purpose === step.config.purpose
+        : item.basis === "campaign" && item.purpose === "campaign")));
     setIssues(errors); setOverlap(matches); setRequirements(verified ? needs : null); setMode("review");
   });
   const canPublish = mode === "review" && requirements !== null && !dirty && !issues.length && !readOnly && !!reviewed && reviewMatches && revisionMatches;

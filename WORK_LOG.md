@@ -1,3 +1,9 @@
+## December 5, 2026 — Agency-owned SMS and email in Automations · review branch
+
+Chris approved a two-agency implementation on PR #552. New and edited text can be reviewed and published without a purpose dropdown. The server pins the agency campaign rule, resolves the selected sender at delivery and rechecks current restrictions. An independent agency can use verified agency-held permission with no website profile or request. A website-connected campaign retains its evidence and confirmation checks. Explicit refusals survive imports and can be superseded by later verified recipient permission for the same scope. The existing agreement and connected email authorizations remain in effect.
+
+Changed the editor, review, versioned SMS definition, worker, SMS dispatcher, website status and suppression relay, the unreleased migration and inverse, tests, release plan and project guidance. Root TypeScript, the Vite production build, 172 workflow UI cases and the four focused Deno suites passed locally. The isolated two-agency database, browser and rollback rehearsal is part of the PR checks. No production migration, deployment or delivery was authorized.
+
 ## December 5, 2026 — Custom SMS eligibility in Automations · review candidate
 
 The text step now asks for its purpose. The editor preserves that choice when wording changes or a saved message is copied. Review verifies the server's purpose for the saved revision and publication pins it to the version and step. Older drafts can be reopened and completed. Existing runs continue with their published text and purpose, while current delivery restrictions still apply.

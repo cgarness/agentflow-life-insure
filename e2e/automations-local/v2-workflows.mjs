@@ -175,7 +175,7 @@ try {
   await one.getByLabel('Time before', { exact: true }).fill('1');
   await one.getByLabel('Unit', { exact: true }).selectOption('days');
   await add(one, 1, 'Send SMS');
-  if (currentSms) await one.getByLabel('Text purpose', {exact: true}).selectOption('informational');
+  if (currentSms) assert.equal(await one.getByLabel('Text purpose', {exact: true}).count(), 0);
   await one.getByLabel('Message', { exact: true }).fill('Reminder: your appointment is ');
   await insertField(one, 'Message', 'Appointment date');
   await one.getByLabel('Message', { exact: true }).press('End');
@@ -304,7 +304,7 @@ try {
   await create(one, 'V2 Consent check', 'New lead created');
   await one.getByLabel('Lead source', { exact: true }).selectOption('Consent check');
   await add(one, 0, 'Send SMS');
-  if (currentSms) await one.getByLabel('Text purpose', {exact: true}).selectOption('marketing');
+  if (currentSms) assert.equal(await one.getByLabel('Text purpose', {exact: true}).count(), 0);
   await one.getByLabel('Message', { exact: true }).fill('Hello {{first_name}}, a new offer for you.');
   const consent = await publish(one);
   assert.equal(sql(`select purpose||'|'||basis from private.automation_sms_purposes p join public.workflow_versions v on v.id=p.version_id

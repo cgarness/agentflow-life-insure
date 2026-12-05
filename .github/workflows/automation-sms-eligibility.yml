@@ -1,0 +1,42 @@
+name: Automation SMS eligibility
+on:
+  pull_request:
+    paths:
+      - 'src/components/workflows/**'
+      - 'supabase/functions/_shared/automations/**'
+      - 'supabase/functions/_shared/sms/**'
+      - 'supabase/migrations/*automation_sms_eligibility.sql'
+      - 'supabase/migrations/rollback/*automation_sms_eligibility.rollback.sql'
+      - 'supabase/tests/automation_v2_authoring.sql'
+      - 'scripts/tests/automations/**'
+      - 'e2e/automations-local/**'
+      - '.github/workflows/automation-sms-eligibility.yml'
+permissions:
+  contents: read
+concurrency:
+  group: automation-sms-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit && npx vitest run src/components/workflows/__tests__
+      - name: Install the fixture browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
+          "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Run worker and two-agency database rehearsal with simulated providers
+        run: bash e2e/automations-local/run.sh sms-eligibility

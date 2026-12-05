@@ -65,7 +65,7 @@ export async function handle(req: Request) {
         selected_senders: p.selected_phone_ids.length,
         pending_confirmations: pending.count,
         review_sends: review.count,
-        pending_suppressions: relay.count,
+        pending_suppressions: p.uv_profile_id ? relay.count : 0,
       });
     }
     const caller = createClient(
@@ -102,6 +102,11 @@ export async function handle(req: Request) {
         p_phone: recipient,
       }),
     );
+    if (!p.uv_profile_id && !p.uv_project) {
+      // These flags describe website evidence only. Manual sending follows the local restrictions.
+      return json({ enforced: true, send_enabled: p.send_enabled, provider_ready: providerReady, suppressed: !!local,
+        informational: false, marketing: false, informational_confirmed: false, marketing_confirmed: false });
+    }
     const e = checked(
       await db.from("sms_enrollments").select(
         "informational_confirmed,marketing_confirmed",

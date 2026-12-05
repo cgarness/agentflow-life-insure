@@ -114,11 +114,11 @@ begin
   perform pg_temp.ok(pg_temp.says(public.validate_automation_draft(pg_temp.id(50)),'Choose the SMS purpose'),'ambiguous draft has a specific issue');
   perform pg_temp.refused(format('select public.publish_automation(%L,2,%s,%L)',pg_temp.id(50),s,controls),'22023');
 
-  -- Config needs the same explicit choice whether typed, copied, or edited. Personal and agency
+  -- The agency campaign rule applies whether typed, copied, or edited. Personal and agency
   -- copies carry IDs solely for authoring provenance. The steps deliberately have identical text.
   draft:=pg_temp.graph('{"type":"lead_created","config":{}}',(
     select jsonb_agg(jsonb_build_object('type','send_sms','version',3,'config',
-      jsonb_strip_nulls(jsonb_build_object('body','Following up on your inquiry.','purpose','informational','template_id',id))) order by n)
+      jsonb_strip_nulls(jsonb_build_object('body','Following up on your inquiry.','template_id',id))) order by n)
     from (values (1,null::uuid),(2,pg_temp.id(30)),(3,pg_temp.id(35)),(4,pg_temp.id(36))) source(n,id)
   ));
   problems:=pg_temp.issues(50,jsonb_set(draft,'{nodes,1,config,purpose}','"manual"'),2,s);
@@ -126,8 +126,8 @@ begin
   perform pg_temp.refused(format('select public.publish_automation(%L,3,%s,%L)',pg_temp.id(50),s,controls),'22023');
   perform pg_temp.ok(pg_temp.issues(50,draft,3,s)='[]'::jsonb,'each wording origin validates with the same chosen purpose');
   needs:=public.automation_sms_requirements(pg_temp.id(50));
-  perform pg_temp.ok(jsonb_array_length(needs)=4 and (select bool_and(item->>'purpose'='informational'
-    and item->>'basis'='author' and item->>'revision'='4') from jsonb_array_elements(needs) item),'reviews match the current draft revision');
+  perform pg_temp.ok(jsonb_array_length(needs)=4 and (select bool_and(item->>'purpose'='campaign'
+    and item->>'basis'='campaign' and item->>'revision'='4') from jsonb_array_elements(needs) item),'reviews match the current draft revision');
   perform pg_temp.refused(format('select public.publish_automation(%L,3,%s,%L)',pg_temp.id(50),s,controls),'PT409');
   published:=public.publish_automation(pg_temp.id(50),4,s,controls);
   new_version:=(published->>'version_id')::uuid;
@@ -153,7 +153,7 @@ begin
   perform pg_temp.refused(format('select public.publish_automation(%L,5,%s,%L)',pg_temp.id(50),pg_temp.session(12),controls),'42501');
 end $$;
 reset role;
-select pg_temp.ok((select count(*)=4 and bool_and(organization_id=pg_temp.id(1) and purpose='informational' and basis='author'
+select pg_temp.ok((select count(*)=4 and bool_and(organization_id=pg_temp.id(1) and purpose='campaign' and basis='campaign'
   and template_id is null and template_hash is null) from private.automation_sms_purposes
   where version_id=(select id from versions where doc=50)),'published pins match all four reviewed purposes');
 insert into public.leads(id,organization_id,first_name,phone,state) values(pg_temp.id(71),pg_temp.id(1),'Second','+12025550114','CA');
@@ -164,7 +164,7 @@ select pg_temp.ok(
   exists(select from claims where c->>'contact_id'=pg_temp.id(70)::text and c->>'version_id'=pg_temp.id(51)::text
     and c#>>'{graph,nodes,1,config,body}'='Old follow-up' and c#>>'{context,sms_purpose}'='marketing') and
   exists(select from claims where c->>'contact_id'=pg_temp.id(71)::text and c->>'version_id'=(select id::text from versions where doc=50)
-    and c#>>'{graph,nodes,1,config,body}'='Following up on your inquiry.' and c#>>'{context,sms_purpose}'='informational'),
+    and c#>>'{graph,nodes,1,config,body}'='Following up on your inquiry.' and c#>>'{context,sms_purpose}'='campaign'),
   'queued and future enrollments receive their own published wording and purpose');
 \else
 set local role authenticated;

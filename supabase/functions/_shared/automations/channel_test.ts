@@ -356,7 +356,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
           return { data: { from_number: "+19095550100", account_sid: sid("AC"), service_sid: sid("MG"),
             uv_profile_id: uuid(5), uv_project: "jzdzeevjpootbeuniygx",
             organization_id: org, run_id: smsClaim.run_id, node_id: smsClaim.node_id, version_id: smsClaim.version_id,
-            contact_id: smsClaim.contact_id, recipient: smsLead.phone, purpose: args.p_purpose,
+            contact_id: smsClaim.contact_id, recipient: smsLead.phone, purpose: args.p_purpose === "campaign" ? "informational" : args.p_purpose,
             ...(routeAnswers.length > 1 ? routeAnswers.shift() : routeAnswers[0]) }, error: null };
         }
         case "automation_prepare_sms_dispatch": {
@@ -367,7 +367,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
           }
           reservations.push(args);
           const prior = { organization_id: org, request_key: `automation:${smsClaim.run_id}:${smsClaim.node_id}`,
-            from_number: args.p_from, payload_hash: args.p_hash, automation_sms_basis: args.p_basis, state: "prepared" };
+            from_number: args.p_from, payload_hash: args.p_hash, automation_sms_basis: args.p_basis, purpose: args.p_purpose, state: "prepared" };
           rows.sms_dispatches.push(prior);
           return { data: prior, error: null };
         }
@@ -583,7 +583,7 @@ Deno.test("a v3 inquiry uses only a pinned purpose and independently authorized 
   const path = smsPath([null], "no_grant", "ok", [{ basis: "agency_attested" }]);
   const result = await sendText(path, 3, "informational");
   assert(result.status === "accepted" && path.posts() === 1, JSON.stringify(result));
-  assert(count(path.calls, "consent") === 2 && count(path.calls, "automation_sms_authorization") === 2, "missing final eligibility");
+  assert(count(path.calls, "consent") === 0 && count(path.calls, "automation_sms_authorization") === 2, "missing final eligibility");
   assert(!path.calls.includes("sms_prepare_dispatch"), "used the legacy reservation");
   const reservation = path.reservations[0];
   assert(reservation.p_basis === "agency_attested" && reservation.p_purpose === "informational" &&
@@ -596,11 +596,11 @@ Deno.test("a v3 inquiry uses only a pinned purpose and independently authorized 
 
 Deno.test("agency permission cannot override a later refusal, changed campaign or unverifiable website response", async () => {
   for (const [consent, routes, status, match] of [
-    [["no_grant", "suppressed"], [{ basis: "agency_attested" }], "skipped", /opted out/],
+    [["unavailable"], [{ basis: "agency_attested" }, { issue: "skip:The recipient declined informational text messages." }], "skipped", /declined/],
     [["no_grant"], [{ basis: "agency_attested" }, { issue: "skip:The recipient is on the agency do-not-call list" }], "skipped", /do-not-call/],
     [["no_grant"], [{ basis: "agency_attested" }, { basis: "agency_attested", service_sid: "other" }], "held", /route changed/],
-    [["no_grant", "unknown_decision"], [{ basis: "agency_attested" }], "held", /could not be verified/],
-    [["unavailable"], [{ basis: "agency_attested" }], "held", /could not be verified/],
+    [["unknown_decision"], [{ basis: "website" }], "held", /could not be verified/],
+    [["unavailable"], [{ basis: "website" }], "held", /could not be verified/],
     [["no_grant"], [{ basis: "website" }], "held", /requires website permission for informational/],
     [["no_grant"], [{ basis: "agency_attested", organization_id: uuid(900) }], "held", /does not match/],
   ] as const) {
