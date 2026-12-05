@@ -44,8 +44,13 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const smsSteps = graph.nodes.filter(node => node.type === "send_sms");
-  const localIssues: Issue[] = validateGraph(graph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
+  // Adopt an older unclassified step only on an explicit save. Validate the same graph that will be saved.
+  const needsUpgrade = (node: AutomationGraph["nodes"][number]) => node.type === "send_sms" &&
+    (node.version === 2 || (node.version === 1 && node.config.purpose == null));
+  const nextGraph = graph.nodes.some(needsUpgrade) ? {...graph, nodes: graph.nodes.map(node =>
+    needsUpgrade(node) ? {...node, version: 3} : node)} : graph;
+  const smsSteps = nextGraph.nodes.filter(node => node.type === "send_sms");
+  const localIssues: Issue[] = validateGraph(nextGraph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
   // Saved problems stay visible. The open step shows what is still missing as the author fills it in, in place of its
   // saved problems: the two checks word the same problem differently, so showing both would count it twice.
   const openLocal = localIssues.filter(issue => issue.node_id === selected);
@@ -80,14 +85,10 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     const checked = nameSchema.safeParse(name);
     if (!checked.success) throw new Error(checked.error.issues[0].message);
     if (readOnly) throw new Error("This format is available for inspection.");
-    // The owner explicitly saves or reviews. Only this draft adopts the current rules.
-    const upgrade = smsSteps.some(node => node.version === 2);
-    if (!dirty && revision > 0 && !upgrade) return revision;
-    const next = upgrade ? {...graph, nodes: graph.nodes.map(node => node.type === "send_sms" && node.version === 2
-      ? {...node, version: 3} : node)} : graph;
-    const saved = await automationApi.save(id, checked.data, next, revision, session);
+    if (!dirty && revision > 0 && nextGraph === graph) return revision;
+    const saved = await automationApi.save(id, checked.data, nextGraph, revision, session);
     if (!mounted.current) throw new Error("The editor session changed.");
-    if (upgrade) setGraph(next);
+    if (nextGraph !== graph) setGraph(nextGraph);
     setRevision(saved.revision); setDirty(false); onSaved(id);
     return saved.revision;
   }

@@ -120,7 +120,7 @@ SELECT set_config('request.jwt.claim.sub',pg_temp.sid(2)::text,true);
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.sid(2),'role','authenticated','session_id',pg_temp.sid(100),
    'app_metadata',jsonb_build_object('organization_id',pg_temp.sid(1)))::text,true);
 SELECT public.accept_communications_agreement('2026-11-28.1',pg_temp.sid(2),pg_temp.sid(1));
-SELECT pg_temp.publish(n,'informational','Following up on your inquiry.') FROM generate_series(1,4) n;
+SELECT pg_temp.publish(n,NULL,'Following up on your inquiry.') FROM generate_series(1,4) n;
 RESET ROLE;
 -- A normal lead event admits all four published workflows for the same destination.
 INSERT INTO public.leads(id,organization_id,first_name,phone,user_id,assigned_agent_id) VALUES

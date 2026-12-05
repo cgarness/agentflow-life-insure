@@ -117,10 +117,26 @@ CREATE TABLE IF NOT EXISTS private.automation_sms_route_policies (
   verification_reference text NOT NULL CHECK (btrim(verification_reference) <> ''),
   valid_until timestamptz NOT NULL,
   refusals_current_until timestamptz NOT NULL,
+  -- Set only after the registered campaign itself is verified for informational use only.
+  informational_only boolean NOT NULL DEFAULT false CHECK (NOT informational_only OR purpose='informational'),
   PRIMARY KEY (organization_id, sender_id, campaign_sid, purpose),
   CHECK ((purpose='informational' AND basis='agency_attested') OR
          (purpose='marketing' AND basis='agency_written'))
 );
+-- Serialize changes to a sender's verified terms with final authorization, which
+-- already holds a shared lock on the same registration.
+CREATE OR REPLACE FUNCTION private.automation_sms_route_lock() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $$
+BEGIN
+  PERFORM 1 FROM public.a2p_registrations r WHERE r.organization_id=coalesce(NEW.organization_id,OLD.organization_id)
+    FOR UPDATE;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION private.automation_sms_route_lock() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS automation_sms_route_lock ON private.automation_sms_route_policies;
+CREATE TRIGGER automation_sms_route_lock BEFORE INSERT OR UPDATE OR DELETE ON private.automation_sms_route_policies
+  FOR EACH ROW EXECUTE FUNCTION private.automation_sms_route_lock();
 CREATE TABLE IF NOT EXISTS private.automation_sms_permission_records (
   organization_id uuid NOT NULL REFERENCES public.organizations(id),
   id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -262,7 +278,7 @@ BEGIN
   -- Include expired rules in classification so expiry cannot relax a requirement.
   required_purpose:=pinned;
   IF pinned='campaign' THEN
-    SELECT CASE WHEN count(*)>0 AND bool_and(ap.purpose='informational') THEN 'informational' ELSE 'marketing' END
+    SELECT CASE WHEN count(*)>0 AND bool_and(ap.informational_only AND ap.purpose='informational') THEN 'informational' ELSE 'marketing' END
       INTO required_purpose FROM private.automation_sms_route_policies ap WHERE ap.organization_id=p_org
       AND ap.sender_id=sender.id AND ap.campaign_sid=reg.campaign_sid;
   END IF;

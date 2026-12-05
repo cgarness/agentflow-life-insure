@@ -87,10 +87,10 @@ async function verifyEligibility() {
       : "agency_written";
     sql(
       `INSERT INTO private.automation_sms_route_policies(organization_id,sender_id,campaign_sid,purpose,basis,
-      verification_reference,valid_until,refusals_current_until) VALUES ('${org}','${
+      verification_reference,valid_until,refusals_current_until,informational_only) VALUES ('${org}','${
         id(3)
       }','${campaign}',
-      '${purpose}','${basis}','Synthetic campaign verification',now()+interval '1 day',now()+interval '1 hour')`,
+      '${purpose}','${basis}','Synthetic campaign verification',now()+interval '1 day',now()+interval '1 hour',${purpose === "informational"})`,
     );
   };
   const record = (
@@ -186,7 +186,7 @@ async function verifyEligibility() {
   allowConsent(true);
   await denied(2, /confirm|enroll/i);
   sql(
-    `INSERT INTO public.sms_enrollments(organization_id,phone_e164,informational_confirmed) VALUES('${org}','${
+    `INSERT INTO public.sms_enrollments(organization_id,phone_e164,marketing_confirmed) VALUES('${org}','${
       phone(3)
     }',true)`,
   );
@@ -198,7 +198,7 @@ async function verifyEligibility() {
   record(0, "refused", other);
   const origins = claims.filter((c) => c.contact_id === id(300));
   for (const claim of origins) {
-    assert.equal(claim.context?.sms_purpose, "informational");
+    assert.equal(claim.context?.sms_purpose, "campaign");
     await sent(claim, "Following up on your inquiry.");
     assert.equal(calls.at(-1)?.get("To"), phone(0));
   }
@@ -310,8 +310,8 @@ async function verifyEligibility() {
     return result.data;
   };
   assert.match((await check()).issue, /configure.*permission source/i);
-  sql(`INSERT INTO private.automation_sms_route_policies VALUES ('${other}','${id(92)}','QE'||repeat('b',32),
-    'informational','agency_attested','Independent registration',now()+interval '1 day',now()+interval '1 hour')`);
+  sql(`INSERT INTO private.automation_sms_route_policies(organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until,informational_only) VALUES ('${other}','${id(92)}','QE'||repeat('b',32),
+    'informational','agency_attested','Independent registration',now()+interval '1 day',now()+interval '1 hour',true)`);
   assert.match((await check()).issue, /declined informational/);
   sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
     VALUES ('${other}','${phone(0)}','informational','written_permission','QE'||repeat('a',32),'Wrong campaign',now()+interval '1 day')`);
@@ -319,6 +319,10 @@ async function verifyEligibility() {
   sql(`INSERT INTO private.automation_sms_permission_records(organization_id,phone_e164,purpose,decision,campaign_sid,reference,valid_until)
     VALUES ('${other}','${phone(0)}','informational','written_permission','QE'||repeat('b',32),'Subsequent signed permission',now()+interval '1 day')`);
   assert.equal((await check()).purpose, "informational");
+  sql(`INSERT INTO private.automation_sms_route_policies(organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until)
+    VALUES ('${other}','${id(92)}','QE'||repeat('b',32),'marketing','agency_written','Mixed campaign',now()+interval '1 day',now()+interval '1 hour')`);
+  assert.match((await check()).issue, /written marketing/);
+  sql(`DELETE FROM private.automation_sms_route_policies WHERE organization_id='${other}' AND purpose='marketing'`);
   await sent(next, "Independent agency follow-up.");
   assert.equal(calls.at(-1)?.get("From"), "+12025550181");
   assert.equal(websiteReads, firstReads, "Independent tenant must never call a website integration");

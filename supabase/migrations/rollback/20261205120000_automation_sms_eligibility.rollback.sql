@@ -117,7 +117,7 @@ DO $check$
 BEGIN
   IF EXISTS (SELECT FROM (VALUES
     ('private.automation_block_fields(text,jsonb)'::regprocedure,'4204622ec7fbdba87baa16480c4897c8'),
-    ('private.automation_sms_resolution(uuid,jsonb)'::regprocedure,'efc32398102f1f36ebb41d746ed3fb55'),
+    ('private.automation_sms_resolution(uuid,jsonb)'::regprocedure,'172cc2bd172ca0cde99e8450485816a5'),
     ('private.automation_channel_issue(uuid,uuid,jsonb)'::regprocedure,'a0b122ab0644f5854955707783ef6436'),
     ('public.automation_sms_requirements(uuid)'::regprocedure,'8962abdd61a356f2830825e937098f0e')
   ) expected(oid,hash) LEFT JOIN pg_catalog.pg_proc f ON f.oid=expected.oid
