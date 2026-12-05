@@ -140,8 +140,8 @@ if [[ $mode == sms-eligibility ]]; then
   sql=(docker exec -i -e PGPASSWORD -e PGOPTIONS "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1)
   forward=supabase/migrations/20261205120000_automation_sms_eligibility.sql
   inverse=supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
-  managed=supabase/migrations/20261205230000_agency_attested_automation_sms_eligibility.sql
-  managed_inverse=supabase/migrations/rollback/20261205230000_agency_attested_automation_sms_eligibility.rollback.sql
+  managed=supabase/migrations/20261205230541_agency_attested_automation_sms_eligibility.sql
+  managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
