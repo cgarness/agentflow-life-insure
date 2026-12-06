@@ -83,14 +83,33 @@ async function shot(page, name, { fullPage = false } = {}) {
   screenshots.push(file);
 }
 
-// A standalone check for the current publisher, on the isolated database after the eligibility migration.
+// A text-ready number for the signed-in browser agency; native dispatch fixtures belong to other tenants.
+const browserSmsSender = 'ba921000-0000-4000-8000-000000000063';
+function seedBrowserSmsSender(owner) {
+  const suffix = 'd'.repeat(32);
+  sql(`begin;
+    insert into public.phone_numbers(id,organization_id,phone_number,friendly_name,area_code,status,assignment_type,is_default,twilio_sid)
+      values('${browserSmsSender}','${agency}','+12165550165','Independence, OH','216','active','agency',true,'PN${suffix}');
+    insert into public.sms_agency_policies(organization_id,enforced,send_enabled,sender_name,selected_phone_ids,active_from)
+      values('${agency}',true,true,'Synthetic UI agency',array['${browserSmsSender}'::uuid],now());
+    insert into public.a2p_accounts(organization_id,account_sid,account_scope,primary_profile_sid,fee_version,fees,fees_valid_until,enabled,sms_enforced)
+      values('${agency}','AC${suffix}','subaccount','BU${suffix}','fixture','[{"amount":0}]',now()+interval '1 day',true,true);
+    insert into public.a2p_registrations(organization_id,created_by,account_sid,brand_status,identity_status,campaign_status,campaign_sid,messaging_service_sid,is_test,last_synced_at)
+      values('${agency}','${owner}','AC${suffix}','APPROVED','VERIFIED','VERIFIED','QE${suffix}','MG${suffix}',false,now());
+    insert into public.a2p_numbers(organization_id,phone_number_id,phone_sid,messaging_service_sid,status,pool_member,checked_at)
+      values('${agency}','${browserSmsSender}','PN${suffix}','MG${suffix}','registered',true,now());
+    commit;`);
+}
+
+// A standalone check for the current publisher on the isolated database with sender selection installed.
 async function verifySmsEligibility() {
   const { page } = await login('one');
   const body = 'Following up on your inquiry.';
   const seed = randomUUID().slice(0, 8);
-  const name = 'SMS purpose ' + seed;
+  const name = 'SMS senders ' + seed;
   const owner = sql(`select id from profiles where organization_id='${agency}' and email='${email('one')}'`);
   assert.match(owner, /^[a-f0-9-]{36}$/);
+  seedBrowserSmsSender(owner);
   sql(`update private.automation_release_controls set builder_visible=true,enrollment_enabled=false,dispatch_enabled=false
       where organization_id='${agency}';
     insert into public.message_templates(id,organization_id,name,type,scope,content,sms_purpose,created_by) values
@@ -113,6 +132,18 @@ async function verifySmsEligibility() {
   for (const [index, origin] of ['typed', 'edited', 'personal', 'agency'].entries()) {
     await add(page, index, 'Send SMS');
     const message = field(page, 'Message');
+    const from = field(page, 'From number');
+    await from.waitFor();
+    assert.equal(await from.inputValue(), 'local_presence', 'New SMS steps start with AI Local Presence');
+    if (origin === 'edited') await from.selectOption('automatic');
+    if (origin === 'personal') {
+      const chosen = from.locator(`option[value="${browserSmsSender}"]`);
+      await chosen.waitFor({state:'attached'});
+      assert.match(await chosen.textContent(), /Independence, OH.*216.*555.*0165/);
+      const numbers = await from.locator('optgroup option').evaluateAll(options => options.map(option => option.value));
+      assert.deepEqual(numbers, [browserSmsSender], 'The picker offers only this agency’s eligible line');
+      await from.selectOption(browserSmsSender);
+    }
     if (origin === 'typed') await message.fill(body);
     if (origin === 'edited') {
       await useSaved(page, 'Earlier ' + seed);
@@ -128,6 +159,9 @@ async function verifySmsEligibility() {
   const review = page.getByRole('list', { name: 'Steps to publish' });
   await review.waitFor();
   assert.equal(await review.getByText('Uses agency texting settings', { exact: true }).count(), 4);
+  assert.equal(await review.getByText('From AI Local Presence', {exact:true}).count(), 2);
+  await review.getByText('From Automatic', {exact:true}).waitFor();
+  await review.getByText(/From Independence, OH.*216.*555.*0165/).waitFor();
   const id = new URL(page.url()).searchParams.get('workflow');
   assert.match(id, /^[a-f0-9-]{36}$/);
   assert.equal(count(`public.workflow_versions where organization_id='${agency}' and workflow_id='${id}'`), 0);
@@ -137,15 +171,31 @@ async function verifySmsEligibility() {
       from private.automation_sms_purposes p join public.workflow_versions v on v.id=p.version_id and v.organization_id=p.organization_id
       where v.organization_id='${agency}' and v.workflow_id='${id}'`), '4|1|campaign|campaign');
   assert.equal(count(`private.automation_runs where organization_id='${agency}' and workflow_id='${id}'`), 0);
+  const published = JSON.parse(sql(`select jsonb_agg(node order by ord)
+    from public.workflow_versions v, jsonb_array_elements(v.graph->'nodes') with ordinality as n(node,ord)
+    where v.organization_id='${agency}' and v.workflow_id='${id}' and node->>'type'='send_sms'`));
+  const choices = ['local_presence','automatic',browserSmsSender,'local_presence'];
+  assert.deepEqual(published.map(node => [node.version,node.config.sender_mode,node.config.sender_number_id ?? null]),
+    [[4,'local_presence',null],[4,'automatic',null],[4,'specific',browserSmsSender],[4,'local_presence',null]]);
+  await page.reload({waitUntil:'domcontentloaded'});
   await listView(page);
   const closeDesktop = button(page, 'Close step settings');
+  for (const [index, expected] of choices.entries()) {
+    await button(rows(page).nth(index+1), 'Send SMS').click();
+    assert.equal(await field(page, 'From number').inputValue(), expected, 'The saved step reopens with its own sender');
+    await closeDesktop.click();
+  }
   if (await closeDesktop.isVisible()) await closeDesktop.click();
   for (const tone of ['light', 'dark']) {
     await theme(page, tone);
     for (const width of [375, 1440]) {
       await page.setViewportSize({width, height: 860});
-      await button(rows(page).nth(1), 'Send SMS').press('Enter');
+      await button(rows(page).nth(3), 'Send SMS').press('Enter');
       await field(page, 'Message').waitFor();
+      const from = field(page, 'From number');
+      assert.equal(await from.inputValue(), browserSmsSender);
+      await from.focus();
+      assert.ok(await focused(from), 'The From number selector is keyboard accessible');
       assert.equal(await field(page, 'Text purpose').count(), 0);
       // Layout changes at the breakpoint while the mobile sheet animates in. Check the open inspector.
       const done = button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done');
@@ -162,7 +212,7 @@ async function verifySmsEligibility() {
       else await closeDesktop.click();
     }
   }
-  console.log('PASS current SMS builder: four origins, one reviewed and published purpose, zero runs, desktop and mobile in both themes.');
+  console.log('PASS SMS builder: three sender choices, scoped and formatted number, saved/reviewed/published/reopened per-step senders, four message origins, one purpose, zero runs, desktop and mobile in both themes.');
 }
 
 if (process.argv[2] === 'sms-eligibility') {

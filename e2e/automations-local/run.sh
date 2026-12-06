@@ -144,7 +144,12 @@ if [[ $mode == sms-eligibility ]]; then
   managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
   campaign_source=supabase/migrations/20261206004950_campaign_source_automation_sms_eligibility.sql
   campaign_inverse=supabase/migrations/rollback/20261206004950_campaign_source_automation_sms_eligibility.rollback.sql
-  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" <<'PYHASH'
+  sender_runtime=supabase/migrations/20261206030000_workflow_sms_sender.sql
+  sender_runtime_inverse=supabase/migrations/rollback/20261206030000_workflow_sms_sender.rollback.sql
+  sender_authoring=supabase/migrations/20261206030100_workflow_sms_sender_authoring.sql
+  sender_authoring_inverse=supabase/migrations/rollback/20261206030100_workflow_sms_sender_authoring.rollback.sql
+  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
+      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
@@ -164,15 +169,21 @@ PYHASH
   # Install with two already-enforced agencies so this is also a migration/backfill rehearsal.
   "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
   "${sql[@]}" -f - < "$campaign_source"
+  "${sql[@]}" -f - < "$sender_runtime"
+  "${sql[@]}" -f - < "$sender_authoring"
+  "${sql[@]}" -f - < supabase/tests/workflow_sms_sender_authoring.sql
   "${sql[@]}" -c "notify pgrst,'reload schema'"
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
     --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
     scripts/tests/automations/channel-native.ts sms-eligibility
-  node e2e/automations-local/v2-editor.mjs sms-eligibility
   receipts() {
     "${sql[@]}" -Atc "select md5(string_agg(to_jsonb(d)::text,'|' order by organization_id,request_key)) from public.sms_dispatches d"
   }
   original=$(receipts)
+  # An installation with only historic step versions can roll back with all its dispatch receipts intact.
+  "${sql[@]}" -f - < "$sender_authoring_inverse"
+  "${sql[@]}" -f - < "$sender_runtime_inverse"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is null") == t && $(receipts) == "$original" ]]
   sources() {
     "${sql[@]}" -Atc "select string_agg(concat_ws(':',organization_id,campaign_sid,source),'|' order by organization_id,campaign_sid)
       from private.automation_sms_campaign_sources"
@@ -238,7 +249,29 @@ SQL
   "${sql[@]}" -f - < "$campaign_source"
   [[ $(sources) == "$original_sources" && $(receipts) == "$original" ]]
   "${sql[@]}" -c "update public.sms_agency_policies set send_enabled=true where organization_id='$website_org'"
-  echo 'PASS: all three releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
+  "${sql[@]}" -f - < "$sender_runtime"
+  "${sql[@]}" -f - < "$sender_authoring"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$original" ]]
+  echo 'PASS: all releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
+  "${sql[@]}" -c "notify pgrst,'reload schema'"
+  node e2e/automations-local/v2-editor.mjs sms-eligibility
+  "${sql[@]}" -f - < scripts/tests/automations/workflow-sender-fixture.sql
+  "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+    --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
+    scripts/tests/automations/workflow-sender-native.ts
+  with_sender_receipts=$(receipts)
+  if "${sql[@]}" -f - < "$sender_authoring_inverse" >"$dir/active-senders.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted active published sender selections.' >&2
+    exit 1
+  fi
+  grep -Fq 'A saved or published workflow uses the SMS sender selector' "$dir/active-senders.log"
+  if "${sql[@]}" -f - < "$sender_runtime_inverse" >"$dir/active-sender-runs.log" 2>&1; then
+    echo 'Runtime rollback unexpectedly accepted outstanding sender selections.' >&2
+    exit 1
+  fi
+  grep -Fq 'Restore published workflows and resolve outstanding v4 workflow SMS' "$dir/active-sender-runs.log"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$with_sender_receipts" ]]
+  echo 'PASS: rollback protects published sender choices and resulting receipts.'
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected

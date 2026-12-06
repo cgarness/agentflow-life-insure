@@ -2,9 +2,10 @@ import { useId } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { getAutomationChannelOptions, type EmailSender } from "@/lib/automation-channels";
-import type { Issue, Option, SmsRequirement } from "@/lib/automation-api";
+import { automationApi, type Issue, type Option, type SmsRequirement } from "@/lib/automation-api";
 import { stepTitle, triggerNode, type AutomationGraph } from "../../../supabase/functions/_shared/automations/graph";
 import { Problem } from "./inspector/Field";
+import { smsNumberLabel, smsSenderValue } from "./lib/smsSenderLabel";
 import { orderedSteps } from "./lib/draftGraph";
 import { audienceSentence, reentrySentence, stopRules } from "./review/audience";
 import PreviewForm from "./review/PreviewForm";
@@ -32,6 +33,18 @@ export default function AutomationReview({graph, scope, mode, overlaps, issues, 
   const senders: Record<string, EmailSender> = Object.fromEntries(useQueries({queries: senderIds.map(senderId => ({
     queryKey: ["automation-sender", scope, senderId], queryFn: () => getAutomationChannelOptions({senderId}),
   }))}).flatMap(query => query.data?.senders ?? []).map(sender => [sender.id, sender]));
+  const numberIds = [...new Set(graph.nodes.filter(node => node.type === "send_sms" && node.version >= 4 &&
+    node.config.sender_mode === "specific").map(smsSenderValue).filter(Boolean))];
+  const numberQueries = useQueries({queries: numberIds.map(numberId => ({
+    queryKey: ["automation-sms-sender", scope, numberId], queryFn: () => automationApi.smsSenderOptions(0, numberId),
+    retry: false,
+  }))});
+  const numberLabels = Object.fromEntries(numberQueries.map((query, index) => {
+    const selected = query.data?.selected;
+    const label = selected ? smsNumberLabel(selected) : query.isPending ? "Loading selected number…"
+      : query.isError ? "Could not verify selected number" : "Selected number unavailable";
+    return [numberIds[index], label];
+  }));
   const title = (nodeId: string | undefined) => {
     const node = graph.nodes.find(step => step.id === nodeId);
     return node ? stepTitle(node) : "";
@@ -51,9 +64,9 @@ export default function AutomationReview({graph, scope, mode, overlaps, issues, 
     </dl>
     <p className="text-muted-foreground">A run can also be stopped by hand from Activity at any time.</p>
     {mode === "preview"
-      ? <PreviewForm graph={graph} scope={scope} senders={senders}/>
+      ? <PreviewForm graph={graph} scope={scope} senders={senders} numberLabels={numberLabels}/>
       : <>
-        <ReviewSteps steps={orderedSteps(graph)} names={names} senders={senders} requirements={requirements} triggerType={trigger?.type}/>
+        <ReviewSteps steps={orderedSteps(graph)} names={names} senders={senders} numberLabels={numberLabels} requirements={requirements} triggerType={trigger?.type}/>
         <dl><div className="flex flex-wrap gap-x-2">
           <dt className="font-medium">Audience overlap</dt>
           <dd className="text-muted-foreground">

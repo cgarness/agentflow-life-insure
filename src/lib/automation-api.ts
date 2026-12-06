@@ -37,6 +37,11 @@ export interface DraftRecord {
 export interface Issue { node_id?: string; message: string }
 export interface Option { id: string; name: string }
 export interface DispositionOption { id: string; name: string; color: string }
+export interface SmsSenderNumber {
+  id: string;
+  friendly_name: string | null;
+  phone_number: string;
+}
 export interface SavedMessage {
   id: string;
   name: string;
@@ -107,6 +112,9 @@ export const automationApi = {
   dispositions: () => rpc<DispositionOption[]>("automation_disposition_options"),
   savedMessages: (type: "sms" | "email", search: string, offset: number) =>
     rpc<{items: SavedMessage[]; more: boolean}>("automation_saved_messages", {p_type: type, p_search: search, p_offset: offset}),
+  smsSenderOptions: (offset: number, selectedId?: string) =>
+    rpc<{items: SmsSenderNumber[]; selected: SmsSenderNumber | null; more: boolean}>("automation_sms_sender_options",
+      {p_offset: offset, p_selected_id: selectedId || null}),
   smsRequirements: (id: string) => rpc<SmsRequirement[]>("automation_sms_requirements", {p_workflow_id: id}),
   folder: (op: string, id: string | null, values: Record<string, unknown>, session: number) =>
     rpc("automation_folder", { p_operation: op, p_folder_id: id, p_values: values, p_session_revision: session }),

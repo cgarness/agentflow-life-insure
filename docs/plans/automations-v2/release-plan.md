@@ -1,5 +1,14 @@
 # Automations V2 release and rollback plan
 
+## Workflow SMS From number · review build
+
+**Owner procedure.** Open a workflow draft and select a **Send SMS** step. Choose **Automatic** to use the lead's established texting line or the current agency fallback. **AI Local Presence** first preserves an established eligible line. For a first text it prefers the lead's area code, then the state associated with that area code, then an eligible agency fallback. To control the exact line for one step, select the agency number by its location and phone number. A fixed choice applies to that step only. If the number becomes unavailable the run holds for review. Use **Save & review**, check the sender, and **Publish version** to apply the choice to new enrollments. Existing runs stay on the version they entered.
+
+**Release order for separate owner approval.** The parent is the currently released workflow SMS backend at `fa728750` with receipt `2ae4684`. Verify the exact frontend/worker bundles, migration preimages, active versions, leases and receipt counts immediately before release. Close the affected publishing/enrollment and delivery paths, drain leases on the old workers, apply the runtime migration followed by the authoring migration, deploy automation-organization-worker and workflow-resume-paused, and verify both recognize v4 before serving the new frontend or permitting v4 publication. The old workers mark an unknown block failed. Use an isolated provider for release rehearsal and verify authoring scope, unavailable numbers, opt-outs, retry and receipt preservation before opening the feature for real workflows.
+
+**Recovery.** Stop new v4 publications and enrollments, pause affected workflows, and settle or reconcile in-flight attempts. The authoring inverse refuses to remove the feature when any v4 draft or published version exists, including historical versions whose runs have finished. Keep the compatible workers and repair forward once a v4 version has been published. Before any v4 use, apply the guarded authoring inverse followed by the runtime inverse, then restore the recorded worker and frontend bundles. Verify receipt identity before reopening older workflows.
+
+
 ## Production release · December 5 · agency acknowledgement
 
 Chris approved `fa7287505d464e78a9a41dcfca813950b8c96474` in PR #554. Supabase applied the reviewed SQL under `20261206004950` at 4:49 p.m. Pacific; the release tree now uses this ledger version for the forward migration, inverse and native rehearsal. Forward SHA-256 is `77ecaf5d404a0a3a35c70973f931a2d8030479a10110bf4a3c789b0bb95278ae`. Inverse SHA-256 is `e6f20af6bcef4246017716d0f0c07d83c2c84d21be3630e2427694829d163c40`. All seven PR workflows passed, including 31 runs across two agencies and 13 simulated handoffs.

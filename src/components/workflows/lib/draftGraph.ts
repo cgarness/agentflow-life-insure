@@ -43,7 +43,8 @@ export function block(type: string) {
 }
 
 export function newNode(type: BlockType): AutomationNode {
-  return {id: crypto.randomUUID(), version: block(type)!.version, type, config: {}};
+  const config = type === "send_sms" ? {sender_mode: "local_presence"} : {};
+  return {id: crypto.randomUUID(), version: block(type)!.version, type, config};
 }
 
 /** Swap in an edited step. The id, the edges and every other step stay as they are. */

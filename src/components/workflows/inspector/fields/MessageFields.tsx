@@ -10,6 +10,7 @@ import ReplaceMessageDialog from "../ReplaceMessageDialog";
 import SavedMessageMenu from "../SavedMessageMenu";
 import { savedMessageCopy } from "../savedMessages";
 import { currentSms, patchConfig, textValue, type EditorProps } from "../stepConfig";
+import SmsSenderField from "./SmsSenderField";
 import SenderField from "./SenderField";
 
 /** Text and email steps open on the wording itself. Saved messages and fields are optional helpers. */
@@ -40,6 +41,7 @@ export default function MessageFields({graph, node, scope, issues, onChange}: Ed
   }
 
   return <>
+    {!email && <SmsSenderField scope={scope} node={node} issues={issues} onChange={onChange}/>}
     {email && <SenderField scope={scope} value={textValue(node, "sender_id")} onChange={sender_id => change({sender_id})}/>}
     {email && <PersonalizedField label="Subject" value={subject} maxLength={200} trigger={trigger} issues={issues}
       onChange={value => change({subject: value})}/>}

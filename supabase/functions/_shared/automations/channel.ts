@@ -20,7 +20,7 @@ interface Claim {
 }
 interface Node {
   type: "send_sms" | "send_email";
-  /** Version 2 SMS steps carry no author purpose. The published version pins one. */
+  /** The run uses the version and purpose pinned at publication. */
   version?: number;
   config: Record<string, unknown>;
 }
@@ -81,7 +81,8 @@ export async function dispatchChannel(
   const rawSubject = String(config.subject ?? config.subject_override ?? "");
   // A version published under the current rules carries a pinned purpose. Earlier versions keep their stored one.
   const purpose = claim.context?.sms_purpose ?? ((node.version ?? 1) === 1 ? config.purpose : undefined);
-  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing" && !(node.version === 3 && purpose === "campaign")) {
+  const agencySms = node.version === 3 || node.version === 4;
+  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing" && !(agencySms && purpose === "campaign")) {
     return { status: "held", reason: "SMS purpose could not be established. Republish this automation." };
   }
   // Asked before a provider request is reserved: an appointment moved or cancelled since the lease holds the
@@ -181,12 +182,13 @@ export async function dispatchChannel(
         org: claim.organization_id,
         key: `automation:${claim.run_id}:${claim.node_id}`,
         to: destination,
-        from: await selectedSender(db, smsPolicy),
+        // The versioned sender is resolved with the published step, recipient and lease in SQL.
+        from: node.version === 4 ? null : await selectedSender(db, smsPolicy),
         body,
         purpose,
         contactId: contactId,
         contactType: contactType,
-        automationStep: node.version === 3 ? {
+        automationStep: agencySms ? {
           runId: claim.run_id, versionId: claim.version_id, leaseToken: claim.lease_token, nodeId: claim.node_id,
         } : undefined,
         verifyRecipient: async () => {

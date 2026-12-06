@@ -282,6 +282,7 @@ const smsStep = { type: "send_sms" as const, config: { body: "Reminder {{first_n
 const smsLead = { first_name: "Alex", phone: "+12025550123" };
 type Consent = "allowed" | "suppressed" | "no_grant" | "unavailable" | "unknown_decision";
 interface RouteFixture {
+  from_number?: string;
   basis?: string;
   issue?: string;
   account_sid?: string;
@@ -296,6 +297,8 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
   const consents = Array.isArray(consent) ? [...consent] : [consent];
   let posts = 0;
   const routeAnswers = [...routes];
+  const routeLookups: Record<string, unknown>[] = [];
+  const providerSenders: (string | null)[] = [];
   const historicalWebsite: (boolean | null)[] = [true];
   const reservations: Record<string, unknown>[] = [];
   const rows: Record<string, Record<string, unknown>[]> = {
@@ -356,6 +359,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
           assert(args.p_recipient === (reservations.length ? null : smsLead.phone), "use affinity before reservation and actual sender after it");
           return { data: historicalWebsite.length > 1 ? historicalWebsite.shift() : historicalWebsite[0], error: null };
         case "automation_sms_authorization": {
+          routeLookups.push(args);
           assert(args.p_run === smsClaim.run_id && args.p_token === smsClaim.lease_token && args.p_node === smsClaim.node_id &&
             args.p_org === org && args.p_recipient === smsLead.phone, "route scope");
           return { data: { from_number: "+19095550100", account_sid: sid("AC"), service_sid: sid("MG"),
@@ -409,22 +413,24 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
     }
     if (url.includes("/Messages.json")) {
       posts++;
+      providerSenders.push(new URLSearchParams(String(init?.body)).get("From"));
       calls.push("provider");
       if (timeout) throw Error("simulated lost receipt");
       return Response.json({ sid: sid("SM"), status: "queued" });
     }
     // Twilio's number and messaging-service membership lookups.
+    const registered = rows.phone_numbers.find(row => url.includes(String(row.twilio_sid)));
     return Response.json({
-      sid: sid("PN"), account_sid: sid("AC"), service_sid: sid("MG"), capabilities: { sms: true }, phone_number: "+19095550100",
+      sid: registered?.twilio_sid, account_sid: sid("AC"), service_sid: sid("MG"), capabilities: { sms: true }, phone_number: registered?.phone_number,
     });
   };
-  return { db, transport: transport as typeof fetch, calls, reservations, rows, historicalWebsite, posts: () => posts };
+  return { db, transport: transport as typeof fetch, calls, routeLookups, providerSenders, reservations, rows, historicalWebsite, posts: () => posts };
 }
-async function sendText(path: ReturnType<typeof smsPath>, version?: number, pinned?: string) {
+async function sendText(path: ReturnType<typeof smsPath>, version?: number, pinned?: string, config: Record<string, unknown> = smsStep.config) {
   const original = globalThis.fetch;
   globalThis.fetch = path.transport;
   try {
-    return await dispatchChannel(path.db, { ...smsClaim, context: { sms_purpose: pinned } }, { ...smsStep, version }, smsLead, { env: fakeEnv, fetch: path.transport });
+    return await dispatchChannel(path.db, { ...smsClaim, context: { sms_purpose: pinned } }, { ...smsStep, version, config }, smsLead, { env: fakeEnv, fetch: path.transport });
   } finally {
     globalThis.fetch = original;
   }
@@ -685,4 +691,45 @@ Deno.test("the permission source checked for a v3 send must match the route at r
       assert(path.reservations.length === (beforeReservation ? 0 : 1) && path.posts() === 0, "reservation or handoff bypassed the source check");
     }
   }
+});
+
+Deno.test("v4 uses the number authorized for the published SMS step through provider handoff and replay", async () => {
+  const from = "+12025550188", id = uuid(18), phoneSid = "PN" + "2".repeat(32);
+  for (const mode of ["automatic", "local_presence", "specific"]) {
+    const path = smsPath([null], "no_grant", "ok", [{ basis: "agency_attested", from_number: from }]);
+    path.rows.phone_numbers.push({ ...path.rows.phone_numbers[0], id, phone_number: from, twilio_sid: phoneSid, is_default: false });
+    path.rows.a2p_numbers.push({ ...path.rows.a2p_numbers[0], phone_number_id: id, phone_sid: phoneSid });
+    (path.rows.sms_agency_policies[0].selected_phone_ids as string[]).push(id);
+    const config = { body: "Hello {{first_name}}", sender_mode: mode, ...(mode === "specific" && { sender_number_id: id }) };
+    const result = await sendText(path, 4, "campaign", config);
+    assert(result.status === "accepted", JSON.stringify(result));
+    assert(path.routeLookups.length === 2 && path.routeLookups[0].p_from === null && path.routeLookups[1].p_from === from,
+      "only the server supplies the candidate");
+    assert(path.routeLookups.every(args => !("sender_number_id" in args) && !("sender_mode" in args) && !("p_override" in args)),
+      "the resolver reads the published choice");
+    assert(path.reservations[0].p_from === from && path.providerSenders.join() === from, "send the authorized number");
+    path.rows.a2p_numbers.length = 0;
+    const replay = await sendText(path, 4, "campaign", config);
+    assert(replay.status === "accepted" && path.posts() === 1, "the original receipt survives number retirement");
+  }
+});
+
+Deno.test("v4 holds an unavailable specific number without falling back to an active agency default", async () => {
+  const reason = "The selected SMS sender or its registered campaign is unavailable.";
+  const path = smsPath([null], "no_grant", "ok", [{ issue: reason }]);
+  const result = await sendText(path, 4, "campaign", { body: "Hello", sender_mode: "specific", sender_number_id: uuid(18) });
+  assert(result.status === "held" && result.reason === reason, JSON.stringify(result));
+  assert(path.routeLookups.length === 1 && path.routeLookups[0].p_from === null && !path.reservations.length && !path.posts(),
+    "held before reservation or provider handoff");
+});
+
+Deno.test("a v4 sender change after reservation holds the message before the provider POST", async () => {
+  const basis = "agency_attested";
+  const path = smsPath([null], "no_grant", "ok", [
+    { basis, from_number: "+19095550100" }, { basis, from_number: "+12025550188" },
+  ]);
+  const result = await sendText(path, 4, "campaign", { body: "Hello", sender_mode: "local_presence" });
+  assert(result.status === "held" && result.reason?.includes("route changed") === true, JSON.stringify(result));
+  assert(path.reservations.length === 1 && path.posts() === 0 && path.calls.includes("sms_cancel_prepared_dispatch"),
+    "never substitute a new sender for the reserved one");
 });

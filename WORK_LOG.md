@@ -1,3 +1,9 @@
+## December 5, 2026 — Workflow SMS From number · review branch
+
+Added a From number selector to the SMS inspector and publication review. Newly inserted SMS steps start with AI Local Presence. Earlier workflow versions retain Automatic. Authors can select an eligible agency number for one step. The server resolves the published choice, binds the actual number to the dispatch, and rechecks its registration and recipient eligibility at handoff. Native and browser fixtures cover both agencies and simulate the provider.
+
+Changed the workflow editor, number options API and hook, SMS block definition and worker, dispatch, two forward migrations and inverses, focused tests and isolated rehearsal, release notes, implementation plan and branch preview exclusion. Local checks passed for TypeScript, the Vite build, 183 workflow UI cases and 89 focused Deno cases. No production migration, publication or send is part of the review. See the release plan for worker compatibility and guarded recovery.
+
 ## December 5, 2026 — Released agency acknowledgement for standard workflow SMS
 
 Released the backend at `fa728750` from PR #554. The migration is recorded as `20261206004950`. Verified organization worker v4, resume worker v49 and historical executor v54. Chris approved switching his registered campaign to agency acknowledgement for all 22 selected senders, and retaining the Test contact’s marketing opt-out while preserving its informational restoration. AgentFlow now holds that refusal locally. Enrollment and delivery are on, with Test set to once per contact. No Twilio or frontend configuration changed.

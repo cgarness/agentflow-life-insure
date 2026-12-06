@@ -7,7 +7,10 @@ on:
       - 'supabase/functions/_shared/sms/**'
       - 'supabase/migrations/*automation_sms_eligibility.sql'
       - 'supabase/migrations/rollback/*automation_sms_eligibility.rollback.sql'
+      - 'supabase/migrations/*workflow_sms_sender*.sql'
+      - 'supabase/migrations/rollback/*workflow_sms_sender*.rollback.sql'
       - 'supabase/tests/automation_v2_authoring.sql'
+      - 'supabase/tests/workflow_sms_sender_authoring.sql'
       - 'scripts/tests/automations/**'
       - 'e2e/automations-local/**'
       - '.github/workflows/automation-sms-eligibility.yml'
@@ -36,7 +39,7 @@ jobs:
       - name: Verify SMS, email and worker authorization
         run: |
           deno test --node-modules-dir=manual --no-lock --allow-env --import-map=e2e/automations-local/import-map.json \
-            supabase/functions/_shared/automations/{graph,channel,gmail}_test.ts \
+            supabase/functions/_shared/automations/{graph,channel,gmail,runtime}_test.ts \
             supabase/functions/_shared/sms/sms_test.ts supabase/functions/workflow-executor/communications_test.ts
       - name: Install the fixture browser
         run: |

@@ -11,7 +11,7 @@ export interface FirstContactSender {
 export interface Dispatch {
   /** Internal entry-point choice; never copied from a request body or workflow config. */
   manual?: boolean;
-  /** Set only by the worker for a purpose-pinned version 3 SMS. */
+  /** Set only by the worker for steps authorized through the published agency SMS rules. */
   automationStep?: { runId: string; versionId: string; leaseToken: string; nodeId: string };
   /** Worker-only transaction authorizes the workflow, calls sms_start_dispatch and returns its signed callback URL. */
   authorizeHandoff?: (from: string) => Promise<string>;
@@ -22,7 +22,8 @@ export interface Dispatch {
   org: string;
   key: string;
   to: string;
-  from: string;
+  /** A versioned workflow can ask SQL to resolve the initial sender from its published step. */
+  from: string | null;
   body: string;
   purpose?: unknown;
   actor?: string;
@@ -85,7 +86,7 @@ export async function dispatch(
     throw new SmsError("SEND_SCOPE", "Reload the contact before sending.", 403);
   }
   const to = phone(input.to);
-  let from = phone(input.from);
+  let from = step && input.from === null ? null : phone(input.from);
   const requested = step && input.purpose === "campaign" ? "campaign" : manual ? "manual" : purpose(input.purpose);
   let category = requested;
   if (
@@ -177,6 +178,7 @@ export async function dispatch(
     from = route.from;
     category = route.purpose;
   }
+  if (!from) throw new SmsError("SENDER_NOT_SELECTED", "The workflow texting number could not be verified.");
   const needsWebsite = !manual && (!route || route.basis === "website");
   const proofRequirement = route ? "website" : "legacy";
   if (!sticky) {

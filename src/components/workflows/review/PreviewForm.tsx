@@ -11,6 +11,7 @@ import {
 } from "../../../../supabase/functions/_shared/automations/graph";
 import Field from "../inspector/Field";
 import OptionsAlert from "../inspector/OptionsAlert";
+import { smsSenderSummary } from "../lib/smsSenderLabel";
 import { selectStyle } from "../lib/fieldStyles";
 import { useCampaignOptions, useDispositionOptions } from "../useAutomationOptions";
 import { browserTimeZone, previewInput, type PreviewFlags, type PreviewValues } from "./previewInput";
@@ -20,6 +21,7 @@ interface Props {
   scope: string;
   /** Verified sender identities for the email steps, by sender ID. */
   senders: Record<string, EmailSender>;
+  numberLabels?: Record<string, string>;
 }
 
 const KINDS = {lead: "Lead", client: "Client", recruit: "Recruit"} as const;
@@ -27,7 +29,7 @@ const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["ema
 const triggers = blocks.filter(block => block.category === "trigger");
 
 /** Test values in, the path a run would take out. Nothing is enrolled, sent or saved. */
-export default function PreviewForm({graph, scope, senders}: Props) {
+export default function PreviewForm({graph, scope, senders, numberLabels = {}}: Props) {
   const id = useId();
   const trigger = triggerNode(graph);
   const editors = new Set(graph.nodes.map(node => graphBlock(node)?.editor));
@@ -47,10 +49,6 @@ export default function PreviewForm({graph, scope, senders}: Props) {
     {key: "assigned", label: "Contact has an assigned agent", shown: editors.has("task")},
   ];
   const rows = previewGraph(graph, previewInput(trigger?.type, values, flags, senders));
-  const title = (nodeId: string) => {
-    const node = graph.nodes.find(step => step.id === nodeId);
-    return node ? stepTitle(node) : "";
-  };
   return <>
     <p className="text-muted-foreground">Enter test values to see what each step would do. Nothing is sent and no contact is enrolled.</p>
     <div className="grid gap-4 sm:grid-cols-2">
@@ -110,9 +108,13 @@ export default function PreviewForm({graph, scope, senders}: Props) {
       </label>)}
     </div>}
     <ol aria-label="Preview results" className="space-y-2">
-      {rows.map((row, index) => <li key={index} className="whitespace-pre-wrap rounded-md bg-muted p-3">
-        <strong className="font-semibold">{title(row.nodeId)}</strong> {row.detail}
-      </li>)}
+      {rows.map((row, index) => {
+        const node = graph.nodes.find(step => step.id === row.nodeId);
+        return <li key={index} className="whitespace-pre-wrap rounded-md bg-muted p-3">
+          <strong className="font-semibold">{node && stepTitle(node)}</strong> {row.detail}
+          {node?.type === "send_sms" && <p className="text-muted-foreground">From {smsSenderSummary(node, numberLabels)}</p>}
+        </li>;
+      })}
     </ol>
   </>;
 }

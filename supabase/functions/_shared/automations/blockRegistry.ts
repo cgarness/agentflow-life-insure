@@ -281,6 +281,26 @@ export const registrations: BlockDefinition[] = [
     check: (c, trigger) => required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
   },
   {
+    ...authoredSms,
+    version: 4,
+    schema: (z) => {
+      const message = {
+        body: z.string().max(3200),
+        template_id: z.string().uuid().optional(),
+        purpose: z.enum(["informational", "marketing"]).optional(),
+      };
+      return z.discriminatedUnion("sender_mode", [
+        z.object({ ...message, sender_mode: z.literal("automatic") }).strict(),
+        z.object({ ...message, sender_mode: z.literal("local_presence") }).strict(),
+        z.object({ ...message, sender_mode: z.literal("specific"), sender_number_id: z.string().uuid() }).strict(),
+      ]);
+    },
+    check: (c, trigger) =>
+      c.sender_mode === "specific" && !c.sender_number_id
+        ? "Choose a texting number for this step."
+        : required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
+  },
+  {
     type: "send_email",
     version: 1,
     editor: "email",

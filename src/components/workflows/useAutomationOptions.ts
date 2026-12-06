@@ -40,6 +40,19 @@ export function useDispositionOptions(scope: string, enabled: boolean) {
   });
 }
 
+/** The selected number is returned independently of the current page. */
+export function useSmsSenderOptions(scope: string, selectedId: string) {
+  const query = useInfiniteQuery({
+    queryKey: ["automation-sms-sender-options", scope, selectedId], initialPageParam: 0, retry: false,
+    queryFn: ({pageParam}) => automationApi.smsSenderOptions(pageParam, selectedId),
+    getNextPageParam: (last, pages) => last.more ? pages.length * PAGE : undefined,
+  });
+  const pages = query.data?.pages ?? [];
+  const selected = pages[pages.length - 1]?.selected;
+  const items = unique([...(selected ? [selected] : []), ...pages.flatMap(page => page.items)]);
+  return {...query, items};
+}
+
 /** Verified email senders. The saved sender is resolved on its own so it shows before its page loads. */
 export function useSenderOptions(scope: string, selected: string, enabled: boolean) {
   const query = useInfiniteQuery({

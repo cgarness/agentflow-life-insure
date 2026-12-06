@@ -50,7 +50,7 @@ Deno.test("one action executes exactly its configured channel and immutable copy
 Deno.test("future blocks and versions cannot invoke a provider", async () => {
   expect((await evaluateClaim(claim("future_action"),async () => ({}),unused)).status,"failed");
   const future = claim("send_sms");
-  future.graph.nodes[0].version = 3;
+  future.graph.nodes[0].version = 5;
   expect((await evaluateClaim(future,unused,unused)).status,"failed");
 });
 
@@ -99,7 +99,7 @@ Deno.test("an immediately available backlog drains in bounded pages and reports 
 
 
 Deno.test("the published step version reaches the channel so purpose is taken from the right place", async () => {
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3, 4]) {
     const run = claim("send_sms");
     run.graph.nodes[0].version = version;
     run.graph.nodes[0].config = { body: "Authored content" };
