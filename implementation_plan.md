@@ -1,3 +1,17 @@
+# Workflow SMS From number — approved review build
+
+Base the review branch on the released SMS backend receipt at 2ae4684. Chris approved Automatic for existing SMS steps, AI Local Presence for newly inserted SMS steps, and a specific agency number for this step only. Share the sender choice between authoring, publication, execution, reservation, retry, and handoff. Keep queued versions immutable, agency separation, saved-number review, suppression and the manual/voice paths intact.
+
+## Files and verification planned before implementation
+
+- Builder message fields, graph editing/upgrade and review helpers, workflow option hooks/API and tests under src/components/workflows and src/lib.
+- Versioned SMS block definitions and worker tests under supabase/functions/_shared/automations. Derive the authoritative choice from the published step. Persist sender_mode (automatic, local_presence, specific) and sender_number_id for specific only.
+- Forward SQL and guarded rollback in supabase/migrations for authoring choices, sender resolution, precise reservations and provider admission. Only eligible agency numbers appear in the selector. Add scoped worker/dispatch integration where needed. Permanent assignments must survive explicit step-specific choices.
+- Native fixtures and simulated-provider tests in scripts/tests/automations, isolated runner under e2e/automations-local, and the corresponding review CI. Update review branch Vercel exclusion, release notes, and newest-first WORK_LOG.
+- Check old and new steps, exact area code, state, fallback, existing assignment, selected number, unavailable or cross-tenant sender, late refusal, concurrent runs/retries and actual From. Run TypeScript, production build, focused UI/worker tests and isolated database/provider rehearsal. Publish a review PR against the released parent branch. Production deployment and live contact testing require separate approval.
+
+---
+
 ## December 5, 2026 — Production closeout for workflow SMS campaign sources
 
 The approved backend release from PR #554 is live under migration `20261206004950`. Reconcile the two migration filenames and the native rehearsal with the production ledger. Record the scoped campaign activation, channels and receipts in the release plan and work log. [Production release and recovery](docs/plans/automations-v2/release-plan.md).
