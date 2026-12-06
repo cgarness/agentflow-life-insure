@@ -142,8 +142,8 @@ if [[ $mode == sms-eligibility ]]; then
   inverse=supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
   managed=supabase/migrations/20261205230541_agency_attested_automation_sms_eligibility.sql
   managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
-  campaign_source=supabase/migrations/20261206001000_campaign_source_automation_sms_eligibility.sql
-  campaign_inverse=supabase/migrations/rollback/20261206001000_campaign_source_automation_sms_eligibility.rollback.sql
+  campaign_source=supabase/migrations/20261206004950_campaign_source_automation_sms_eligibility.sql
+  campaign_inverse=supabase/migrations/rollback/20261206004950_campaign_source_automation_sms_eligibility.rollback.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:

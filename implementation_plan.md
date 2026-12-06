@@ -1,3 +1,7 @@
+## December 5, 2026 — Production closeout for workflow SMS campaign sources
+
+The approved backend release from PR #554 is live under migration `20261206004950`. Reconcile the two migration filenames and the native rehearsal with the production ledger. Record the scoped campaign activation, channels and receipts in the release plan and work log. [Production release and recovery](docs/plans/automations-v2/release-plan.md).
+
 ## December 5, 2026 — Agency acknowledgement as the workflow SMS default
 
 Chris requested a review build that removes the implicit UV lookup in AgentFlow. For current builder text steps, use the accountable publisher's existing agreement and the agency's registered, eligible sender. Keep source-specific rules explicit at campaign scope. Linking a lead website must not select a workflow permission source. During migration, retain the prior behavior of enrolled campaigns and preserve stricter configured sender rules, refusals, STOP, DNC, quiet hours, queued intent and provider receipts. Previously published steps without the agency authorization contract must not acquire wider sending rights. Existing website-restricted campaigns keep their current permission path pending the owner's registration review.
