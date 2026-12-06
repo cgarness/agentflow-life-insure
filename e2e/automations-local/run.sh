@@ -142,7 +142,9 @@ if [[ $mode == sms-eligibility ]]; then
   inverse=supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
   managed=supabase/migrations/20261205230541_agency_attested_automation_sms_eligibility.sql
   managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
-  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" <<'PYHASH'
+  campaign_source=supabase/migrations/20261206001000_campaign_source_automation_sms_eligibility.sql
+  campaign_inverse=supabase/migrations/rollback/20261206001000_campaign_source_automation_sms_eligibility.rollback.sql
+  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
@@ -159,7 +161,10 @@ PYHASH
   processes+=("$!")
   curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent http://127.0.0.1:8089/login >/dev/null
   export AUTOMATION_TEST_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" AUTOMATION_TEST_ACCOUNT_SUFFIX=a1
+  # Install with two already-enforced agencies so this is also a migration/backfill rehearsal.
   "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
+  "${sql[@]}" -f - < "$campaign_source"
+  "${sql[@]}" -c "notify pgrst,'reload schema'"
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
     --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
     scripts/tests/automations/channel-native.ts sms-eligibility
@@ -168,6 +173,34 @@ PYHASH
     "${sql[@]}" -Atc "select md5(string_agg(to_jsonb(d)::text,'|' order by organization_id,request_key)) from public.sms_dispatches d"
   }
   original=$(receipts)
+  sources() {
+    "${sql[@]}" -Atc "select string_agg(concat_ws(':',organization_id,campaign_sid,source),'|' order by organization_id,campaign_sid)
+      from private.automation_sms_campaign_sources"
+  }
+  original_sources=$(sources)
+  guard_org=aacc0000-0000-4000-8000-000000000090
+  guard_sid="'QE'||repeat('e',32)"
+  "${sql[@]}" -c "insert into private.automation_sms_campaign_sources(organization_id,campaign_sid,source)
+    values ('$guard_org',$guard_sid,'configured_only')"
+  if "${sql[@]}" -f - < "$campaign_inverse" >"$dir/campaign-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted an added campaign restriction.' >&2
+    exit 1
+  fi
+  grep -Fq 'Review and reconcile the workflow SMS campaign exceptions' "$dir/campaign-inverse.log"
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -c "delete from private.automation_sms_campaign_sources where organization_id='$guard_org' and campaign_sid=$guard_sid"
+  [[ $(sources) == "$original_sources" ]]
+  if "${sql[@]}" -f - < "$campaign_inverse" >"$dir/website-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted active sender overrides on a website campaign.' >&2
+    exit 1
+  fi
+  grep -Fq 'Pause agency texting and review explicit sender rules' "$dir/website-inverse.log"
+  [[ $(receipts) == "$original" ]]
+  website_org=aacc0000-0000-4000-8000-000000000001
+  "${sql[@]}" -c "update public.sms_agency_policies set send_enabled=false where organization_id='$website_org'"
+  "${sql[@]}" -f - < "$campaign_inverse"
+  [[ $("${sql[@]}" -Atc "select to_regprocedure('public.automation_legacy_sms_website_route(uuid,text,text)') is null") == t ]]
+  [[ $(receipts) == "$original" ]]
   if "${sql[@]}" -f - < "$managed_inverse" >"$dir/managed-inverse.log" 2>&1; then
     echo 'Rollback unexpectedly accepted a configured marketing attestation.' >&2
     exit 1
@@ -202,7 +235,10 @@ SQL
   "${sql[@]}" -f - < "$managed"
   [[ $("${sql[@]}" -Atc "select count(*) from private.automation_sms_route_policies where purpose='marketing' and basis='agency_attested'") == 0 ]]
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','3') is not null") == t && $(receipts) == "$original" ]]
-  echo 'PASS: configured routes guarded rollback. Both releases rolled back and reinstalled with identical SMS receipts and zero new routes.'
+  "${sql[@]}" -f - < "$campaign_source"
+  [[ $(sources) == "$original_sources" && $(receipts) == "$original" ]]
+  "${sql[@]}" -c "update public.sms_agency_policies set send_enabled=true where organization_id='$website_org'"
+  echo 'PASS: all three releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected

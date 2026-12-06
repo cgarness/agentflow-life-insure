@@ -1,3 +1,11 @@
+## December 5, 2026 — Decouple the default workflow SMS permission source from UV · review
+
+Chris requested that an agency's lead website have no bearing on standard AgentFlow workflow SMS. Current builder steps use the publisher's communications acknowledgement and the agency's registered sender by default. Campaign-specific restrictions and current recipient refusals still apply. The review migration preserves existing registered campaign settings. Supabase preflight found one enrolled agency with one website-linked registration, 22 selected and registered numbers, one active version-3 text step and no active legacy SMS workflow.
+
+**Scope.** The forward migration and inverse, shared SMS dispatcher, worker unit and native database tests, isolated rehearsal, implementation plan, release notes, project rules and Vercel review-branch exclusion. No Twilio registration change, production release, lead enrollment or live message is included.
+
+**Verification.** Root TypeScript, the production build, all 173 builder UI tests and 70 focused Deno tests passed locally. The review branch's backend tests exercise default agency sending, existing campaign restrictions, local opt-outs, receipt replay and recovery. Production release requires Chris's separate approval of the exact release. [Release and rollback](docs/plans/automations-v2/release-plan.md).
+
 ## December 5, 2026 — Released agency-held SMS permission to AgentFlow production
 
 Chris approved the migration and two automation workers at `8ba31cc27b3a05faa79a5266c14f4e9f3fd6c91f` in PR #553. All seven GitHub workflows passed at that commit, including 26 isolated runs across two agencies and 11 simulated provider handoffs. Production recorded the approved forward SQL under version `20261205230541` with SHA-256 `457d36cee9402e415519a8b1f480d3890a14b6fe01a7b491708d01af1f26aa22`. Renamed the forward and rollback files to the actual version and updated the native rehearsal, implementation plan and release instructions. The inverse SHA-256 remains `02491eb8dc99cc720865620d6f41ab19a9a4018899d20c4d0b5d8bc510aa98a4`.

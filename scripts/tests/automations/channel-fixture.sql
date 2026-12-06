@@ -88,7 +88,7 @@ INSERT INTO private.contact_number_reconciliation(organization_id,complete) VALU
 SELECT public.set_contact_number_modes(pg_temp.sid(90),'enforced','enforced');
 INSERT INTO private.automation_release_controls(organization_id,builder_visible,enrollment_enabled,dispatch_enabled) VALUES(pg_temp.sid(90),true,true,true);
 INSERT INTO private.automation_channel_policies(organization_id,channel,daily_limit,local_start,local_end,reply_max_age,reply_checked_at,enabled)
- VALUES(pg_temp.sid(90),'sms',5,(clock_timestamp()-interval '1 hour')::time,(clock_timestamp()+interval '1 hour')::time,interval '1 hour',now(),true);
+ VALUES(pg_temp.sid(90),'sms',100,(clock_timestamp()-interval '1 hour')::time,(clock_timestamp()+interval '1 hour')::time,interval '1 hour',now(),true);
 
 UPDATE public.a2p_registrations SET campaign_sid='QE'||repeat('b',32) WHERE organization_id=pg_temp.sid(90);
 INSERT INTO auth.sessions(id,user_id,created_at) VALUES(pg_temp.sid(93),pg_temp.sid(91),clock_timestamp());
@@ -144,10 +144,10 @@ SELECT pg_temp.add_run(n,1) FROM generate_series(1,12) n;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.publish(1,'marketing','Ask about our newest promotion.',2);
 RESET ROLE;
-SELECT pg_temp.add_run(n,1) FROM generate_series(13,15) n;
+SELECT pg_temp.add_run(n,1) FROM generate_series(13,16) n;
 INSERT INTO private.automation_recipient_facts(organization_id,contact_id,contact_type,channel,destination,timezone_name,valid_until,evidence_reference)
  SELECT pg_temp.sid(1),id,'lead','sms',phone,'UTC',clock_timestamp()+interval '1 day','Synthetic timezone'
- FROM public.leads WHERE organization_id=pg_temp.sid(1) AND id BETWEEN pg_temp.sid(300) AND pg_temp.sid(315);
+ FROM public.leads WHERE organization_id=pg_temp.sid(1) AND id BETWEEN pg_temp.sid(300) AND pg_temp.sid(316);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub',pg_temp.sid(91)::text,true);
@@ -158,10 +158,10 @@ SELECT pg_temp.publish(80,NULL,'Independent agency follow-up.');
 RESET ROLE;
 INSERT INTO public.leads(id,organization_id,first_name,phone,state,user_id,assigned_agent_id)
  SELECT pg_temp.sid(900+n),pg_temp.sid(90),'Imported','+120255501'||(50+n),'CA',pg_temp.sid(91),pg_temp.sid(91)
- FROM generate_series(0,6) n;
+ FROM generate_series(0,10) n;
 SELECT public.automation_process_events_for_org(pg_temp.sid(90),25);
 INSERT INTO private.automation_recipient_facts(organization_id,contact_id,contact_type,channel,destination,timezone_name,valid_until,evidence_reference)
  SELECT pg_temp.sid(90),id,'lead','sms',phone,'UTC',now()+interval '1 day','Synthetic timezone'
- FROM public.leads WHERE organization_id=pg_temp.sid(90) AND id BETWEEN pg_temp.sid(900) AND pg_temp.sid(906);
+ FROM public.leads WHERE organization_id=pg_temp.sid(90) AND id BETWEEN pg_temp.sid(900) AND pg_temp.sid(910);
 COMMIT;
 \endif

@@ -93,7 +93,7 @@ Deno.test("confirmation wording follows exact enrolled purposes", () => {
   assert.throws(() => confirmationBody("Other", ["marketing"]));
 });
 // Query double only for Edge boundary. SQL harness exercises real transactions, constraints and privileges.
-function fixture(managed = false) {
+function fixture(managed = false, legacyWebsite = false) {
   const rows: Record<string, any[]> = {
     sms_agency_policies: [structuredClone(p)],
     phone_numbers: [{
@@ -179,6 +179,10 @@ function fixture(managed = false) {
     },
     rpc: async (name: string, args: any) => {
       if (name === "sticky_number_guard") return { data: { voice: "off", sms: "off" }, error: null };
+      if (name === "automation_legacy_sms_website_route") {
+        assert.deepEqual(args, { p_org: org, p_from: "+19095550100", p_recipient: receipt ? null : "+19095551001" });
+        return { data: legacyWebsite, error: null };
+      }
       if (name === "phone_number_setup_managed") {
         return { data: managed ? {
           managed: true, owned: true, agency_active: true, account_sid: sid("AC"), phone_sid: sid("PN"), phone_number_id: num,
@@ -192,6 +196,7 @@ function fixture(managed = false) {
           state: "prepared",
           organization_id: org,
           request_key: args.p_key,
+          from_number: args.p_from,
           purpose: args.p_purpose,
           evidence_ids: args.p_evidence,
           actor_id: args.p_actor,
@@ -335,6 +340,80 @@ Deno.test("independent enforcement: missing registration or disabled A2P cannot 
   await assert.rejects(() => dispatch(f.db, input, f.transport));
   f.rows.sms_agency_policies = [];
   assert.equal(await dispatch(f.db, input, f.transport), null);
+});
+
+Deno.test("the enrolled legacy executor checks its sender campaign before using its website", async () => {
+  for (const authorized of [false, true]) {
+    const f = fixture(false, authorized);
+    const key = `workflow:${id(71)}:${id(72)}`;
+    const request = {
+      ...input, key, contactId: id(73), contactType: "lead",
+      verifyRecipient: async () => {},
+      authorizeHandoff: async () => {
+        const started = await f.db.rpc("sms_start_dispatch", { p_org: org, p_key: key });
+        assert.equal(started.data, true);
+        return "";
+      },
+    };
+    const original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    try {
+      if (authorized) assert.ok(await dispatch(f.db, request, f.transport));
+      else await assert.rejects(dispatch(f.db, request, f.transport), { code: "WORKFLOW_REVIEW" });
+      assert.equal(f.checks(), authorized ? 2 : 0);
+      assert.equal(f.posts(), authorized ? 1 : 0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+});
+
+Deno.test("historical website checks follow a contact’s assigned sender when the agency default uses a different route", async () => {
+  const defaultNumber = "+19095550177", assignedNumber = input.from;
+  for (const websiteSender of [defaultNumber, assignedNumber]) {
+    const f = fixture(), calls: Array<[string, string | null]> = [];
+    const db = { ...f.db, rpc: async (name: string, args: Record<string, unknown>) => {
+      switch (name) {
+        case "sticky_number_guard": return { data: { voice: "off", sms: "enforced" }, error: null };
+        case "automation_legacy_sms_website_route": {
+          const sender = String(args.p_from), recipient = args.p_recipient as string | null;
+          calls.push([sender, recipient]);
+          return { data: (recipient === input.to ? assignedNumber : sender) === websiteSender, error: null };
+        }
+        case "sms_prepare_bound_dispatch": {
+          const result = await f.db.rpc("sms_prepare_dispatch", { ...args, p_from: assignedNumber });
+          return { data: { ...result.data, affinity_number_id: num, affinity_account_sid: sid("AC"), affinity_service_sid: sid("MG") }, error: null };
+        }
+        case "sms_authorize_bound_dispatch": return { data: true, error: null };
+        default: return f.db.rpc(name, args);
+      }
+    } };
+    const key = `workflow:${id(74)}:${id(75)}`, original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    try {
+      const result = dispatch(db, {
+        ...input, key, from: defaultNumber, contactType: "lead", contactId: id(76), verifyRecipient: async () => {},
+        authorizeHandoff: async (from) => {
+          assert.equal(from, assignedNumber);
+          assert.equal((await f.db.rpc("sms_start_dispatch", { p_org: org, p_key: key })).data, true);
+          return "";
+        },
+      }, f.transport);
+      if (websiteSender === assignedNumber) {
+        assert.ok(await result);
+        assert.deepEqual(calls, [[defaultNumber, input.to], [assignedNumber, null]]);
+        assert.equal(f.checks(), 2);
+        assert.equal(f.posts(), 1);
+      } else {
+        await assert.rejects(result, { code: "WORKFLOW_REVIEW" });
+        assert.deepEqual(calls, [[defaultNumber, input.to]]);
+        assert.equal(f.checks(), 0);
+        assert.equal(f.posts(), 0);
+      }
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
 });
 
 const manualInput = {

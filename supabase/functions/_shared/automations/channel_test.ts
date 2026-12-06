@@ -296,6 +296,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
   const consents = Array.isArray(consent) ? [...consent] : [consent];
   let posts = 0;
   const routeAnswers = [...routes];
+  const historicalWebsite: (boolean | null)[] = [true];
   const reservations: Record<string, unknown>[] = [];
   const rows: Record<string, Record<string, unknown>[]> = {
     sms_agency_policies: [{
@@ -350,6 +351,10 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
         case "automation_release_refused_dispatch": return { data: true, error: null };
         case "sticky_number_guard": return { data: { voice: "off", sms: "off" }, error: null };
         case "phone_number_setup_managed": return { data: { managed: false }, error: null };
+        case "automation_legacy_sms_website_route":
+          assert(args.p_org === org && args.p_from === "+19095550100", "historical campaign sender scope");
+          assert(args.p_recipient === (reservations.length ? null : smsLead.phone), "use affinity before reservation and actual sender after it");
+          return { data: historicalWebsite.length > 1 ? historicalWebsite.shift() : historicalWebsite[0], error: null };
         case "automation_sms_authorization": {
           assert(args.p_run === smsClaim.run_id && args.p_token === smsClaim.lease_token && args.p_node === smsClaim.node_id &&
             args.p_org === org && args.p_recipient === smsLead.phone, "route scope");
@@ -359,6 +364,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
             contact_id: smsClaim.contact_id, recipient: smsLead.phone, purpose: args.p_purpose === "campaign" ? "informational" : args.p_purpose,
             ...(routeAnswers.length > 1 ? routeAnswers.shift() : routeAnswers[0]) }, error: null };
         }
+        case "sms_prepare_dispatch":
         case "automation_prepare_sms_dispatch": {
           const saved = rows.sms_dispatches[0];
           if (saved) {
@@ -371,7 +377,6 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
           rows.sms_dispatches.push(prior);
           return { data: prior, error: null };
         }
-        case "sms_prepare_dispatch": return { data: { state: "prepared", request_key: args.p_key }, error: null };
         case "sms_cancel_prepared_dispatch":
           assert(args.p_org === org && args.p_key === `automation:${smsClaim.run_id}:${smsClaim.node_id}`, "the step's own reservation");
           return { data: true, error: null };
@@ -413,7 +418,7 @@ function smsPath(checks: unknown[], consent: Consent | Consent[] = "allowed", be
       sid: sid("PN"), account_sid: sid("AC"), service_sid: sid("MG"), capabilities: { sms: true }, phone_number: "+19095550100",
     });
   };
-  return { db, transport: transport as typeof fetch, calls, reservations, rows, posts: () => posts };
+  return { db, transport: transport as typeof fetch, calls, reservations, rows, historicalWebsite, posts: () => posts };
 }
 async function sendText(path: ReturnType<typeof smsPath>, version?: number, pinned?: string) {
   const original = globalThis.fetch;
@@ -474,6 +479,40 @@ Deno.test("a 'retry:' answer sends the text through the normal path, once", asyn
   }
   assert(count(text.calls, "automation_message_check") === 1 && !text.calls.includes("sms_cancel_prepared_dispatch"),
     "checked once, nothing cancelled: " + text.calls.join());
+});
+
+Deno.test("historical workflow texts consult the website only for an explicit sender campaign", async () => {
+  const campaigns: (boolean | null)[][] = [[false], [null], [true, false], [true, true]];
+  for (const version of [1, 2]) {
+    for (const eligibility of campaigns) {
+      const path = smsPath([null]);
+      path.historicalWebsite.splice(0, 1, ...eligibility);
+      const result = await sendText(path, version, "informational");
+      const allowed = eligibility.at(-1) === true;
+      assert(result.status === (allowed ? "accepted" : "held"), JSON.stringify(result));
+      if (eligibility.includes(false)) assert(result.reason?.includes("Publish a new SMS step"), JSON.stringify(result));
+      if (eligibility.includes(null)) assert(result.reason?.includes("could not be verified"), JSON.stringify(result));
+      const decisions = path.calls.filter(call => call === "automation_legacy_sms_website_route" || call === "consent");
+      const expected = eligibility.flatMap(answer => answer ? ["automation_legacy_sms_website_route", "consent"] : ["automation_legacy_sms_website_route"]);
+      assert(decisions.join() === expected.join(), decisions.join());
+      assert(path.posts() === Number(allowed) && path.reservations.length === Number(eligibility[0] === true), "unexpected reservation or handoff");
+    }
+  }
+});
+
+Deno.test("historical SMS receipts retain their accepted or uncertain outcome after the route changes", async () => {
+  for (const timeout of [false, true]) {
+    const path = smsPath([null], "allowed", "ok", [], timeout);
+    const expected = timeout ? "unknown" : "accepted";
+    const sent = await sendText(path, 2, "informational");
+    assert(sent.status === expected, JSON.stringify(sent));
+    path.historicalWebsite[0] = false;
+    path.rows.phone_numbers[0].phone_number = "+19095550101";
+    const before = path.calls.length;
+    const replay = await sendText(path, 2, "informational");
+    assert(replay.status === expected && path.posts() === 1, JSON.stringify(replay));
+    assert(!path.calls.slice(before).includes("automation_legacy_sms_website_route"), "receipt requested new authorization");
+  }
 });
 
 Deno.test("a retry the consent service refuses for good at its first check is skipped before any request is reserved", async () => {

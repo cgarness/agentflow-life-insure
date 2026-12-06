@@ -126,8 +126,8 @@ async function verifyEligibility() {
   );
   assert.equal(
     claims.length,
-    19,
-    "four independent inquiry enrollments and fifteen controls",
+    20,
+    "four independent inquiry enrollments and sixteen controls",
   );
   const step = (n: number) => {
     const found = claims.filter((c) => c.contact_id === id(300 + n));
@@ -180,20 +180,56 @@ async function verifyEligibility() {
     assert.equal(calls.length, before + 1);
     assert.equal(calls[before].get("Body"), expected);
   }
-  // No route authorization: the website-only contract still applies when an agency holds other proof.
-  allowConsent(false);
-  await denied(1, /permission|website|enrollment|consent/i);
+  assert.equal(sql(`SELECT source FROM private.automation_sms_campaign_sources WHERE organization_id='${org}'
+    AND campaign_sid='${campaign}'`), "website");
+  assert.equal(sql(`SELECT source FROM private.automation_sms_campaign_sources WHERE organization_id='${other}'
+    AND campaign_sid='QE'||repeat('b',32)`), "configured_only");
+  // PostgREST reloads its schema asynchronously after the migration commits.
+  for (let retry = 0; ; retry++) {
+    const { error } = await db.rpc("automation_legacy_sms_website_route", {p_org: org, p_from: "+12025550141"});
+    if (!error) break;
+    if (error.code !== "PGRST202" || retry >= 30) assert.ifError(error);
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  const legacyWebsite = async (tenant: string, from: string, recipient: string | null = null) => {
+    const result = await db.rpc("automation_legacy_sms_website_route", {p_org: tenant, p_from: from, p_recipient: recipient});
+    assert.ifError(result.error);
+    return result.data;
+  };
+  assert.equal(await legacyWebsite(org, "+12025550141"), true);
+  assert.equal(await legacyWebsite(other, "+12025550141"), false);
+  assert.equal(await legacyWebsite(other, "+12025550181"), false);
+  // A number added to the same campaign must inherit its existing website restriction.
+  const newPhoneSid = "PN" + "0".repeat(30) + "c1";
+  const newFrom = "+12025550191";
+  sql(`BEGIN;
+    INSERT INTO public.phone_numbers(id,organization_id,phone_number,status,assignment_type,is_default,twilio_sid,daily_call_limit)
+      VALUES('${id(94)}','${org}','${newFrom}','active','agency',false,'${newPhoneSid}',500);
+    INSERT INTO public.a2p_numbers(organization_id,phone_number_id,phone_sid,messaging_service_sid,status,pool_member,checked_at)
+      VALUES('${org}','${id(94)}','${newPhoneSid}','MG'||repeat('0',30)||'a1','registered',true,now());
+    UPDATE public.sms_agency_policies SET selected_phone_ids=array_append(selected_phone_ids,'${id(94)}'::uuid) WHERE organization_id='${org}';
+    INSERT INTO private.contact_number_affinities(organization_id,phone_e164,sms_number_id,sms_number,sms_state)
+      VALUES('${org}','${phone(17)}','${id(94)}','${newFrom}','established');
+    COMMIT;`);
+  assert.equal(await legacyWebsite(org, newFrom), true);
+  // The migration retained the existing website contract. Local confirmation can rule out a send before any external request.
+  const initialReads = websiteReads;
   allowConsent(true);
-  await denied(2, /confirm|enroll/i);
-  sql(
-    `INSERT INTO public.sms_enrollments(organization_id,phone_e164,marketing_confirmed) VALUES('${org}','${
-      phone(3)
-    }',true)`,
-  );
+  await denied(1, /confirm|enroll/i);
+  assert.equal(websiteReads, initialReads);
+  sql(`INSERT INTO public.sms_enrollments(organization_id,phone_e164,marketing_confirmed)
+    VALUES ('${org}','${phone(2)}',true), ('${org}','${phone(3)}',true)`);
+  allowConsent(false);
+  await denied(2, /permission|website|consent/i);
+  assert.equal(websiteReads, initialReads + 1);
+  allowConsent(true);
   await sent(step(3), "Following up on your inquiry.");
+  assert.equal(websiteReads, initialReads + 3);
 
   allowConsent(false);
   route("informational");
+  assert.equal(await legacyWebsite(org, "+12025550141"), false);
+  assert.equal(await legacyWebsite(org, "+12025550141", phone(17)), true, "preflight checks the recipient's assigned number");
   // A real refusal on this phone in another tenant must not leak into these authorized runs.
   record(0, "refused", other);
   const origins = claims.filter((c) => c.contact_id === id(300));
@@ -296,10 +332,58 @@ async function verifyEligibility() {
   await denied(14, /written|marketing/i);
   record(15, "written_permission");
   await sent(step(15), "Ask about our newest promotion.");
-  const independent = await db.rpc("automation_claim_work_for_org", {p_organization_id: other, p_limit: 10});
+  // A separately registered campaign and sender at the same website-linked agency have no website restriction.
+  const newCampaign = "QE" + "c".repeat(32);
+  const newService = "MG" + "0".repeat(30) + "c1";
+  sql(`BEGIN;
+    UPDATE public.phone_numbers SET is_default=false WHERE id='${id(3)}';
+    UPDATE public.phone_numbers SET is_default=true WHERE id='${id(94)}';
+    UPDATE public.a2p_registrations SET campaign_sid='${newCampaign}',messaging_service_sid='${newService}' WHERE organization_id='${org}';
+    UPDATE public.a2p_numbers SET messaging_service_sid='${newService}',checked_at=now() WHERE organization_id='${org}' AND phone_number_id='${id(94)}';
+    UPDATE public.sms_agency_policies SET selected_phone_ids=ARRAY['${id(94)}'::uuid] WHERE organization_id='${org}';
+    COMMIT;`);
+  assert.equal(await legacyWebsite(org, newFrom), false);
+  async function assertDefault(claim: AutomationClaim, from: string, destination: string, sid: string, expected: string) {
+    const tenant = claim.organization_id;
+    const priorReads = websiteReads;
+    const evidenceCount = () => sql(`SELECT (SELECT count(*) FROM private.automation_sms_permission_records
+      WHERE organization_id='${tenant}' AND phone_e164='${destination}') +
+      (SELECT count(*) FROM public.sms_enrollments WHERE organization_id='${tenant}' AND phone_e164='${destination}')`);
+    assert.equal(evidenceCount(), "0");
+    await sent(claim, expected);
+    assert.equal(calls.at(-1)?.get("From"), from);
+    assert.equal(calls.at(-1)?.get("To"), destination);
+    const receipt = JSON.parse(sql(`SELECT to_jsonb(d) FROM public.sms_dispatches d WHERE organization_id='${tenant}'
+      AND request_key='automation:${claim.run_id}:${claim.node_id}'`));
+    assert.equal(receipt.state, "accepted");
+    assert.equal(receipt.purpose, "marketing");
+    assert.equal(receipt.automation_sms_basis, "agency_attested");
+    assert.deepEqual(receipt.evidence_ids, []);
+    const auth = receipt.automation_sms_authorization;
+    assert.equal(auth.organization_id, tenant);
+    assert.equal(auth.campaign_sid, sid);
+    assert.equal(auth.publisher, tenant === org ? id(2) : id(91));
+    assert.equal(auth.agreement_version, "2026-11-28.1");
+    assert.equal(auth.route_reference, "agency_communications_agreement");
+    assert.equal(auth.proof_id, null);
+    assert.ok(!JSON.stringify(auth).includes(claim.lease_token));
+    assert.equal(auth.uv_profile_id, null);
+    assert.equal(auth.uv_project, null);
+    assert.equal(websiteReads, priorReads);
+    assert.equal(evidenceCount(), "0");
+  }
+  await assertDefault(step(16), newFrom, phone(16), newCampaign, "Ask about our newest promotion.");
+  // Restore the installed registration before rehearsing rollback with every receipt still present.
+  sql(`BEGIN;
+    UPDATE public.phone_numbers SET is_default=false WHERE id='${id(94)}';
+    UPDATE public.phone_numbers SET is_default=true WHERE id='${id(3)}';
+    UPDATE public.sms_agency_policies SET selected_phone_ids=ARRAY['${id(3)}'::uuid] WHERE organization_id='${org}';
+    UPDATE public.a2p_registrations SET campaign_sid='${campaign}',messaging_service_sid='MG'||repeat('0',30)||'a1' WHERE organization_id='${org}';
+    COMMIT;`);
+  const independent = await db.rpc("automation_claim_work_for_org", {p_organization_id: other, p_limit: 15});
   assert.ifError(independent.error);
   const independentRuns: AutomationClaim[] = independent.data;
-  assert.equal(independentRuns.length, 7);
+  assert.equal(independentRuns.length, 11);
   const imported = (n: number) => {
     const matches = independentRuns.filter(c => c.contact_id === id(900 + n));
     assert.equal(matches.length, 1);
@@ -373,7 +457,7 @@ async function verifyEligibility() {
     [5, `INSERT INTO public.dnc_list(organization_id,phone_number,reason,added_by)
          VALUES ('${other}','${phone(5)}','Synthetic agency refusal','${id(91)}')`, /do.not.call/i],
   ];
-  for (const [n, statement, reason] of finalRestrictions) {
+  async function deniedAtHandoff(n: number, statement: string, reason: RegExp) {
     const before = calls.length;
     interceptOnce(finalCheck, async () => { sql(statement); });
     const result = await attempt(imported(n));
@@ -382,12 +466,33 @@ async function verifyEligibility() {
     assert.equal(pendingInterceptors(), 0);
     assert.equal(calls.length, before);
   }
+  for (const restriction of finalRestrictions) await deniedAtHandoff(...restriction);
   grant(6, "now()-interval '2 hours'", "now()-interval '30 minutes'");
   grant(6, "now()-interval '1 hour'");
   grant(6, "now()", "NULL", campaign);
   assert.match((await check(6)).issue, /declined marketing/i);
   grant(6, "now()");
   await sent(imported(6), "Independent agency follow-up.");
+  // A newly approved campaign at the agency without a website works with the same default.
+  const independentCampaign = "QE" + "d".repeat(32);
+  sql(`UPDATE public.a2p_registrations SET campaign_sid='${independentCampaign}' WHERE organization_id='${other}'`);
+  sql(`UPDATE private.communications_agreement_acceptances SET version='synthetic-old' WHERE ${acceptance}`);
+  assert.match((await check(7)).issue, /accept.*agreement/i);
+  sql(`UPDATE private.communications_agreement_acceptances SET version='2026-11-28.1' WHERE ${acceptance}`);
+  // The first tenant already has a DNC for this same phone. It must not transfer across agencies.
+  await assertDefault(imported(7), "+12025550181", phone(7), independentCampaign, "Independent agency follow-up.");
+  const lateDefaultRestrictions: [number, string, RegExp][] = [
+    [8, `SELECT public.sms_record_suppression('${other}','${phone(8)}','stop','default-stop')`, /opted out|stop/i],
+    [9, `INSERT INTO public.dnc_list(organization_id,phone_number,reason,added_by)
+         VALUES ('${other}','${phone(9)}','Synthetic refusal','${id(91)}')`, /do.not.call/i],
+    [10, `INSERT INTO private.automation_sms_route_policies
+      (organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until)
+      VALUES ('${other}','${id(92)}','${independentCampaign}','marketing','agency_written','Stricter sender rule',
+        now()+interval '1 day',now()+interval '1 hour')`, /written marketing|permission changed/i],
+  ];
+  for (const restriction of lateDefaultRestrictions) await deniedAtHandoff(...restriction);
+  sql(`DELETE FROM private.automation_sms_route_policies WHERE organization_id='${other}' AND campaign_sid='${independentCampaign}';
+    UPDATE public.a2p_registrations SET campaign_sid='${mixedCampaign}' WHERE organization_id='${other}'`);
   assert.equal(websiteReads, firstReads, "Independent tenant must never call a website integration");
   console.log(
     `Passed ${claims.length + independentRuns.length} runs across two agencies with ${calls.length} simulated handoffs. Verified agency-held marketing permission without a recipient record, scoped reauthorization, STOP and DNC at handoff, four wording origins, immutable versions and duplicate prevention.`,

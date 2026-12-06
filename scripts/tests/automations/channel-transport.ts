@@ -110,11 +110,12 @@ export const testFetch: typeof fetch = async (input, init) => {
     return Response.json({ sid: "SM" + crypto.randomUUID().replaceAll("-", ""), status: "queued" });
   }
   if (url.hostname === "api.twilio.com" || url.hostname === "messaging.twilio.com") {
-    const senderSuffix = /(?:PN|MG)0{30}b1/i.test(url.pathname) ? "b1" : suffix;
+    const senderSuffix = url.pathname.match(/(?:PN|MG)0{30}([bc]1)/i)?.[1] ?? suffix;
+    const senderPhones: Record<string, string> = { a1: "+12025550141", b1: "+12025550181", c1: "+12025550191" };
     return Response.json({
       sid: url.pathname.match(/PN[0-9a-f]{32}/i)?.[0],
       account_sid: account,
-      phone_number: senderSuffix === "b1" ? "+12025550181" : "+12025550141",
+      phone_number: senderPhones[senderSuffix],
       service_sid: "MG" + "0".repeat(30) + senderSuffix,
       capabilities: { sms: true },
     });

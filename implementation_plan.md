@@ -1,3 +1,16 @@
+## December 5, 2026 — Agency acknowledgement as the workflow SMS default
+
+Chris requested a review build that removes the implicit UV lookup in AgentFlow. For current builder text steps, use the accountable publisher's existing agreement and the agency's registered, eligible sender. Keep source-specific rules explicit at campaign scope. Linking a lead website must not select a workflow permission source. During migration, retain the prior behavior of enrolled campaigns and preserve stricter configured sender rules, refusals, STOP, DNC, quiet hours, queued intent and provider receipts. Previously published steps without the agency authorization contract must not acquire wider sending rights. Existing website-restricted campaigns keep their current permission path pending the owner's registration review.
+
+Planned files before implementation:
+
+- A new forward and inverse migration under `supabase/migrations/` and `supabase/migrations/rollback/` for the campaign rule, its scoped resolver, existing-campaign preservation and authorization.
+- `supabase/functions/_shared/sms/dispatch.ts`, its workflow channel tests, and the legacy workflow entry point only if needed to distinguish historical workflow sends from confirmation jobs.
+- The isolated database fixture and worker tests under `scripts/tests/automations/` and `e2e/automations-local/run.sh`. Exercise an approved sender with and without a linked website, an explicit website campaign, another agency, missing acknowledgement, actual opt-outs, late changes and replay.
+- `AGENT_RULES.md`, `WORK_LOG.md`, the Automations release plan, CI paths if required, and the review branch exclusion in `vercel.json`.
+
+Verify a fresh install and rollback, run the worker tests with a simulated provider, `npx tsc --noEmit`, the workflow UI tests and production build. Keep review changes on a separate branch. Production schema, campaign settings, Twilio configuration, enrollment and delivery are separate actions.
+
 ## December 5, 2026 — Agency-held SMS production closeout
 
 Chris approved the migration and two automation workers from `8ba31cc`. The production ledger assigned `20261205230541`. Reconciled the forward and inverse filenames and their test and release references. The SQL hashes match the reviewed release. The agency's 22 registered numbers continue using the verified website campaign. The new permission option is available to agencies whose registered campaigns support it. [Release receipt and recovery](docs/plans/automations-v2/release-plan.md).
