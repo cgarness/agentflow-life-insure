@@ -1,3 +1,37 @@
+# Released automation stack — approved source integration
+
+## December 5, 2026: integration scope and decision
+
+Chris approved one integration PR into `main` so the next automation-builder project starts from all already released work. Source: `review/workflow-sms-from-number` at `ad3875fb7e925bf0864a58a503a04381cdfdaa8c`; current base: `main d47ecc8e47b04ca1866b6110a27d143b9736f332`. PRs #552, #553, #554 and #555 form the released ancestor stack. The comparison is 15 commits ahead and zero behind. Do not rebuild, squash away, or reapply this stack.
+
+### Files declared before editing
+
+1. `implementation_plan.md`: prepend this integration plan, preserving historical plans.
+2. `WORK_LOG.md`: prepend the source-reconciliation entry and verification scope.
+3. `vercel.json`: add only `integration/released-automations-20261206: false` under `git.deploymentEnabled` before creating the integration branch.
+
+No application source, SQL contents, package dependencies, Edge Functions, organization settings, published versions, enrollment records or provider messages are changed by this reconciliation.
+
+### Execution and verification
+
+- Read `AGENT_RULES.md`, `VISION.md`, newest `WORK_LOG.md` and the automation release procedure. Preserve all product, tenancy, dialer, sender and permission invariants.
+- Start the integration branch at the released record head, retaining ancestry. Open one PR targeting main; never push directly to main.
+- Supabase dashboard verification found Deploy to production OFF and Automatic branching OFF. Keep both as observed.
+- Record production-domain ownership before merging. Primary `agentflow`: `dpl_FcHrhnPabhLCjmCevgSD5aLYuEi3` at released source `6a6a4ea1ea4d494c646ab47462a5f60247013c8f`. Secondary `agentflow-life-insure`: `dpl_AZJBP5RyxqPhDo28ua7u4hLvP2JF` at `d47ecc8e47b04ca1866b6110a27d143b9736f332`.
+- Both Vercel projects originally have Auto-assign Custom Production Domains ON. Before merge, set both OFF and read back the saved state. Keep disabled until all builds/checks created for the merge settle. Restore each original value using the setting itself, then verify all four live aliases still identify their original deployments.
+- Review the full comparison from main, and the integration-only comparison from the release-record head. The latter must contain only the three declared files.
+- Require the PR's ten relevant GitHub workflows to pass on its exact head targeting main, including `npx tsc --noEmit`, the frontend build/tests and isolated database/provider rehearsal. No production workflow dispatch is authorized.
+- Merge with an expected-head check and a merge commit, preserve release ancestry, reconcile the four superseded PRs, and record CI and final platform readback in the integration PR.
+- Post-merge read-only verification must retain 416 migrations through `20261206033345`, all 85 function versions/metadata, builder/enrollment/dispatch ON, daily caps NULL, recipient-local SMS hours 09:00–21:00 and email hours 09:00–20:00. Ordinary live operational activity may continue; it is not a reason to edit records.
+
+### Known release distinction and next task
+
+The release-record head has no frontend/Edge/SQL content difference from the recorded production source; only documentation, migration/inverse filenames and runner path references changed. Production resume worker v50 has one intentionally retained runtime-file variant in its approved full bundle. Source consolidation must not replace or redeploy that bundle. The backend, primary frontend and secondary frontend each retain their already verified release state.
+
+After the PR is merged, use its resulting main SHA as Claude's starting point. Refresh repository docs and inspect current state before preparing the next builder phase. The larger GoHighLevel-style builder remains an AgentFlow life-insurance workflow project with its own implementation plan, declared file list and explicit approval before feature edits or backend commands.
+
+---
+
 # Workflow SMS From number — approved review build
 
 Base the review branch on the released SMS backend receipt at 2ae4684. Chris approved Automatic for existing SMS steps, AI Local Presence for newly inserted SMS steps, and a specific agency number for this step only. Share the sender choice between authoring, publication, execution, reservation, retry, and handoff. Keep queued versions immutable, agency separation, saved-number review, suppression and the manual/voice paths intact.

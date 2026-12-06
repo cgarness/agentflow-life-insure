@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "integration/released-automations-20261206": false,
       "review/workflow-sms-from-number": false,
       "review/workflow-sms-agency-default": false,
       "review/agency-managed-sms": false,
