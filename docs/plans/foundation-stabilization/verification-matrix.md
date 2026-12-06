@@ -337,3 +337,24 @@ Final candidate full run pending identities: `313892fb368ebe0ecf56f04b525170b50d
 All pending paths, full test names and multiplicities match the 38 original CI cases listed above.
 
 - `candidate-ipc/full-runtime.json` · SHA-256 `1872c241ea57e9ff9afc130664881064d3d5d6cc16d18511a3f694ef3de797e3`
+
+## Clean reproduction of FND-01
+
+The SEC-01 handoff includes a portable `fnd-repro/` kit. It carries the exact original `runner.py`, `no-network.py`, `offline-runner-probe.py`, exact receipts and named pending cases. The kit checks the runner, socket fence and probe against their respective SHA-256 digests `865b333575ce55b9f4a50b5cdcb19686cfa1a88073b476e24f4250dbc4887b8e`, `ab2496b3d2d772609be74f5e2cf903a726d90834de7cb513f0fc94f666fb0fd8` and `f10ccb121653e8ce438a00ecf4e003ab896bc69576222fdaaf7b5f790ace2d1b`. The original December 6 invocation was `python3 /tmp/agentflow-tools/no-network.py python3 /tmp/agentflow-tools/check.py candidate-ipc full`. Its exact child command and receipt are in the table above.
+
+From the extracted kit, on disposable Linux x86-64 with Bash, Python 3.9+, Git, curl, tar/xz, sha256sum and `libseccomp.so.2`:
+
+~~~bash
+sha256sum -c SHA256SUMS
+bash bootstrap.sh /tmp/agentflow-fnd-replay /path/to/fnd-00-01.patch
+python3 -I replay.py /tmp/agentflow-fnd-replay focused
+python3 -I replay.py /tmp/agentflow-fnd-replay full
+~~~
+
+Bootstrap uses a new directory. It pins local origin/main at `3a53e40bcee557063c2b822e61cd986404921855`, explicitly fetches `0707038262c8e6480647cd8f9c7c0a58c0d79afb`, `411faf46854cb0900bfc7e4d5a0ac926eebd1ce4` and `42b48df103b6cc8f3526c98d1459b9ef5151377f`, verifies the FND patch and the resulting Git tree `64eb1990f661ce50f6cf261116ddc5e371759f36`. Node 22.16.0 Linux x64 archive SHA-256 is `f4cb75bb036f0d0eddf6b79d9596df1aaab9ddccd6a20bf489be5abe9467e84e`. Its bundled npm 10.9.2 runs `npm ci` against lockfile SHA-256 `0679bb6486217825466ed9bd9061382e6fdd30dc5748ed0ca47c578eef250df2`. The locked CLI postinstall downloads its release and checksum; it reads `npm_config_https_proxy` for a configured proxy. Bootstrap requires repository/package access or a provisioned mirror.
+
+During test execution, the archived runner clears unrelated environment variables, selects the pinned Node binary, sets UTC, CI and offline npm resolution, and writes separate JSON file results and runtime-error receipts. The OS fence denies `socket`, `connect`, `bind`, `listen` and `io_uring_setup` in the runner and children. Unix socket pairs, pipes and captured subprocess stdout remain available. The recorded probe verifies denied IPv4/IPv6/Unix socket creation and working local IPC before replay. Portability changes only four machine-specific path prefixes in runner/probe copies. The replay compares file counts, all pending identities, the child exit stored by the archived runner, and runtime-error evidence. FND-01c stays open for the two intermittent unchanged-baseline UI files.
+
+SEC-01's new native evidence and its separate release conditions are maintained in the [SEC-01 release packet](release-plan.md). Its verification scope is independent of FND-01's archived full frontend results.
+
+The portability check reconstructed the FND tree from the patch in a new checkout, reused the original locked dependencies and verified Node binary, and ran the kit's focused command with its OS fence. It passed 153 cases in nine files, with zero pending, failed or unhandled. The new receipt is `fnd-repro/receipts/portable-focused-validation.json`. The full-run result remains the original final FND receipt.
