@@ -1,3 +1,11 @@
+## December 5, 2026 — Released per-step SMS sending numbers to AgentFlow production
+
+Chris approved commit `6a6a4ea1ea4d494c646ab47462a5f60247013c8f` on PR #555 after its final GitHub check. All ten workflows passed. The signed-in production NEW LEAD SMS workflow showed Automatic on its existing Initial Sms step, AI Local Presence and 22 enabled agency numbers. The workflow was active, and enrollment and delivery were on. Verification made zero live edits, enrollments or sends.
+
+AGENTFLOW CRM installed the runtime as `20261206033243` and authoring as `20261206033345`. Both ledger entries match the approved SQL byte for byte. Between the two migrations, organization worker v5 and resume worker v50 were deployed and verified against all 24 files in each full bundle. The primary AgentFlow frontend deployment is `dpl_FcHrhnPabhLCjmCevgSD5aLYuEi3`. All 79 existing dispatch receipts, both workflows, four published versions and the existing agency release settings matched the pre-release snapshots. The hosted rehearsal passed 36 sender runs and 29 simulated provider handoffs, plus 31 campaign regression runs and 13 simulated handoffs. [Hosted verification](https://github.com/cgarness/agentflow-life-insure/actions/runs/47602248609/job/145932900492).
+
+Reconciled the runtime and authoring forward/inverse filenames and runner paths to the live Supabase ledger. SQL contents, app code and worker source are identical to the released revision. The release record describes rollout, recovery and the two new advisor findings. The PR remains open for integration with its parent branches.
+
 ## December 5, 2026 — Resume verification of the workflow SMS From number
 
 Recovered the unfinished changes for PR #555. The review candidate keeps the selected agency number visible while its options refresh and clears the previous agency’s options on a session change. The phone selector has a 44-pixel touch target. The keyboard rehearsal waits for the new editor layout after a resize and checks that closing the mobile sheet returns focus to the same step.

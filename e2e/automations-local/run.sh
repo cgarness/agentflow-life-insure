@@ -144,10 +144,10 @@ if [[ $mode == sms-eligibility ]]; then
   managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
   campaign_source=supabase/migrations/20261206004950_campaign_source_automation_sms_eligibility.sql
   campaign_inverse=supabase/migrations/rollback/20261206004950_campaign_source_automation_sms_eligibility.rollback.sql
-  sender_runtime=supabase/migrations/20261206030000_workflow_sms_sender.sql
-  sender_runtime_inverse=supabase/migrations/rollback/20261206030000_workflow_sms_sender.rollback.sql
-  sender_authoring=supabase/migrations/20261206030100_workflow_sms_sender_authoring.sql
-  sender_authoring_inverse=supabase/migrations/rollback/20261206030100_workflow_sms_sender_authoring.rollback.sql
+  sender_runtime=supabase/migrations/20261206033243_workflow_sms_sender.sql
+  sender_runtime_inverse=supabase/migrations/rollback/20261206033243_workflow_sms_sender.rollback.sql
+  sender_authoring=supabase/migrations/20261206033345_workflow_sms_sender_authoring.sql
+  sender_authoring_inverse=supabase/migrations/rollback/20261206033345_workflow_sms_sender_authoring.rollback.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
       "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" <<'PYHASH'
 import hashlib,sys
