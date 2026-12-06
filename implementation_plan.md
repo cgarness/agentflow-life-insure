@@ -1,3 +1,21 @@
+# Foundation stabilization · December 6, 2026
+
+**Status** — NOT READY. Chris Garness retains release authority. Codex owns integration. Automations expansion and new features are paused until Chris accepts F1–F13. Preserve existing enrollment, delivery, sending windows, single-leg browser calling and canonical telemetry.
+
+**Baseline** — Start from main `3a53e40bcee557063c2b822e61cd986404921855`, tree `eee1d4a279f409dfdd12f69c1b9f6bc3bddcbf62`. The latest work-log entry records the PR #556 integration. Its release authority was specific to that task.
+
+**Approved local batch** — Chris's December 6 reply authorizes FND-00, FND-01 and SEC-01 caller review and containment planning. First write this plan, then record the baseline, findings, verification matrix and checkpoint under `docs/plans/foundation-stabilization/`, and prepend the work log. Test changes are confined to `vitest.config.ts`, `src/test/setup.ts`, `src/lib/__tests__/recordingRetentionVoicemail.test.ts` and `src/lib/__tests__/fixtures/recording-retention-pre-voicemail.txt`. Preserve the lockfile and production code. Additional test paths require a specific scope expansion.
+
+**Verification** — Select Node 22.16.0, install locked packages, capture one local baseline, make all eight blocked suites run with controlled synthetic transport, and pin the historical retention region with provenance. Record both TypeScript commands, whole-repo lint, nine focused files, full Vitest with runtime-error reporting and production build. Compare diagnostic identities, assertion names, pending cases and unhandled errors. Keep prior failures visible.
+
+**Security and release** — Trace real provisioning callers now and prepare the SEC-01 authorization or retirement decision, native verification plan and exact release/containment packet. Preserve the approved live signup restriction, effective tenant boundaries and full resume-worker bundle. Preview isolation and promotion controls require readback before branch publication. This batch ends locally. Native backend setup and all remote actions remain separately scoped.
+
+**Subsequent packages** — Reconcile invitation paths and Training Storage in separate security reviews. Wire trustworthy app/tooling/native CI, then repair diagnostics by domain, with dedicated Training save/draft and dialer cancellation/ownership tests. Prove clean replay, populated upgrade and fenced restore with separate Storage recovery. Run the critical product matrix and synthetic workday. Verify performance, dependencies, operations, enforcement, immutable release artifacts and live behavior. Retain the Reports p95 budgets for specified readers (2 s) and journey (4 s). Set additional budgets and business recovery targets with Chris after measurement. An independent review and Chris's explicit acceptance close the program.
+
+[Resume from the checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+---
+
 # Released automation stack — approved source integration
 
 ## December 5, 2026: integration scope and decision
