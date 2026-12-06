@@ -1,5 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { PropsWithChildren } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useSmsSenderOptions } from "../useAutomationOptions";
 import { newNode } from "../lib/draftGraph";
 import ReviewSteps from "../review/ReviewSteps";
 import { mountInspector, step } from "./inspectorHarness";
@@ -79,4 +82,28 @@ it.each([
   const node = step("send_sms", {body: "Hello", ...config}, {version});
   render(<ReviewSteps steps={[{node, path: "", depth: 0}]} names={{}} senders={{}} numberLabels={{[number.id]: label}}/>);
   expect(screen.getByText("From " + expected)).toBeVisible();
+});
+
+it("keeps the selected label during a lookup and clears every number when the author session changes", async () => {
+  api.smsSenderOptions.mockResolvedValueOnce({items: [number], selected: null, more: false})
+    .mockImplementation(() => new Promise(() => {}));
+  const cache = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const wrapper = ({children}: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const hook = renderHook(({scope, selected}) => useSmsSenderOptions(scope, selected), {
+    wrapper, initialProps: {scope: "agency-one", selected: ""},
+  });
+  await waitFor(() => expect(hook.result.current.items).toEqual([number]));
+  hook.rerender({scope: "agency-one", selected: number.id});
+  expect(hook.result.current.items).toEqual([number]);
+  hook.rerender({scope: "agency-two", selected: ""});
+  expect(hook.result.current.items).toEqual([]);
+});
+
+it("associates a server sender problem with the From number selector", async () => {
+  const message = "From number is unavailable. Choose a text-ready agency number.";
+  mountInspector(step("send_sms", {body: "Hello", sender_mode: "specific", sender_number_id: number.id}, {version: 4}),
+    {issues: [{message}]});
+  expect(select()).toHaveAttribute("aria-invalid", "true");
+  expect(select()).toHaveAccessibleDescription(new RegExp(message));
+  await screen.findByRole("option", {name: label});
 });

@@ -21,8 +21,11 @@ REVOKE ALL ON FUNCTION private.workflow_sms_sender_pool(uuid) FROM PUBLIC,anon,a
 
 -- Off and shadow organizations can keep an established workflow conversation
 -- without changing their rollout or creating permanent manual/voice assignments.
-CREATE INDEX workflow_sms_local_conversation ON public.sms_dispatches(organization_id,phone_e164,created_at,request_key)
-  WHERE automation_sms_authorization->>'sender_mode'='local_presence'
+-- Version 3 receipts have a verified sender ID and predate the mode field.
+-- A specific sender applies only to its step and cannot establish a conversation.
+CREATE INDEX workflow_sms_conversation_sender ON public.sms_dispatches(organization_id,phone_e164,created_at,request_key)
+  WHERE automation_sms_authorization ? 'sender_id'
+    AND coalesce(automation_sms_authorization->>'sender_mode','automatic') IN ('automatic','local_presence')
     AND state IN ('prepared','attempting','uncertain','accepted');
 
 CREATE FUNCTION private.workflow_sms_sender_choice(p_org uuid,p_phone text,p_request text,p_config jsonb)
@@ -56,7 +59,8 @@ BEGIN
   ELSIF chosen IS NULL AND rollout IN ('off','shadow') THEN
     SELECT (d.automation_sms_authorization->>'sender_id')::uuid INTO chosen
       FROM public.sms_dispatches d
-      WHERE d.organization_id=p_org AND d.phone_e164=p_phone AND d.automation_sms_authorization->>'sender_mode'='local_presence'
+      WHERE d.organization_id=p_org AND d.phone_e164=p_phone AND d.automation_sms_authorization ? 'sender_id'
+        AND coalesce(d.automation_sms_authorization->>'sender_mode','automatic') IN ('automatic','local_presence')
         AND d.state IN ('prepared','attempting','uncertain','accepted')
       ORDER BY d.created_at,d.request_key LIMIT 1;
   END IF;

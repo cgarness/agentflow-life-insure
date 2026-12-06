@@ -297,7 +297,7 @@ export const registrations: BlockDefinition[] = [
     },
     check: (c, trigger) =>
       c.sender_mode === "specific" && !c.sender_number_id
-        ? "Choose a texting number for this step."
+        ? "From number is required for this step."
         : required(c.body, "Message") ?? withinLimit(c.body, "Message", 1600) ?? fieldIssue(c.body, "Message", trigger),
   },
   {

@@ -10,6 +10,10 @@ Base the review branch on the released SMS backend receipt at 2ae4684. Chris app
 - Native fixtures and simulated-provider tests in scripts/tests/automations, isolated runner under e2e/automations-local, and the corresponding review CI. Update review branch Vercel exclusion, release notes, and newest-first WORK_LOG.
 - Check old and new steps, exact area code, state, fallback, existing assignment, selected number, unavailable or cross-tenant sender, late refusal, concurrent runs/retries and actual From. Run TypeScript, production build, focused UI/worker tests and isolated database/provider rehearsal. Publish a review PR against the released parent branch. Production deployment and live contact testing require separate approval.
 
+## Production release after separate approval
+
+Apply the runtime migration first. Deploy and verify both version-aware workers while the existing authoring rules still reject v4 SMS steps. After prior worker invocations finish, apply the authoring migration, then release the primary frontend. Previously published versions keep their sender behavior. The preflight, migration filenames, worker bundles and recovery steps are in the [release procedure](docs/plans/automations-v2/release-plan.md).
+
 ---
 
 ## December 5, 2026 — Production closeout for workflow SMS campaign sources

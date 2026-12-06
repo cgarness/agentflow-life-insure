@@ -133,4 +133,44 @@ atHandoff(18,localWorkflow,() => sql(`INSERT INTO public.dnc_list(organization_i
  VALUES ('${org}','${leadPhone(18)}','Synthetic sender refusal','${id(91)}')`));
 await held(18,localWorkflow,/do.not.call|dnc/i);
 assert.equal(pendingInterceptors(),0);
-console.log(`Passed ${runs.length} published sender-selection runs and ${calls.length} simulated provider handoffs, including a prepared replay and a concurrent retry.`);
+const stagedOrg = id(1500), stagedLocal = "+14155550189", stagedDefault = "+12025550189";
+const staged = await db.rpc("automation_claim_work_for_org", {p_organization_id:stagedOrg, p_limit:20});
+assert.ifError(staged.error);
+const stagedRuns: AutomationClaim[] = staged.data;
+assert.equal(stagedRuns.length,16);
+async function stagedSend(n: number, workflow: number, expectedFrom?: string) {
+  const run = stagedRuns.find(r => r.contact_id === id(1300+n) && r.workflow_id === id(workflow));
+  assert.ok(run);
+  const before = calls.length, result = await attempt(run);
+  if (expectedFrom) {
+    assert.equal(result.status,"accepted",`contact ${n}, workflow ${workflow}: ${result.reason}`);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1)?.get("From"),expectedFrom);
+    assert.equal(calls.at(-1)?.get("To"),"+1415555"+String(n).padStart(4,"0"));
+  } else {
+    assert.equal(result.status,"held",result.reason);
+    assert.match(result.reason ?? "",/assignments.*paused|number|sender/i);
+    assert.equal(calls.length,before);
+  }
+}
+for (const [n,mode] of [[31,"off"],[33,"shadow"]] as const) {
+  sql(`SELECT public.set_contact_number_modes('${stagedOrg}','off','${mode}')`);
+  assert.equal(sql(`SELECT private.affinity_mode('${stagedOrg}','sms')`),mode);
+  await stagedSend(n,1520,stagedLocal);
+  await stagedSend(n,1522,stagedLocal);       // Existing accepted Local Presence origin persists across steps.
+  await stagedSend(n+1,1521,stagedLocal);
+  await stagedSend(n+1,1522,stagedDefault);   // Specific applies to one step, including in observation-only modes.
+  const automaticFirst = mode === "off" ? 37 : 38;
+  await stagedSend(automaticFirst,1522,stagedDefault);
+  await stagedSend(automaticFirst,1520,stagedDefault); // A prior automatic sender wins over a new area-code match.
+  if (mode === "off") {
+    await stagedSend(39,1523,stagedDefault); // A v3 receipt predates the sender_mode field.
+    await stagedSend(39,1520,stagedDefault);
+  }
+  assert.equal(sql(`SELECT count(*) FROM private.contact_number_affinities WHERE organization_id='${stagedOrg}'
+    AND sms_number_id IS NOT NULL AND phone_e164 IN ('+1415555${String(n).padStart(4,"0")}','+1415555${String(n+1).padStart(4,"0")}')`),"0");
+}
+sql(`SELECT public.set_contact_number_modes('${stagedOrg}','off','guard_only')`);
+await stagedSend(35,1520);                    // Guard-only holds new assignments but reuses established numbers.
+await stagedSend(36,1520,stagedDefault);
+console.log(`Passed ${runs.length+stagedRuns.length} published sender-selection runs and ${calls.length} simulated provider handoffs across all four sticky-number rollout modes, including a prepared replay and concurrent retry.`);

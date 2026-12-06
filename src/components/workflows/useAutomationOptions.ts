@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { automationApi, type SavedMessage } from "@/lib/automation-api";
 import { getAutomationChannelOptions } from "@/lib/automation-channels";
 
@@ -42,8 +42,11 @@ export function useDispositionOptions(scope: string, enabled: boolean) {
 
 /** The selected number is returned independently of the current page. */
 export function useSmsSenderOptions(scope: string, selectedId: string) {
-  const query = useInfiniteQuery({
+  type Page = Awaited<ReturnType<typeof automationApi.smsSenderOptions>>;
+  const query = useInfiniteQuery<Page, Error, InfiniteData<Page>, string[], number>({
     queryKey: ["automation-sms-sender-options", scope, selectedId], initialPageParam: 0, retry: false,
+    // A selection starts a lookup by its own ID. Keep its known label only within the same author session.
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope ? previous : undefined,
     queryFn: ({pageParam}) => automationApi.smsSenderOptions(pageParam, selectedId),
     getNextPageParam: (last, pages) => last.more ? pages.length * PAGE : undefined,
   });

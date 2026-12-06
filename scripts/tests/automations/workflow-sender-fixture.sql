@@ -32,7 +32,7 @@ INSERT INTO public.a2p_numbers(organization_id,phone_number_id,phone_sid,messagi
 UPDATE public.sms_agency_policies SET selected_phone_ids=ARRAY[pg_temp.sid(92),pg_temp.sid(1110)]
  WHERE organization_id=pg_temp.sid(90);
 
-CREATE FUNCTION pg_temp.publish_sender(w int,mode text,version_ int DEFAULT 4,revision_ int DEFAULT 0)
+CREATE FUNCTION pg_temp.publish_sender(w int,mode text,version_ int DEFAULT 4,revision_ int DEFAULT 0,fixed_sender int DEFAULT 1110)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
   session_revision bigint:=(public.automation_session_context()->>'revision')::bigint;
@@ -40,7 +40,7 @@ DECLARE
   graph_ jsonb;
 BEGIN
   IF version_=4 THEN config_:=config_||jsonb_build_object('sender_mode',mode); END IF;
-  IF mode='specific' THEN config_:=config_||jsonb_build_object('sender_number_id',pg_temp.sid(1110)); END IF;
+  IF mode='specific' THEN config_:=config_||jsonb_build_object('sender_number_id',pg_temp.sid(fixed_sender)); END IF;
   graph_:=jsonb_build_object('format',1,'settings','{"reentry":"once","stop_on_reply":false}'::jsonb,
     'nodes',jsonb_build_array(jsonb_build_object('id',pg_temp.sid(1120),'type','lead_created','version',1,'config','{}'::jsonb),
       jsonb_build_object('id',pg_temp.sid(1121),'type','send_sms','version',version_,'config',config_)),
@@ -59,17 +59,17 @@ SELECT pg_temp.publish_sender(1203,'local_presence');
 SELECT pg_temp.publish_sender(1204,'automatic',3);
 RESET ROLE;
 
-CREATE FUNCTION pg_temp.sender_run(n int,w int,area text) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION pg_temp.sender_run(n int,w int,area text,tenant int DEFAULT 90,owner_ int DEFAULT 91) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE e private.automation_events; boundary uuid; destination text:='+1'||area||'555'||lpad(n::text,4,'0');
 BEGIN
   INSERT INTO public.leads(id,organization_id,first_name,phone,user_id,assigned_agent_id)
-    VALUES(pg_temp.sid(1300+n),pg_temp.sid(90),'Test',destination,pg_temp.sid(91),pg_temp.sid(91))
+    VALUES(pg_temp.sid(1300+n),pg_temp.sid(tenant),'Test',destination,pg_temp.sid(owner_),pg_temp.sid(owner_))
     ON CONFLICT (id) DO NOTHING;
   INSERT INTO private.automation_recipient_facts(organization_id,contact_id,contact_type,channel,destination,timezone_name,valid_until,evidence_reference)
-    SELECT pg_temp.sid(90),pg_temp.sid(1300+n),'lead','sms',destination,'UTC',now()+interval '1 day','Synthetic timezone'
-    WHERE NOT EXISTS(SELECT FROM private.automation_recipient_facts WHERE organization_id=pg_temp.sid(90)
+    SELECT pg_temp.sid(tenant),pg_temp.sid(1300+n),'lead','sms',destination,'UTC',now()+interval '1 day','Synthetic timezone'
+    WHERE NOT EXISTS(SELECT FROM private.automation_recipient_facts WHERE organization_id=pg_temp.sid(tenant)
        AND contact_id=pg_temp.sid(1300+n) AND channel='sms');
-  SELECT * INTO STRICT e FROM private.automation_events WHERE organization_id=pg_temp.sid(90) AND contact_id=pg_temp.sid(1300+n) AND event_type='lead_created';
+  SELECT * INTO STRICT e FROM private.automation_events WHERE organization_id=pg_temp.sid(tenant) AND contact_id=pg_temp.sid(1300+n) AND event_type='lead_created';
   SELECT id INTO STRICT boundary FROM public.automation_intervals WHERE organization_id=e.organization_id AND workflow_id=pg_temp.sid(w) AND ends_at IS NULL;
   IF private.automation_admit_event(e,boundary)<>1 THEN RAISE EXCEPTION 'Missing sender run %, %',n,w; END IF;
   UPDATE private.automation_events SET processed_at=now() WHERE id=e.id;
@@ -92,4 +92,46 @@ INSERT INTO private.contact_number_affinities(organization_id,phone_e164,history
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.publish_sender(1203,'specific',4,2);
 RESET ROLE;
+
+-- This independent agency has never enforced permanent contact numbers. Exercise
+-- off, shadow and guard-only without undoing an agency's monotonic rollout.
+INSERT INTO public.organizations(id,name,slug) VALUES(pg_temp.sid(1500),'Staged sender agency','synthetic-staged-sender');
+INSERT INTO auth.users(id,email) VALUES(pg_temp.sid(1501),'staged-sender@example.invalid');
+INSERT INTO public.profiles(id,organization_id,role,status,email) VALUES
+ (pg_temp.sid(1501),pg_temp.sid(1500),'Admin','Active','staged-sender@example.invalid')
+ ON CONFLICT(id) DO UPDATE SET organization_id=excluded.organization_id,role=excluded.role,status=excluded.status;
+INSERT INTO auth.sessions(id,user_id,created_at) VALUES(pg_temp.sid(1502),pg_temp.sid(1501),clock_timestamp());
+INSERT INTO public.phone_numbers(id,organization_id,phone_number,status,assignment_type,is_default,twilio_sid,daily_call_limit)
+ VALUES(pg_temp.sid(1510),pg_temp.sid(1500),'+12025550189','active','agency',true,'PN'||repeat('0',30)||'e1',500),
+       (pg_temp.sid(1511),pg_temp.sid(1500),'+14155550189','active','agency',false,'PN'||repeat('0',30)||'f1',500);
+INSERT INTO public.sms_agency_policies(organization_id,enforced,send_enabled,uv_profile_id,uv_project,sender_name,selected_phone_ids,active_from)
+ VALUES(pg_temp.sid(1500),true,true,NULL,NULL,'Staged sender',ARRAY[pg_temp.sid(1510),pg_temp.sid(1511)],now()-interval '1 hour');
+INSERT INTO public.a2p_accounts(organization_id,account_sid,account_scope,primary_profile_sid,fee_version,fees,fees_valid_until,enabled,sms_enforced)
+ VALUES(pg_temp.sid(1500),'AC'||repeat('0',30)||'a1','master','BU'||repeat('0',30)||'e1','synthetic','[{"amount":0}]',now()+interval '1 day',true,true);
+INSERT INTO public.a2p_registrations(organization_id,created_by,account_sid,brand_status,identity_status,campaign_status,messaging_service_sid,campaign_sid,is_test,last_synced_at)
+ VALUES(pg_temp.sid(1500),pg_temp.sid(1501),'AC'||repeat('0',30)||'a1','APPROVED','VERIFIED','VERIFIED','MG'||repeat('0',30)||'e1','QE'||repeat('e',32),false,now());
+INSERT INTO public.a2p_numbers(organization_id,phone_number_id,phone_sid,messaging_service_sid,status,pool_member,checked_at)
+ VALUES(pg_temp.sid(1500),pg_temp.sid(1510),'PN'||repeat('0',30)||'e1','MG'||repeat('0',30)||'e1','registered',true,now()),
+       (pg_temp.sid(1500),pg_temp.sid(1511),'PN'||repeat('0',30)||'f1','MG'||repeat('0',30)||'e1','registered',true,now());
+INSERT INTO private.automation_release_controls(organization_id,builder_visible,enrollment_enabled,dispatch_enabled)
+ VALUES(pg_temp.sid(1500),true,true,true);
+INSERT INTO private.automation_channel_policies(organization_id,channel,daily_limit,local_start,local_end,reply_max_age,reply_checked_at,enabled)
+ SELECT pg_temp.sid(1500),channel,100,local_start,local_end,reply_max_age,now(),true
+ FROM private.automation_channel_policies WHERE organization_id=pg_temp.sid(90) AND channel='sms';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub',pg_temp.sid(1501)::text,true);
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.sid(1501),'role','authenticated','session_id',pg_temp.sid(1502),
+   'app_metadata',jsonb_build_object('organization_id',pg_temp.sid(1500)))::text,true);
+SELECT public.accept_communications_agreement('2026-11-28.1',pg_temp.sid(1501),pg_temp.sid(1500));
+SELECT pg_temp.publish_sender(1520,'local_presence');
+SELECT pg_temp.publish_sender(1521,'specific',4,0,1511);
+SELECT pg_temp.publish_sender(1522,'automatic');
+SELECT pg_temp.publish_sender(1523,'automatic',3);
+RESET ROLE;
+SELECT pg_temp.sender_run(n,w,'415',1500,1501) FROM (VALUES
+ (31,1520),(31,1522),(32,1521),(32,1522),(33,1520),(33,1522),(34,1521),(34,1522),(35,1520),(36,1520),
+ (37,1522),(37,1520),(38,1522),(38,1520),(39,1523),(39,1520)
+) cases(n,w);
+INSERT INTO private.contact_number_affinities(organization_id,phone_e164,sms_number_id,sms_number,sms_state)
+ SELECT pg_temp.sid(1500),phone,pg_temp.sid(1510),'+12025550189','established' FROM public.leads WHERE id=pg_temp.sid(1336);
 COMMIT;

@@ -86,6 +86,7 @@ async function shot(page, name, { fullPage = false } = {}) {
 // A text-ready number for the signed-in browser agency; native dispatch fixtures belong to other tenants.
 const browserSmsSender = 'ba921000-0000-4000-8000-000000000063';
 function seedBrowserSmsSender(owner) {
+  if (count(`public.phone_numbers where organization_id='${agency}' and id='${browserSmsSender}'`)) return;
   const suffix = 'd'.repeat(32);
   sql(`begin;
     insert into public.phone_numbers(id,organization_id,phone_number,friendly_name,area_code,status,assignment_type,is_default,twilio_sid)
@@ -186,11 +187,16 @@ async function verifySmsEligibility() {
     await closeDesktop.click();
   }
   if (await closeDesktop.isVisible()) await closeDesktop.click();
+  const desktopList = page.getByRole('radio', {name: 'List', exact: true});
+  const stepButton = button(rows(page).nth(3), 'Send SMS');
+  const sheet = page.getByRole('dialog', {name: 'Send SMS'});
   for (const tone of ['light', 'dark']) {
     await theme(page, tone);
     for (const width of [375, 1440]) {
       await page.setViewportSize({width, height: 860});
-      await button(rows(page).nth(3), 'Send SMS').press('Enter');
+      // The breakpoint replaces the step list. Send Enter to the row in the newly mounted layout.
+      await desktopList.waitFor({state: width === 375 ? 'detached' : 'visible'});
+      await stepButton.press('Enter');
       await field(page, 'Message').waitFor();
       const from = field(page, 'From number');
       assert.equal(await from.inputValue(), browserSmsSender);
@@ -198,8 +204,11 @@ async function verifySmsEligibility() {
       assert.ok(await focused(from), 'The From number selector is keyboard accessible');
       assert.equal(await field(page, 'Text purpose').count(), 0);
       // Layout changes at the breakpoint while the mobile sheet animates in. Check the open inspector.
-      const done = button(page.getByRole('dialog', {name: 'Send SMS'}), 'Done');
-      if (width === 375) await done.click({trial: true});
+      const done = button(sheet, 'Done');
+      if (width === 375) {
+        await done.click({trial: true});
+        assert.ok((await from.boundingBox()).height >= 44, 'The sending number has a 44px phone touch target');
+      }
       await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth, null, {timeout: 3000}).catch(async error => {
         const layout = await page.evaluate(() => ({
           viewport: window.innerWidth, page: document.documentElement.scrollWidth,
@@ -208,7 +217,11 @@ async function verifySmsEligibility() {
         }));
         throw new Error(`Horizontal overflow in the ${width}px ${tone} inspector: ${JSON.stringify(layout)}`, {cause: error});
       });
-      if (width === 375) await done.press('Enter');
+      if (width === 375) {
+        await done.press('Enter');
+        await sheet.waitFor({state: 'hidden'});
+        assert.ok(await focusReturns(stepButton), 'Closing the sheet returns keyboard focus to the selected SMS step');
+      }
       else await closeDesktop.click();
     }
   }

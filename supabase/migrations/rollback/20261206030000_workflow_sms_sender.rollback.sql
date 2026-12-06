@@ -78,5 +78,5 @@ END $install$;
 DROP FUNCTION private.workflow_sms_prepare_sender(uuid,text,text,text,text,uuid[],uuid,jsonb,boolean);
 DROP FUNCTION private.workflow_sms_sender_choice(uuid,text,text,jsonb);
 DROP FUNCTION private.workflow_sms_sender_pool(uuid);
-DROP INDEX public.workflow_sms_local_conversation;
+DROP INDEX public.workflow_sms_conversation_sender;
 COMMIT;

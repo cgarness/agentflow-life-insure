@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { selectStyle } from "../../lib/fieldStyles";
 import { SMS_SENDER_LABELS, smsNumberLabel, smsSenderValue } from "../../lib/smsSenderLabel";
@@ -26,14 +27,14 @@ export default function SmsSenderField({scope, node, issues, onChange}: Pick<Edi
     onChange(updated);
   }
   return <Field id={id} label="From number" hint={hint} errors={errors}>
-    <select id={id} className={selectStyle} value={value} aria-invalid={!!errors.length}
+    <select id={id} className={cn(selectStyle, "h-11 md:h-10")} value={value} aria-invalid={!!errors.length}
       aria-describedby={describedBy(id, hint, errors)} onChange={event => choose(event.target.value)}>
       {!value && <option value="" disabled>Choose a sender</option>}
       <option value="automatic">{SMS_SENDER_LABELS.automatic}</option>
       <option value="local_presence">{SMS_SENDER_LABELS.local_presence}</option>
       <optgroup label="Agency numbers">
         {selectedId && !listed && <option value={selectedId} disabled>
-          {options.isSuccess ? "Selected number unavailable" : "Selected number"}
+          {options.isSuccess && !options.isPlaceholderData ? "Selected number unavailable" : "Selected number"}
         </option>}
         {options.items.map(number => <option key={number.id} value={number.id}>{smsNumberLabel(number)}</option>)}
       </optgroup>

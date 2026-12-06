@@ -1,3 +1,11 @@
+## December 5, 2026 — Resume verification of the workflow SMS From number
+
+Recovered the unfinished changes for PR #555. The review candidate keeps the selected agency number visible while its options refresh and clears the previous agency’s options on a session change. The phone selector has a 44-pixel touch target. The keyboard rehearsal waits for the new editor layout after a resize and checks that closing the mobile sheet returns focus to the same step.
+
+For agencies using off or shadow contact-number tracking, a current step can reuse the verified sender from an earlier Automatic or AI Local Presence text, including a version 3 workflow receipt. A specifically selected number still applies to one step. The candidate runtime migration, inverse and simulated-provider fixtures cover this behavior. The release procedure installs runtime support and both compatible workers before enabling new sender choices in authoring.
+
+Verification includes 187 workflow UI tests, root TypeScript, the production build, the desktop and phone Chromium checks, and the embedded PostgreSQL runtime and authoring rehearsals. The [review PR](https://github.com/cgarness/agentflow-life-insure/pull/555) tracks the exact-head isolated PostgREST, worker, browser, receipt and rollback results. Production release and any real message remain separate owner decisions.
+
 ## December 5, 2026 — Workflow SMS From number · review branch
 
 Added a From number selector to the SMS inspector and publication review. Newly inserted SMS steps start with AI Local Presence. Earlier workflow versions retain Automatic. Authors can select an eligible agency number for one step. The server resolves the published choice, binds the actual number to the dispatch, and rechecks its registration and recipient eligibility at handoff. Native and browser fixtures cover both agencies and simulate the provider.
