@@ -1,4 +1,14 @@
-# SEC-01 checkpoint · December 6, 2026 UTC
+# SEC-01 production checkpoint · December 6, 2026 UTC
+
+**Production v79 serves the retired operation. AgentFlow remains NOT READY and feature implementation stays paused.** Chris Garness accepted the remaining unknown-caller impact and authorized one targeted deployment, two bodyless smokes and 30 minutes of observation. Codex used that deployment authority once. The approved project, function ID, file array, source and provider hashes are in the [release manifest](release-plan.md).
+
+- **Changes and source.** The deployment used the exact reviewed source at `3bacce0feb3a5ec68b4c47fb460b561b8ec802bc`. Local release documentation is on `local/sec-01-retirement`, based on `ad89af0ca997494af4866bcd7dcca0ad3b4ecdbd`, tree `52d6ca7f9ed9641c0fb7d556f2e9efa503c804c7`. Remote main at preflight was `3a53e40bcee557063c2b822e61cd986404921855` and still contained the privileged preimage. GitHub publication and integration are outstanding.
+- **Production verification.** Activated at 17:13:57.415 UTC. Two complete management reads verified the singleton, its exact source and entrypoint, ACTIVE v79, `verify_jwt=false`, no import map and the provider bundle hash. Anonymous bodyless OPTIONS 200 and GET 410 both passed once. No provisioning payload, migration, database or Storage mutation, signup test, other deployment or Vercel action was performed by the release operator.
+- **Local verification.** Both required TypeScript commands ran on the pinned toolchain. Root exited 0. App exited 2 with byte-identical inherited diagnostics. Full product regression, recovery and final readiness are still open. FND-01c, the failed Supabase branch, unmatched Edge functions, SEC-02 and SEC-03 retain their previous scopes.
+- **Monitoring and custody.** Completed 17:13:57.415–17:43:57.415 UTC. Only the two v79 smokes matched. No additional caller impact or organic signup appeared in the monitored sources. The delayed read agreed and a final management read still showed ACTIVE v79. Preserve `/workspace/sec01-release-evidence/observation/observation-summary.json` with the [verification matrix](verification-matrix.md). The private preimage is held apart from the downloadable receipt. Deployment and smoke allowances have been used.
+- **Next action.** Reconcile GitHub main to the verified refusal in a separately authorized PR after preview and production-promotion controls are checked. Keep the operation closed in any recovery. Continue SEC-02 as a separately scoped security package. Chris retains release and feature-unlock authority.
+
+## Historical checkpoint before production approval
 
 **Local verified retirement candidate. Production remains open at v78. AgentFlow is NOT READY.** Chris Garness approved local implementation and native rehearsal in his reply to the FND-00/FND-01 closeout. That approval includes management reads, synthetic native tests, FND runner documentation and downloadable handoff. Production retirement, unknown-caller disruption, publishing, merging, deployment, settings changes and real communications need separate authority. This entry supersedes the historical next action below.
 

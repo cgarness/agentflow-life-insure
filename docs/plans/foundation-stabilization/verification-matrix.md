@@ -1,5 +1,30 @@
 # Foundation verification matrix
 
+## SEC-01 production verification · December 6, 2026 UTC
+
+| Check | Evidence and scope |
+| --- | --- |
+| Candidate custody and single submission | Exact array and handler digests matched the approved packet. The operator used the decoded verified array and recorded a single deployment marker. Supabase returned ACTIVE v79 at 17:13:57.415. |
+| Management identity and complete source | Deploy result, project list and two full function reads agreed on the ID, version, settings, provider digest and exact entrypoint. The only returned file matched all 466 handler bytes. The release record explains the functions-relative filename. |
+| Live Control Center compatibility | One anonymous, bodyless OPTIONS returned `200` and `ok`, with `Access-Control-Allow-Origin: *` and the original four allowed headers. Curl exited 0 and followed zero redirects. |
+| Live refusal | One anonymous, bodyless GET returned `410`, the expected JSON error and `Cache-Control: no-store`. Curl exited 0 and followed zero redirects. Both checks used the query-free canonical project URL and disabled retries. No production signup ran. |
+| Privileged side effects | The live handler bytes match the locally instrumented denial handler. The 56-request native matrix, local role tests and DB fingerprints belong to the prior rehearsal. The live checks demonstrate hosted responses to two methods. |
+| TypeScript | Node 22.16.0, npm 10.9.2, TypeScript 5.8.3. `npx tsc --noEmit` exited 0. `npx tsc -p tsconfig.app.json --noEmit` exited 2 with the same 73 diagnostics in 45 files, output SHA-256 `3ebfe6dbe21f2dceb218bb94826abd0bcf64e3048cdd3a3d9a1bbb0677b48580`. Existing compiled source, lockfile and native test candidate matched the rehearsal. The full Vitest/build results below belong to their original revisions. |
+
+**30-minute production observation completed.** The exact baseline was 16:43:57.415–17:13:57.415 UTC. The post-release window was 17:13:57.415–17:43:57.415 UTC, sampled every five minutes. The first and delayed final reads agreed, and both gateway and function streams had later records. The fixed-window reread finished at 17:45:00 UTC.
+
+| Source | Prior 30 min | Post-release 30 min | Matched traffic |
+| --- | ---: | ---: | --- |
+| Gateway | 712 | 889 | Zero target or monitored onboarding route matches. All post-release rows carried method, status and route key. |
+| Function edge | 105 | 104 | One v79 OPTIONS 200 and one v79 GET 410, each within its corresponding smoke interval. Zero additional target or monitored onboarding events. All rows carried the fields used for matching. |
+| Auth | 8 | 3 | Zero matching signup, invitation or admin-create path or signup-action entries. |
+
+No additional caller-impact signal appeared in these sources. They count different stages and may overlap. Caller attribution rests on method, status, version and time. Organic onboarding success and effects on infrequent callers remain unobserved. A 17:44:17 UTC management read independently confirmed ACTIVE v79 and the exact approved source. The observation summary SHA-256 is `af7fe41aa2ca8fe2ddd8958d88ed68675396ec1c1df252477ed0129911627925`.
+
+See the [production manifest](release-plan.md) for exact artifacts and recovery. Machine receipts include management comparisons, sanitized curl results, query definitions and per-window counts. All readiness gates outside the measured release scope retain their prior status.
+
+## Historical FND-00/FND-01 local verification
+
 December 6, 2026 · local FND-00/FND-01 · integration owner Codex · **NOT READY**. The [baseline](baseline.md) identifies the source, environment and service readbacks. The [findings register](findings.md) owns remediation. Commands in this record used Node 22.16.0 and npm 10.9.2 against the checked-in lockfile.
 
 **Final local integration result.** 535 files, 7,771 passing assertions, zero failed collections or assertions, 38 pending and zero reported unhandled errors. All 38 pending identities match the original CI artifact. The nine targeted files executed 153 assertions. Application TypeScript still has 73 diagnostics and whole-repository lint still has 10 errors and 147 warnings. Native database, provider, recovery, release and final product evidence remain open.

@@ -1,3 +1,15 @@
+## December 6, 2026 UTC — SECURITY · SEC-01 standalone provisioning retired in production
+
+Chris Garness accepted the potential disruption to remaining external, dynamic or infrequent callers and approved one targeted deployment on `jncvvsvckxhqgqvkppmj`. At 17:13:57.415 UTC Supabase activated `create-organization` v79, ID `262d4d91-c1ed-4301-87b7-d10d5fa60039`. Codex submitted the approved singleton file array once. Full source, entrypoint, provider hash and settings were read back before one bodyless OPTIONS (200, `ok`) and one bodyless GET (410, expected retirement response). Both retained the CORS contract. [Release manifest and recovery](docs/plans/foundation-stabilization/release-plan.md)
+
+The release used source commit `3bacce0feb3a5ec68b4c47fb460b561b8ec802bc` and changed documentation only in this checkout. Files touched were `implementation_plan.md` first, `AGENT_RULES.md`, this log, and foundation `release-plan.md`, `findings.md`, `verification-matrix.md` and `checkpoint.md`. Production handler SHA-256 `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e`. Provider bundle SHA-256 `a004ad2185fed250eb2c0d6ec8ad142089f7eef72167a02848f366203affd9c0`. Gateway JWT verification remained false and the import map remained absent. No migration, other deployment or GitHub publication occurred.
+
+The 30-minute observation ran from 17:13:57.415 to 17:43:57.415 UTC. In 889 gateway, 104 function-edge and 3 Auth records, only the two authorized smokes matched the retired route. The monitored onboarding routes had no matching traffic. The delayed reread agreed. Independent review verified deployment identity, source, smoke results and execution order. A post-window management read confirmed ACTIVE v79.
+
+Root typecheck passed. App typecheck reproduced the full 73 inherited diagnostics in 45 files. Security, performance and health advisors returned 6, 7 and 0 groups respectively. At 17:41 UTC remote main still contained the v78 implementation. Source reconciliation and SEC-02 require separately scoped work. AgentFlow remains NOT READY and the feature freeze continues. [Verification matrix](docs/plans/foundation-stabilization/verification-matrix.md) · [Checkpoint](docs/plans/foundation-stabilization/checkpoint.md)
+
+---
+
 ## December 6, 2026 UTC (December 5 Pacific) — SECURITY · SEC-01 verified locally; production decision pending
 
 Chris authorized the one-function retirement candidate, local native rehearsal, read-only caller investigation, documentation and downloadable handoff. The previous foundation branch is preserved at `57b965eb`. Local branch `local/sec-01-retirement` records code/test commit `3bacce0feb3a5ec68b4c47fb460b561b8ec802bc`. Exact file scope: `implementation_plan.md` first, `supabase/functions/create-organization/index.ts`, `scripts/tests/security/create-organization-retirement.ts`, foundation `release-plan.md`, `findings.md`, `verification-matrix.md`, `checkpoint.md`, and this log. The singleton source and serialized upload both passed byte verification. Source SHA-256 `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e`.

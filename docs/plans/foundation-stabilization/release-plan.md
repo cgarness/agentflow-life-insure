@@ -1,5 +1,29 @@
 # SEC-01 · Standalone organization provisioning
 
+## Production release · December 6, 2026 UTC
+
+Chris Garness approved retirement and accepted that unknown external, dynamic or infrequent callers could lose standalone provisioning. The approval covered one deployment, full management verification, one bodyless OPTIONS and one bodyless GET, advisor reads and a 30-minute observation. Codex submitted the verified file array once at 17:13:51 UTC. Supabase activated v79 at 17:13:57.415 UTC.
+
+| Release item | Verified identity or result |
+| --- | --- |
+| Target | AGENTFLOW CRM `jncvvsvckxhqgqvkppmj`, `create-organization`, function ID `262d4d91-c1ed-4301-87b7-d10d5fa60039` |
+| Source | Local code commit `3bacce0feb3a5ec68b4c47fb460b561b8ec802bc`, blob `50d07ff370075bfd222d90ad97f9fb10ee8ac07e`. The approved singleton had 466 handler bytes and 563 serialized array bytes. |
+| SHA-256 | Handler `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e`. Serialized array `7e0d8c6529a72adefda68550e6437a7e5a7a88eadd83ea3d1ebbc5168974acf5`. Hosted v79 provider bundle `a004ad2185fed250eb2c0d6ec8ad142089f7eef72167a02848f366203affd9c0`. |
+| Entrypoint and metadata | Deployment response, function lookup and project function list agree on ACTIVE v79, the approved `functions/create-organization/index.ts` entrypoint and `verify_jwt=false`. Import-map field omitted at submission. Provider reports `import_map=false`. |
+| Complete readback | Two complete reads returned exactly one file with the approved bytes. Its multipart filename is `create-organization/index.ts` relative to `functions/`. An initial literal comparison to the upload filename flagged the difference. Existing `twilio-recording-status` v61 and `recording-retention-purge` v55 show the same display convention. Verification of the exact entrypoint and normalized singleton completed at 17:16:33 UTC before the first HTTP request. |
+| Prior version | Before deployment, get and list agreed on ACTIVE v78. Its singleton source and provider digest matched the preimage in the historical packet below. Full source and metadata are preserved privately in `management/preimage.json`. |
+| Preflight | Remote main `3a53e40bcee557063c2b822e61cd986404921855`, zero open PRs or repository issues. Project healthy. All 15 active cron entries and 964 public/private routines had zero literal slug/ID references. Two log sources contained no target matches from 07:30 UTC to the preflight cutoff. The known Control Center caller uses OPTIONS. |
+| Hosted behavior | OPTIONS returned 200 and `ok` at 17:16:43 UTC with expected CORS. GET returned 410 and `{"error":"Standalone organization provisioning is retired."}` at 17:16:50 UTC, with expected CORS and `Cache-Control: no-store`. Each request had an empty body, zero redirects, zero retries and no query or credentials. Both matched v79 invocation events by method, status and time. |
+| Advisors | Security returned 6 groups, performance 7 and health 0. All 13 were known categories. The unused-index count was 132 compared with 133 in the planning snapshot. Other recorded counts matched. The database and related policies were outside this release. |
+| Operating window | Completed 17:13:57.415–17:43:57.415 UTC. Of 104 function-edge rows, only the two smoke-correlated events matched the target. Neither the 889 gateway rows nor the 3 Auth entries showed a matching onboarding event. No additional caller-impact signal appeared. A delayed reread at 17:45 UTC agreed. No organic signup was observed. |
+| Closeout | A complete 17:44:17 UTC management read still matched ACTIVE v79 and the approved singleton. GitHub main rechecked at 17:41:22 UTC retained preimage blob `cf9721288a3dddbefaaa2d244fd20d8ab3488fcf`. Independent receipt review verified the input, management readbacks, two smokes and their ordering. |
+
+**Source reconciliation and recovery.** Production serves the reviewed denial handler. GitHub main at preflight still contains the privileged v78 source. Chris must separately authorize publication and integration after release controls are rechecked. Preserve the local reviewed source, exact files array and hashes for recovery. If behavior changes, determine the active version through management reads and hold further releases. Any redeployment needs fresh authorization and must keep provisioning closed. Investigate any new required caller with its owner. Canonical invitation onboarding retains its own SEC-02 review.
+
+Machine receipts are under `/workspace/sec01-release-evidence/`. The verification matrix and checkpoint record the observation outcome and outstanding gates. The following dated rehearsal and proposal are retained for provenance.
+
+## Historical local rehearsal · before production approval
+
 **Local retirement candidate · December 6, 2026 UTC. Production remains on v78.** Chris Garness authorized the local implementation and native rehearsal. Approval for production retirement, disruption to unknown callers, repository publication, and a live smoke test is outstanding. Codex owns integration; Chris is the release authority. AgentFlow remains NOT READY.
 
 ## Decision and artifacts

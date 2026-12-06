@@ -1,3 +1,17 @@
+# SECURITY · SEC-01 production retirement · December 6, 2026 UTC
+
+Chris Garness approved one deployment of the reviewed singleton to project `jncvvsvckxhqgqvkppmj`, function `create-organization`, ID `262d4d91-c1ed-4301-87b7-d10d5fa60039`. He accepted possible loss of standalone provisioning for unknown callers. Stop for a known required caller, unexpected drift or ambiguous verification. Codex is release operator. Feature work stays paused and foundation readiness remains open.
+
+1. Verify current main, worktree, caller and incident evidence. Preserve the hosted preimage and complete metadata. Match the exact approved array `7e0d8c6529a72adefda68550e6437a7e5a7a88eadd83ea3d1ebbc5168974acf5` and handler `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e` before submission.
+2. Submit the verified array once with entrypoint `functions/create-organization/index.ts`, `verify_jwt=false` and import-map field omitted. Verify the complete active source, identity, settings and provider digest through management reads before one bodyless OPTIONS and one bodyless GET. Use the canonical URL without credentials, query, redirects or retries.
+3. Observe aggregated function and onboarding traffic for 30 minutes and read relevant advisors. Record actual coverage, impacts, source/live divergence and recovery that keeps provisioning closed. If verification is ambiguous determine the active version by readback and record the outstanding gate.
+
+Local records for this release are this plan, `AGENT_RULES.md`, `WORK_LOG.md` and `docs/plans/foundation-stabilization/{release-plan,findings,verification-matrix,checkpoint}.md`. Preserve prior receipts and source. Publication, further deployments and data or settings changes require separate authority.
+
+**Release result.** Production activated v79 at 17:13:57.415 UTC. The full source and settings matched the approved retirement, both bodyless smokes passed, and a management read after the observation window still returned the approved singleton. GitHub main was rechecked at 17:41 UTC and still held the preimage. Resume from the [production checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+---
+
 # SECURITY · SEC-01 standalone provisioning retirement · December 6, 2026 UTC
 
 Chris authorized local implementation and native rehearsal of the one-file retirement candidate, with FND-00/FND-01 retained at `57b965ebbad7b74189f8a624f5681955482b5899`. Remote main is `3a53e40bcee557063c2b822e61cd986404921855`. Codex owns local integration. The program remains NOT READY and feature implementation stays paused.
