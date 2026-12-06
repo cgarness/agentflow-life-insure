@@ -1,3 +1,15 @@
+# SECURITY · SEC-01 standalone provisioning retirement · December 6, 2026 UTC
+
+Chris authorized local implementation and native rehearsal of the one-file retirement candidate, with FND-00/FND-01 retained at `57b965ebbad7b74189f8a624f5681955482b5899`. Remote main is `3a53e40bcee557063c2b822e61cd986404921855`. Codex owns local integration. The program remains NOT READY and feature implementation stays paused.
+
+**Exact files** — this plan first, `supabase/functions/create-organization/index.ts`, `scripts/tests/security/create-organization-retirement.ts`, `docs/plans/foundation-stabilization/release-plan.md`, `docs/plans/foundation-stabilization/findings.md`, `docs/plans/foundation-stabilization/verification-matrix.md`, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`.
+
+**Implementation and acceptance** — use the approved singleton source digest; preserve OPTIONS status/body/CORS and return 410 for other handler methods. Exercise the actual native handler including HEAD, varied synthetic authorities, malformed inputs, concurrent retries and operation-level side-effect observations. Use disposable synthetic state, credential isolation and outbound fences. Check complete live metadata via management reads and continue bounded caller tracing. Run root and app TypeScript, native checks and relevant canonical-onboarding tests; retain exact receipts, failures and evidence limits. Document FND-01 runner bootstrap and keep FND-01c open.
+
+**Release boundary** — the business decision on unknown callers, exact deployment authorization, and operator readbacks are outstanding. Preserve verify_jwt, canonical signup, schema and existing service settings. Recovery must keep the standalone privileged operation closed. The release packet, local incremental patch and verification receipts are the handoff.
+
+---
+
 # Foundation stabilization · December 6, 2026
 
 **Status** — NOT READY. Chris Garness retains release authority. Codex owns integration. Automations expansion and new features are paused until Chris accepts F1–F13. Preserve existing enrollment, delivery, sending windows, single-leg browser calling and canonical telemetry.
