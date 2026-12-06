@@ -362,3 +362,44 @@ Deno.test("preview skips texts and emails for a client or recruit and carries on
       !rows[1].detail.includes("Hello Sam"), kind + " text is skipped and not rendered");
   }
 });
+
+Deno.test("current SMS steps use agency settings for every wording source and preserve explicit older choices", () => {
+  const graph = taskGraph("lead_created");
+  const action = graph.nodes.find(node => node.type === "create_task")!;
+  action.type = "send_sms";
+  action.version = 3;
+  for (const provenance of [{}, {template_id: "00000000-0000-4000-8000-000000000008"}]) {
+    action.config = {body: "Following up on your inquiry", ...provenance};
+    assert(!validateGraph(graph).some(issue => issue.nodeId === action.id), "uses agency rules");
+    for (const purpose of ["marketing", "informational"]) {
+      action.config.purpose = purpose;
+      assert(!validateGraph(graph).some(issue => issue.nodeId === action.id), purpose);
+    }
+  }
+});
+
+Deno.test("v4 SMS keeps an explicit purpose and requires one unambiguous sender choice", () => {
+  const graph = taskGraph("lead_created");
+  const sms = graph.nodes.find(node => node.type === "create_task")!;
+  sms.type = "send_sms";
+  sms.version = 4;
+  const number = "00000000-0000-4000-8000-000000000009";
+  for (const sender of [
+    { sender_mode: "automatic" }, { sender_mode: "local_presence" }, { sender_mode: "specific", sender_number_id: number },
+  ]) {
+    sms.config = { body: "Your appointment is booked.", purpose: "informational", ...sender };
+    assert(!validateGraph(graph).length, "valid choice " + sender.sender_mode);
+  }
+  for (const invalid of [
+    {}, { sender_mode: "unknown" }, { sender_mode: "specific" }, { sender_mode: "specific", sender_number_id: "+12025550123" },
+    { sender_mode: "automatic", sender_number_id: number }, { sender_mode: "local_presence", sender_number_id: number },
+  ]) {
+    sms.config = { body: "Hello", ...invalid };
+    assert(validateGraph(graph).some(issue => issue.nodeId === sms.id), "invalid choice " + JSON.stringify(invalid));
+  }
+  sms.version = 3;
+  sms.config = { body: "Earlier published text" };
+  assert(!validateGraph(graph).length, "v3 keeps its existing sender behavior without a sender field");
+  sms.config.sender_mode = "specific";
+  assert(validateGraph(graph).some(issue => issue.nodeId === sms.id), "no unpublished v4 behavior on v3");
+});

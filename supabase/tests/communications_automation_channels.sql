@@ -101,7 +101,7 @@ DO $$ DECLARE claim jsonb; route jsonb; handoff jsonb; msg_id uuid; BEGIN
   handoff:=pg_temp.handoff('email'); msg_id:=(handoff->>'id')::uuid;
   PERFORM pg_temp.expect(handoff->>'transport'='google' AND handoff->>'reply_to'='owner@example.invalid','provider handoff identifies real mailbox');
   PERFORM public.automation_record_receipt(msg_id,'email','gmail:'||pg_temp.cid(3)||':183a9fbd1a','accepted',now(),NULL,pg_temp.cid(1));
-  PERFORM public.automation_repair_messages(5);
+  PERFORM public.automation_repair_messages_for_org(pg_temp.cid(1),5);
   PERFORM pg_temp.expect(EXISTS(SELECT FROM public.contact_emails WHERE automation_message_id=msg_id AND connection_id=pg_temp.cid(3)
     AND provider='google' AND external_message_id='183a9fbd1a' AND delivery_status='sent' AND internet_message_id='<'||msg_id||'@example.invalid>'),'native Google history says sent, not delivered');
 END $$;
@@ -162,4 +162,16 @@ SELECT pg_temp.expect(private.communication_recipient_block_reason(pg_temp.cid(1
   'signed asynchronous carrier opt-out is recorded without user access');
 SELECT pg_temp.expect(private.communication_recipient_block_reason(pg_temp.cid(11),'sms','+12025550198') IS NULL,
   'signed carrier decision is limited to its organization');
+-- Scoped service authorization never inherits the caller's tenant from a forged run ID.
+SELECT to_regprocedure('public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text)') IS NOT NULL AS has_sms_route \gset
+\if :has_sms_route
+SELECT pg_temp.expect((SELECT bool_and(relrowsecurity) AND count(*)=2 FROM pg_class
+  WHERE oid IN ('private.automation_sms_route_policies'::regclass,'private.automation_sms_permission_records'::regclass)),
+  'RLS is enabled on both tenant inputs');
+SELECT pg_temp.expect(NOT has_table_privilege('authenticated','private.automation_sms_permission_records','INSERT')
+  AND NOT has_table_privilege('authenticated','private.automation_sms_route_policies','INSERT')
+  AND NOT has_function_privilege('authenticated','public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text)','EXECUTE')
+  AND NOT has_function_privilege('anon','public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text)','EXECUTE'),
+  'browser roles cannot forge proof, opt the route in or use a leased worker authorization');
+\endif
 ROLLBACK;

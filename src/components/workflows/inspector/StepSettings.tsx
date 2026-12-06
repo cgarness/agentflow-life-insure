@@ -11,7 +11,7 @@ import TriggerFields from "./fields/TriggerFields";
 
 // The validator starts a message with the field it is about. Those messages are shown under that field.
 const NAMED_FIELDS: Partial<Record<BlockEditor, readonly string[]>> = {
-  sms: ["Message"], email: ["Subject", "Message"], task: ["Task title", "Notes"],
+  sms: ["From number", "Message"], email: ["Subject", "Message"], task: ["Task title", "Notes"],
 };
 const DETAIL_FIELDS = ["Step name", "Description"];
 

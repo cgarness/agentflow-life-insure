@@ -10,11 +10,11 @@ abspath() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$
 umask 077
 mode=${1:-builder}
 case "$mode" in
-  builder|release|backend-first|install-stops) [[ $# -le 1 ]] ;;
+  builder|release|backend-first|install-stops|sms-eligibility) [[ $# -le 1 ]] ;;
   release-full) [[ $# -eq 3 && -d "$2" && -d "$3" ]] || {
     echo 'release-full needs the schema-only archive directory and, separately, the receipts read from the source in the same window.' >&2; exit 2; } ;;
   synthetic-source) [[ $# -eq 2 && ! -e "$2" ]] || { echo 'synthetic-source needs a new output directory.' >&2; exit 2; } ;;
-  *) echo 'Choose builder, release, backend-first, install-stops, release-full ARCHIVE RECEIPTS, or synthetic-source NEW_DIRECTORY.' >&2; exit 2 ;;
+  *) echo 'Choose builder, sms-eligibility, release, backend-first, install-stops, release-full ARCHIVE RECEIPTS, or synthetic-source NEW_DIRECTORY.' >&2; exit 2 ;;
 esac
 dir=$(mktemp -d)
 prefix="af-auto-test-$$"
@@ -132,6 +132,147 @@ else
   fingerprint postgres "$dir/after-auth.json"
   python3 e2e/automations-local/receipts.py compare "$dir/restored.json" "$dir/after-auth.json" 'The restored database after Auth started'
   python3 e2e/automations-local/receipts.py restored "$3/schema-fingerprint.json" "$dir/after-auth.json" 'The restored database after Auth started (against the receipt)'
+fi
+if [[ $mode == sms-eligibility ]]; then
+  # upgrade.sh confirms the unique label, internal network and disabled scheduled jobs.
+  bash e2e/automations-local/upgrade.sh feature
+  export PGOPTIONS="-c agentflow.synthetic_channels=on"
+  sql=(docker exec -i -e PGPASSWORD -e PGOPTIONS "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1)
+  forward=supabase/migrations/20261205120000_automation_sms_eligibility.sql
+  inverse=supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
+  managed=supabase/migrations/20261205230541_agency_attested_automation_sms_eligibility.sql
+  managed_inverse=supabase/migrations/rollback/20261205230541_agency_attested_automation_sms_eligibility.rollback.sql
+  campaign_source=supabase/migrations/20261206004950_campaign_source_automation_sms_eligibility.sql
+  campaign_inverse=supabase/migrations/rollback/20261206004950_campaign_source_automation_sms_eligibility.rollback.sql
+  sender_runtime=supabase/migrations/20261206033243_workflow_sms_sender.sql
+  sender_runtime_inverse=supabase/migrations/rollback/20261206033243_workflow_sms_sender.rollback.sql
+  sender_authoring=supabase/migrations/20261206033345_workflow_sms_sender_authoring.sql
+  sender_authoring_inverse=supabase/migrations/rollback/20261206033345_workflow_sms_sender_authoring.rollback.sql
+  python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
+      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" <<'PYHASH'
+import hashlib,sys
+for name in sys.argv[1:]:
+    with open(name, 'rb') as source:
+        print(name, hashlib.sha256(source.read()).hexdigest(), flush=True)
+PYHASH
+  for file in supabase/migrations/20261129{052751,052901,052927,052929,052931,052933}_*.sql "$forward" "$managed" \
+      supabase/tests/automation_v2_authoring.sql supabase/tests/communications_automation_channels.sql; do
+    "${sql[@]}" -f - < "$file"
+  done
+  node e2e/automations-local/bootstrap.mjs
+  anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
+  env -i PATH="$PATH" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" VITE_SUPABASE_URL=http://127.0.0.1:54340 \
+    node_modules/.bin/vite --config e2e/team-open-local/vite.local.config.ts >"$dir/vite.log" 2>&1 &
+  processes+=("$!")
+  curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent http://127.0.0.1:8089/login >/dev/null
+  export AUTOMATION_TEST_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" AUTOMATION_TEST_ACCOUNT_SUFFIX=a1
+  # Install with two already-enforced agencies so this is also a migration/backfill rehearsal.
+  "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
+  "${sql[@]}" -f - < "$campaign_source"
+  "${sql[@]}" -f - < "$sender_runtime"
+  "${sql[@]}" -f - < "$sender_authoring"
+  "${sql[@]}" -f - < supabase/tests/workflow_sms_sender_authoring.sql
+  "${sql[@]}" -c "notify pgrst,'reload schema'"
+  "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+    --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
+    scripts/tests/automations/channel-native.ts sms-eligibility
+  receipts() {
+    "${sql[@]}" -Atc "select md5(string_agg(to_jsonb(d)::text,'|' order by organization_id,request_key)) from public.sms_dispatches d"
+  }
+  original=$(receipts)
+  # An installation with only historic step versions can roll back with all its dispatch receipts intact.
+  "${sql[@]}" -f - < "$sender_authoring_inverse"
+  "${sql[@]}" -f - < "$sender_runtime_inverse"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is null") == t && $(receipts) == "$original" ]]
+  sources() {
+    "${sql[@]}" -Atc "select string_agg(concat_ws(':',organization_id,campaign_sid,source),'|' order by organization_id,campaign_sid)
+      from private.automation_sms_campaign_sources"
+  }
+  original_sources=$(sources)
+  guard_org=aacc0000-0000-4000-8000-000000000090
+  guard_sid="'QE'||repeat('e',32)"
+  "${sql[@]}" -c "insert into private.automation_sms_campaign_sources(organization_id,campaign_sid,source)
+    values ('$guard_org',$guard_sid,'configured_only')"
+  if "${sql[@]}" -f - < "$campaign_inverse" >"$dir/campaign-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted an added campaign restriction.' >&2
+    exit 1
+  fi
+  grep -Fq 'Review and reconcile the workflow SMS campaign exceptions' "$dir/campaign-inverse.log"
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -c "delete from private.automation_sms_campaign_sources where organization_id='$guard_org' and campaign_sid=$guard_sid"
+  [[ $(sources) == "$original_sources" ]]
+  if "${sql[@]}" -f - < "$campaign_inverse" >"$dir/website-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted active sender overrides on a website campaign.' >&2
+    exit 1
+  fi
+  grep -Fq 'Pause agency texting and review explicit sender rules' "$dir/website-inverse.log"
+  [[ $(receipts) == "$original" ]]
+  website_org=aacc0000-0000-4000-8000-000000000001
+  "${sql[@]}" -c "update public.sms_agency_policies set send_enabled=false where organization_id='$website_org'"
+  "${sql[@]}" -f - < "$campaign_inverse"
+  [[ $("${sql[@]}" -Atc "select to_regprocedure('public.automation_legacy_sms_website_route(uuid,text,text)') is null") == t ]]
+  [[ $(receipts) == "$original" ]]
+  if "${sql[@]}" -f - < "$managed_inverse" >"$dir/managed-inverse.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted a configured marketing attestation.' >&2
+    exit 1
+  fi
+  grep -Fq 'Retire agency-attested marketing routes' "$dir/managed-inverse.log"
+  independent_org=aacc0000-0000-4000-8000-000000000090
+  independent_sender=aacc0000-0000-4000-8000-000000000092
+  managed_route="organization_id='$independent_org' and sender_id='$independent_sender'
+    and campaign_sid='QE'||repeat('b',32) and purpose='marketing' and basis='agency_attested'"
+  [[ $("${sql[@]}" -Atc "select count(*) from private.automation_sms_route_policies where $managed_route") == 1 ]]
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -c "delete from private.automation_sms_route_policies where $managed_route"
+  "${sql[@]}" -f - < "$managed_inverse"
+  "${sql[@]}" -f - <<'SQL'
+DO $test$
+BEGIN
+  BEGIN
+    INSERT INTO private.automation_sms_route_policies
+      (organization_id,sender_id,campaign_sid,purpose,basis,verification_reference,valid_until,refusals_current_until)
+      SELECT organization_id,sender_id,campaign_sid,'marketing','agency_attested','Rollback test',valid_until,refusals_current_until
+      FROM private.automation_sms_route_policies WHERE organization_id='aacc0000-0000-4000-8000-000000000090' AND purpose='informational';
+  EXCEPTION WHEN check_violation THEN RETURN;
+  END;
+  RAISE EXCEPTION 'Rollback failed to restore the original permission-source constraint.';
+END $test$;
+SQL
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -f - < "$inverse"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','3') is null and to_regprocedure('public.automation_sms_authorization(uuid,uuid,uuid,text,text,text,text)') is null") == t ]]
+  [[ $(receipts) == "$original" ]]
+  "${sql[@]}" -f - < "$forward"
+  "${sql[@]}" -f - < "$managed"
+  [[ $("${sql[@]}" -Atc "select count(*) from private.automation_sms_route_policies where purpose='marketing' and basis='agency_attested'") == 0 ]]
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','3') is not null") == t && $(receipts) == "$original" ]]
+  "${sql[@]}" -f - < "$campaign_source"
+  [[ $(sources) == "$original_sources" && $(receipts) == "$original" ]]
+  "${sql[@]}" -c "update public.sms_agency_policies set send_enabled=true where organization_id='$website_org'"
+  "${sql[@]}" -f - < "$sender_runtime"
+  "${sql[@]}" -f - < "$sender_authoring"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$original" ]]
+  echo 'PASS: all releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
+  "${sql[@]}" -c "notify pgrst,'reload schema'"
+  node e2e/automations-local/v2-editor.mjs sms-eligibility
+  "${sql[@]}" -f - < scripts/tests/automations/workflow-sender-fixture.sql
+  "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+    --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \
+    scripts/tests/automations/workflow-sender-native.ts
+  with_sender_receipts=$(receipts)
+  if "${sql[@]}" -f - < "$sender_authoring_inverse" >"$dir/active-senders.log" 2>&1; then
+    echo 'Rollback unexpectedly accepted active published sender selections.' >&2
+    exit 1
+  fi
+  grep -Fq 'A saved or published workflow uses the SMS sender selector' "$dir/active-senders.log"
+  if "${sql[@]}" -f - < "$sender_runtime_inverse" >"$dir/active-sender-runs.log" 2>&1; then
+    echo 'Runtime rollback unexpectedly accepted outstanding sender selections.' >&2
+    exit 1
+  fi
+  grep -Fq 'Restore published workflows and resolve outstanding v4 workflow SMS' "$dir/active-sender-runs.log"
+  [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$with_sender_receipts" ]]
+  echo 'PASS: rollback protects published sender choices and resulting receipts.'
+  exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected
 # to while it is copied. The services stop, and the cluster restarts without the pg_cron and pg_net workers, which
@@ -334,6 +475,18 @@ for file in supabase/migrations/*_automation_organization_sweep.sql \
 done
 python3 e2e/automations-local/concurrency.py
 python3 e2e/automations-local/concurrency_v2.py
+# The V2 rehearsal below deliberately stops before the communications agreement. Use the
+# matching released builder and worker for these historical UI and provider assertions.
+# sms-eligibility above exercises the current checkout and its migrations.
+v2=45c6e02a5d202200daf583d5d48115b4d0f2486d
+git cat-file -e "$v2^{commit}" || {
+  echo "The historical builder needs its V2 commit. Fetch origin $v2 or use a full checkout." >&2
+  exit 2
+}
+mkdir "$dir/v2"
+git archive "$v2" | tar -x -C "$dir/v2"
+ln -s "$PWD/node_modules" "$dir/v2/node_modules"
+cd "$dir/v2"
 node e2e/automations-local/bootstrap.mjs
 anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
 env -i PATH="$PATH" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" VITE_SUPABASE_URL=http://127.0.0.1:54340 \

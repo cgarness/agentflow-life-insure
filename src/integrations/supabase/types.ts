@@ -5984,6 +5984,7 @@ export type Database = {
       automation_activity: { Args: { p_session_revision: number; p_viewer_id: string; p_workflow?: string | null; p_contact?: string | null; p_type?: string | null; p_before_at?: string | null; p_before_run?: string | null }; Returns: Json }
       automation_disposition_options: { Args: Record<PropertyKey, never>; Returns: Json }
       automation_saved_messages: { Args: { p_type: string; p_search?: string; p_offset?: number }; Returns: Json }
+      automation_sms_sender_options: { Args: { p_offset?: number; p_selected_id?: string | null }; Returns: Json }
       automation_sms_requirements: { Args: { p_workflow_id: string }; Returns: Json }
       inbound_callback_queue: { Args: Record<PropertyKey, never>; Returns: Json }
       claim_inbound_callback: { Args: { p_callback: string }; Returns: Json }

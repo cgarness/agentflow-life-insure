@@ -1,3 +1,186 @@
+# Released automation stack — approved source integration
+
+## December 5, 2026: integration scope and decision
+
+Chris approved one integration PR into `main` so the next automation-builder project starts from all already released work. Source: `review/workflow-sms-from-number` at `ad3875fb7e925bf0864a58a503a04381cdfdaa8c`; current base: `main d47ecc8e47b04ca1866b6110a27d143b9736f332`. PRs #552, #553, #554 and #555 form the released ancestor stack. The comparison is 15 commits ahead and zero behind. Do not rebuild, squash away, or reapply this stack.
+
+### Files declared before editing
+
+1. `implementation_plan.md`: prepend this integration plan, preserving historical plans.
+2. `WORK_LOG.md`: prepend the source-reconciliation entry and verification scope.
+3. `vercel.json`: add only `integration/released-automations-20261206: false` under `git.deploymentEnabled` before creating the integration branch.
+
+No application source, SQL contents, package dependencies, Edge Functions, organization settings, published versions, enrollment records or provider messages are changed by this reconciliation.
+
+### Execution and verification
+
+- Read `AGENT_RULES.md`, `VISION.md`, newest `WORK_LOG.md` and the automation release procedure. Preserve all product, tenancy, dialer, sender and permission invariants.
+- Start the integration branch at the released record head, retaining ancestry. Open one PR targeting main; never push directly to main.
+- Supabase dashboard verification found Deploy to production OFF and Automatic branching OFF. Keep both as observed.
+- Record production-domain ownership before merging. Primary `agentflow`: `dpl_FcHrhnPabhLCjmCevgSD5aLYuEi3` at released source `6a6a4ea1ea4d494c646ab47462a5f60247013c8f`. Secondary `agentflow-life-insure`: `dpl_AZJBP5RyxqPhDo28ua7u4hLvP2JF` at `d47ecc8e47b04ca1866b6110a27d143b9736f332`.
+- Both Vercel projects originally have Auto-assign Custom Production Domains ON. Before merge, set both OFF and read back the saved state. Keep disabled until all builds/checks created for the merge settle. Restore each original value using the setting itself, then verify all four live aliases still identify their original deployments.
+- Review the full comparison from main, and the integration-only comparison from the release-record head. The latter must contain only the three declared files.
+- Require the PR's ten relevant GitHub workflows to pass on its exact head targeting main, including `npx tsc --noEmit`, the frontend build/tests and isolated database/provider rehearsal. No production workflow dispatch is authorized.
+- Merge with an expected-head check and a merge commit, preserve release ancestry, reconcile the four superseded PRs, and record CI and final platform readback in the integration PR.
+- Post-merge read-only verification must retain 416 migrations through `20261206033345`, all 85 function versions/metadata, builder/enrollment/dispatch ON, daily caps NULL, recipient-local SMS hours 09:00–21:00 and email hours 09:00–20:00. Ordinary live operational activity may continue; it is not a reason to edit records.
+
+### Known release distinction and next task
+
+The release-record head has no frontend/Edge/SQL content difference from the recorded production source; only documentation, migration/inverse filenames and runner path references changed. Production resume worker v50 has one intentionally retained runtime-file variant in its approved full bundle. Source consolidation must not replace or redeploy that bundle. The backend, primary frontend and secondary frontend each retain their already verified release state.
+
+After the PR is merged, use its resulting main SHA as Claude's starting point. Refresh repository docs and inspect current state before preparing the next builder phase. The larger GoHighLevel-style builder remains an AgentFlow life-insurance workflow project with its own implementation plan, declared file list and explicit approval before feature edits or backend commands.
+
+---
+
+# Workflow SMS From number — approved review build
+
+Base the review branch on the released SMS backend receipt at 2ae4684. Chris approved Automatic for existing SMS steps, AI Local Presence for newly inserted SMS steps, and a specific agency number for this step only. Share the sender choice between authoring, publication, execution, reservation, retry, and handoff. Keep queued versions immutable, agency separation, saved-number review, suppression and the manual/voice paths intact.
+
+## Files and verification planned before implementation
+
+- Builder message fields, graph editing/upgrade and review helpers, workflow option hooks/API and tests under src/components/workflows and src/lib.
+- Versioned SMS block definitions and worker tests under supabase/functions/_shared/automations. Derive the authoritative choice from the published step. Persist sender_mode (automatic, local_presence, specific) and sender_number_id for specific only.
+- Forward SQL and guarded rollback in supabase/migrations for authoring choices, sender resolution, precise reservations and provider admission. Only eligible agency numbers appear in the selector. Add scoped worker/dispatch integration where needed. Permanent assignments must survive explicit step-specific choices.
+- Native fixtures and simulated-provider tests in scripts/tests/automations, isolated runner under e2e/automations-local, and the corresponding review CI. Update review branch Vercel exclusion, release notes, and newest-first WORK_LOG.
+- Check old and new steps, exact area code, state, fallback, existing assignment, selected number, unavailable or cross-tenant sender, late refusal, concurrent runs/retries and actual From. Run TypeScript, production build, focused UI/worker tests and isolated database/provider rehearsal. Publish a review PR against the released parent branch. Production deployment and live contact testing require separate approval.
+
+## Production release after separate approval
+
+Apply the runtime migration first. Deploy and verify both version-aware workers while the existing authoring rules still reject v4 SMS steps. After prior worker invocations finish, apply the authoring migration, then release the primary frontend. Previously published versions keep their sender behavior. The preflight, migration filenames, worker bundles and recovery steps are in the [release procedure](docs/plans/automations-v2/release-plan.md).
+
+---
+
+## December 5, 2026 — Production closeout for workflow SMS campaign sources
+
+The approved backend release from PR #554 is live under migration `20261206004950`. Reconcile the two migration filenames and the native rehearsal with the production ledger. Record the scoped campaign activation, channels and receipts in the release plan and work log. [Production release and recovery](docs/plans/automations-v2/release-plan.md).
+
+## December 5, 2026 — Agency acknowledgement as the workflow SMS default
+
+Chris requested a review build that removes the implicit UV lookup in AgentFlow. For current builder text steps, use the accountable publisher's existing agreement and the agency's registered, eligible sender. Keep source-specific rules explicit at campaign scope. Linking a lead website must not select a workflow permission source. During migration, retain the prior behavior of enrolled campaigns and preserve stricter configured sender rules, refusals, STOP, DNC, quiet hours, queued intent and provider receipts. Previously published steps without the agency authorization contract must not acquire wider sending rights. Existing website-restricted campaigns keep their current permission path pending the owner's registration review.
+
+Planned files before implementation:
+
+- A new forward and inverse migration under `supabase/migrations/` and `supabase/migrations/rollback/` for the campaign rule, its scoped resolver, existing-campaign preservation and authorization.
+- `supabase/functions/_shared/sms/dispatch.ts`, its workflow channel tests, and the legacy workflow entry point only if needed to distinguish historical workflow sends from confirmation jobs.
+- The isolated database fixture and worker tests under `scripts/tests/automations/` and `e2e/automations-local/run.sh`. Exercise an approved sender with and without a linked website, an explicit website campaign, another agency, missing acknowledgement, actual opt-outs, late changes and replay.
+- `AGENT_RULES.md`, `WORK_LOG.md`, the Automations release plan, CI paths if required, and the review branch exclusion in `vercel.json`.
+
+Verify a fresh install and rollback, run the worker tests with a simulated provider, `npx tsc --noEmit`, the workflow UI tests and production build. Keep review changes on a separate branch. Production schema, campaign settings, Twilio configuration, enrollment and delivery are separate actions.
+
+## December 5, 2026 — Agency-held SMS production closeout
+
+Chris approved the migration and two automation workers from `8ba31cc`. The production ledger assigned `20261205230541`. Reconciled the forward and inverse filenames and their test and release references. The SQL hashes match the reviewed release. The agency's 22 registered numbers continue using the verified website campaign. The new permission option is available to agencies whose registered campaigns support it. [Release receipt and recovery](docs/plans/automations-v2/release-plan.md).
+
+## December 5, 2026 — Agency-held permission for registered marketing SMS
+
+Chris approved this follow-up on an isolated review branch. Agents accept the existing communications agreement before access and take responsibility for permission to contact imported leads. The agency may keep its permission records outside AgentFlow where its registered campaign permits that arrangement. Select the permission source from the verified tenant, sender, campaign and purpose. Keep a website-only campaign on its registered source and keep the per-recipient-record option for an agency that uses it.
+
+**Files to change before review**
+- Add `supabase/migrations/20261205230541_agency_attested_automation_sms_eligibility.sql` and its matching inverse under `supabase/migrations/rollback/`. Expand only the allowed purpose/basis pair. A guarded rollback requires deliberate retirement of configurations that use the new pair.
+- Update `supabase/functions/_shared/sms/dispatch.ts` and `supabase/functions/_shared/automations/channel_test.ts` to accept and exercise the server-authorized marketing basis.
+- Update `scripts/tests/automations/channel-fixture.sql`, `scripts/tests/automations/channel-native.ts` and `e2e/automations-local/run.sh` to verify independent agencies, pre-access acceptance, scoped refusals, opt-outs at handoff, actual simulated handoffs, audit contents and rollback with existing dispatches.
+- Update `docs/plans/automations-v2/release-plan.md`, `AGENT_RULES.md`, `WORK_LOG.md`, this plan and the review branch exclusion in `vercel.json`.
+
+**Verification and release.** Run `npx tsc --noEmit`, workflow Vitest, focused Deno tests and the isolated Docker-backed SMS worker/browser rehearsal. Inspect the current provider registration read-only. The change installs zero agency routes. Review the migration, both dependent workers and guarded rollback as a separate production release. Enabling a sender requires a verified registration that accepts the agency's permission source. Do not send production test messages, change an opt-out, or resume an existing hold as part of this build.
+
+## December 5, 2026 — Agency-owned messaging in the Automations builder
+
+Chris approved revising PR #552 and testing two isolated agencies. AgentFlow is the multi-agency platform. CG Financial is one customer. Underwriter Verified is an optional lead source and consent integration for an agency that chooses it. A user accepts the existing communications agreement before entering the CRM. Manual intake, imports and composing an automation require no additional acknowledgement. Each organization owns its provider configuration, permission and opt-out records.
+
+**Implementation.** Remove the required purpose field from new SMS steps. Pin the use of the agency's registered texting rules in new versions. Preserve an explicit legacy purpose and immutable versions already enrolled. Resolve the actual permission required for the selected sender and campaign before reservation and handoff. In mixed or unspecified website campaigns apply the stronger permission standard to unrestricted text. A verified agency-held route checks the publisher agreement, its applicable permission and the current local refusal ledger without contacting UV. A configured website route checks only its own source. Hold a tenant with no applicable sender configuration. Accept fresh independently verified reauthorization of a specific refusal without changing its history, provider STOP or DNC. Email uses the agency user's existing eligible mailbox and current channel restrictions.
+
+**Files.** Update the existing draft PR's MessageFields, useAutomationDraft, ReviewSteps, stepConfig, automation-api, blockRegistry, automations/channel, sms/consent and sms/dispatch. Update its unshipped 20261205120000 migration and inverse, authoring, worker and UI regression files, channel fixture and browser test, release notes, AGENT_RULES and WORK_LOG. Add a targeted isolated verification job if needed. Review changed paths with git diff before publishing.
+
+**Verification.** Test two tenants with distinct senders and the same destination. Exercise a tenant with no UV profile and zero website calls, the opted-in website integration's grant and confirmation, tenant-specific STOP/DNC and fresh reauthorization, the four message origins, missing route, mixed campaign, queued versions and replay. Run npx tsc --noEmit, workflow Vitest, focused Deno tests, production build and disposable database checks. Use only simulated providers. Production release and provider registration changes remain separately authorized.
+
+## December 5, 2026 — Custom SMS eligibility in self-service Automations
+
+**Approved by Chris Garness on December 5.** Scope includes the review branch, isolated backend tests and a review PR. Chris will approve the exact production release separately. Base `origin/main` at `d47ecc8e47b04ca1866b6110a27d143b9736f332`, branch `review/automation-sms-eligibility`. Only this plan was edited before approval. The review PR also adds the exact branch exclusion in `vercel.json` to prevent an automatic deployment. The December 3 work log covers the dialer From selector. GitHub shows its PR #551 merged. No open PRs or issues were returned at planning time. The agreement, self-service Automations and V2 branch tips are ancestors of main. The historical, divergent SMS START branch touches suppression/consent and is excluded. Recheck open work and the base before implementation.
+
+### Where the decision happens today
+
+| Stage | Source and current behavior |
+| --- | --- |
+| Draft | `src/components/workflows/inspector/fields/MessageFields.tsx` contains the generic “Any other wording” paragraph. Saved text is copied. `inspector/stepConfig.ts` currently drops a v1 purpose on edit. `editor/useAutomationDraft.ts` saves the draft, validates, then asks for the server's requirements. A failed requirement read can currently appear as Unknown. |
+| Review and publication | `supabase/migrations/20261128215652_automation_v2_authoring.sql` defines `private.automation_sms_resolution`. Both `automation_sms_requirements` and `publish_automation` use it. The fallback is marketing unless a qualifying agency template matches the wording. Publication records the graph, version/node purpose and activation interval. |
+| Worker | `supabase/functions/automation-organization-worker/index.ts` calls the shared runtime. The claim in `20261129052751_automation_organization_sweep.sql` reads the run's version and pinned purpose. `_shared/automations/channel.ts` checks the lease/step, renders the pinned body, selects a sender and calls the shared SMS dispatcher with a stable run/node key. Older versions have a limited stored-purpose fallback. |
+| Final handoff | `_shared/sms/dispatch.ts` checks route readiness and obtains current purpose-specific eligibility before reservation and again before handoff. The underlying automated preparation in `20261008144711_manual_sms_dispatch.sql`, subsequently wrapped by `20261114003337_sticky_contact_numbers_sms.sql`, requires evidence IDs and confirmed enrollment. `20261129052931_communications_automation_channels.sql` checks the publisher's current agreement, current destination, restrictions, sending window and run authority in the final path. `automation_begin_message` calls `sms_start_dispatch` in the same transaction, before Twilio. Accepted and uncertain attempts have durable identities. The resumed-work entry point in `supabase/functions/workflow-resume-paused/index.ts` also uses this runtime. The final `private.sms_recipient_guard` takes the organization/destination lock and checks both local restriction ledgers and agency DNC. The legacy workflow executor and human-composed SMS endpoint are separate entry points that also use shared code. |
+
+### Proposed decisions
+
+1. Let the author choose the actual purpose of each new SMS step (inquiry/service follow-up or promotional/marketing), with no preselected informational value. Add a versioned SMS definition with matching Zod and SQL validation. Typed text, edits and personal/agency saved copies go through that same control. Keep the copy's provenance as editor metadata only. Retain explicit marketing on ordinary edits. Show the purpose in review. For an incomplete draft, identify the specific step that needs a purpose. Require authoritative, revision-matched requirements for every SMS before publication, including direct RPC calls. Keep the publish transaction's session, actor, scope and release-control checks. Preview/review must produce zero sends or enrollments.
+2. Treat the current, scoped publisher acceptance as an attestation that the agency holds permission for this recipient, channel and purpose. The agency may keep the proof outside AgentFlow under agreement version 2026-11-28.1. A trusted route rule determines which sources of permission the registered campaign permits. Default existing routes to their existing proof requirements. In particular, the documented CG Financial website-only campaign still needs current UV purpose evidence and its confirmation. Positive sender registration alone is insufficient to authorize a new source. Do not change an agency's active configuration as part of the migration.
+3. For a route verified to accept agency-held permission for inquiry follow-up, authorize the automated dispatch using the current publisher agreement, the pinned informational purpose, and current route and recipient checks. Record that basis on the dispatch separately from recipient evidence. For marketing require affirmative, current, destination- and purpose-specific proof acceptable to that route, including an independently recorded reference to agency-held written permission where the campaign permits it. Never infer promotional permission from the agreement, a referral, a saved message or an import. Proposed schema scope is a service-controlled, organization/sender-campaign/purpose-specific route policy and a scoped external proof reference where affirmative evidence is required. Keep proof in agency custody and store only the reference, provenance, scope and validity/revocation metadata needed for the decision. No bulk enrollment, new staff intake screen or automatic import. An absent or expired route authorization fails closed. No recipient grant, enrollment, confirmation, or suppression change follows from acceptance or publication.
+4. At reservation and immediately before starting the provider attempt, bind authority to the organization, immutable run/version/node, publisher, normalized current destination, exact selected sender and campaign. Re-read permission/refusal and provider-required evidence, sender eligibility/A2P, STOP/provider suppression, agency DNC, quiet hours, campaign caps, lease and release controls. Serialize local refusal/DNC with handoff using the existing destination locks. For an external proof source require an authoritative refusal status for that scope. The UV bridge's `no_grant` establishes a lack of UV proof. An unchecked UV box is not a revocation. Look up actual recorded refusals separately and honor them on every applicable route. Never convert a negative response, missing proof on a proof-required route, or a verification error into permission. A route needing unavailable refusal information remains held. Changing the UV bridge or live registration would require a separately reviewed scope. Bind a new dispatch authorization basis only to newly published versions using the new contract. Preserve receipt reconciliation and the stable dispatch key through concurrent workers, acceptance, timeouts and retries. Never submit uncertain work again.
+5. Remove the generic paragraph. Use the existing Tailwind form, badge and activity patterns with a named reason at the affected step. Distinguish recipient opt-out, agency DNC, missing marketing permission, unavailable proof, missing owner agreement, sender registration and quiet hours. Surface a late denial at the final check too. Preserve definitive skips in activity after later internal steps complete. Translate known internal errors and hide sensitive provider details. Preserve established hold, skip, backoff and terminal behavior.
+6. Existing drafts remain readable and saveable, including incomplete ones. Preserve explicit purposes when converting older steps. Offer the owner the previous pinned purpose for review where available, and require a choice for ambiguous draft wording before publish. Never bulk rewrite drafts. Owner procedure: open the workflow, edit the draft, confirm each text's wording and purpose, review delivery/enrollment settings, then publish the new version. New enrollments use its activation interval. Queued runs keep their original text, purpose, authorization contract and run/step keys. Current refusals and delivery safeguards still apply to them. To prevent an old message from going out, stop the applicable run before handoff through existing controls. Publishing cannot recall an accepted message.
+
+### Exact proposed edit set
+
+Paths below are relative to the repository root. Historical migrations named above are read-only references.
+
+```text
+implementation_plan.md
+AGENT_RULES.md
+WORK_LOG.md
+docs/plans/automations-v2/release-plan.md
+src/components/workflows/inspector/fields/MessageFields.tsx
+src/components/workflows/inspector/stepConfig.ts
+src/components/workflows/editor/useAutomationDraft.ts
+src/components/workflows/review/ReviewSteps.tsx
+src/components/workflows/AutomationActivity.tsx
+src/lib/automation-api.ts
+supabase/functions/_shared/automations/blockRegistry.ts
+supabase/functions/_shared/automations/channel.ts
+supabase/functions/_shared/sms/consent.ts
+supabase/functions/_shared/sms/dispatch.ts
+supabase/migrations/20261205120000_automation_sms_eligibility.sql
+supabase/migrations/rollback/20261205120000_automation_sms_eligibility.rollback.sql
+src/components/workflows/__tests__/draftGraph.test.ts
+src/components/workflows/__tests__/draftReopen.test.tsx
+src/components/workflows/__tests__/editorCanvas.test.tsx
+src/components/workflows/__tests__/insertFieldCursor.test.tsx
+src/components/workflows/__tests__/inspectorStepDetails.test.tsx
+src/components/workflows/__tests__/releaseStatus.test.tsx
+src/components/workflows/__tests__/activityPaging.test.tsx
+supabase/functions/_shared/automations/graph_test.ts
+supabase/functions/_shared/automations/channel_test.ts
+supabase/functions/_shared/sms/sms_test.ts
+supabase/tests/automation_v2_authoring.sql
+supabase/tests/communications_automation_channels.sql
+scripts/tests/automations/channel-fixture.sql
+scripts/tests/automations/channel-native.ts
+scripts/tests/automations/channel-transport.ts
+e2e/automations-local/v2-editor.mjs
+e2e/automations-local/v2-workflows.mjs
+e2e/automations-local/run.sh
+```
+
+Use additive migrations, preserve organization_id and existing RLS/grants, protect new tenant records with RLS, fix search paths and restrict service-only operations. Preserve optional reads with .maybeSingle(). The inverse must fail closed for new versions and retain existing receipts, pins, restrictions and proof history. Add the install/rollback rehearsal as an isolated test-harness mode. Use synthetic data, provider doubles and disposable credentials only in test paths. Update the two obsolete Automations SMS rule passages in AGENT_RULES and add the verification result newest-first in WORK_LOG. A local branch is sufficient for this approval. Any remote publication needs a review of deployment triggers first.
+
+### Exact local verification commands proposed after approval
+
+Run from the repository root. The proposed new `sms-eligibility` mode will bootstrap the existing disposable fixture, install the reconciled November communications dependencies and new migration in order, then run authoring, permissions, worker/handoff, browser and inverse checks. It must assert loopback/internal fixture identity before any SQL. Existing historical fixture stages can retain their original expectations until the new migration is installed.
+
+```sh
+git status --short --branch
+git log -1 --oneline --decorate
+npm ci
+npx tsc --noEmit
+npx vitest run src/components/workflows/__tests__
+deno test --allow-env --import-map=e2e/automations-local/import-map.json supabase/functions/_shared/automations/graph_test.ts supabase/functions/_shared/automations/channel_test.ts supabase/functions/_shared/sms/sms_test.ts supabase/functions/workflow-executor/communications_test.ts
+bash e2e/automations-local/run.sh sms-eligibility
+npm run build
+git diff --check
+git status --short --branch
+```
+
+Use the inspector and publish RPC for four variants with identical final inquiry text, purpose, recipient, route and permission. Assert the same review and version pins and exactly one simulated handoff per independently enrolled run, including agency-held permission on a route that accepts it. Prove zero sends for a missing required grant, later explicit refusal, stale/ambiguous proof, wrong sender or purpose, STOP and agency DNC injected separately after enrollment and again between reservation and handoff, quiet hours and marketing without appropriate permission. Exercise provider-required proof even with the agreement present. Verify a second tenant with the same phone cannot contribute acceptance, permission, sender, pin or receipt; test normal JWT/RLS and service RPC boundaries. Reopen old drafts and republish with pending work, assert old/new text, purpose and basis for old/new enrollments, then race two workers and replay a receipt/uncertain attempt. Count provider calls and check dispatch, attempt and receipt rows and zero fabricated grants. Verify step-specific outcomes in Activity, including after a later task finishes. Check mobile/desktop, light/dark and keyboard editing. Record tool prerequisites or failures explicitly.
+
+**Review implementation approved.** The release decision will identify the exact commit, migration and inverse, Edge bundles, frontend build, route configuration and rollout order. Independently verify a real provider campaign's acceptance of an external source before enabling it.
+
+**Execution notes.** This environment used Deno 2.5.6, Chromium, disposable PostgreSQL 17, GoTrue and PostgREST on loopback. The Supabase CLI postinstall download was unavailable, so dependencies were restored with `npm ci --ignore-scripts --cache /tmp/af-npm-cache --no-audit --no-fund`. The fixture used the pinned Supabase Postgres image with its layers flattened to fit local Docker storage. The four Deno suites above ran with `--cached-only --node-modules-dir=manual --no-lock` after dependency resolution. The signed-in browser, SMS worker and rollback checks run in the `sms-eligibility` mode. The [December 5 work log](WORK_LOG.md) records verification and outstanding release approval.
+
 ## December 3, 2026 — Match the Power Dialer From control to Full Contact View
 
 **Verified for review in PR #551.** The candidate is based on the merged ring-timeout fix. All 716 focused checks passed, as did 12 mounted browser scenarios and eight SMS browser checks. The production build and root TypeScript passed. The explicit application typecheck had the same 73 diagnostics as the base with no additions. See the December 3 From-number entry in WORK_LOG.md for the release scope.

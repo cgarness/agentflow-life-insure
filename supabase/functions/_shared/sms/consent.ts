@@ -4,8 +4,8 @@ export interface Policy {
   organization_id: string;
   enforced: boolean;
   send_enabled: boolean;
-  uv_profile_id: string;
-  uv_project: string;
+  uv_profile_id: string | null;
+  uv_project: string | null;
   sender_name: string;
   selected_phone_ids: string[];
   active_from: string | null;
@@ -22,6 +22,21 @@ export function checked<T = any>(result: { data: T; error: unknown }): T {
   }
   return result.data;
 }
+/** Only these database messages are intended for a workflow's activity history. */
+export function automationSmsIssue(message: string | undefined): string | undefined {
+  const prefix = "automation_sms_issue:";
+  if (message?.startsWith(prefix)) return message.slice(prefix.length);
+  switch (message) {
+    case "sms_permission": return "The registered campaign requires current recipient permission for this purpose.";
+    case "sms_confirmation_pending": return "The recipient’s website SMS confirmation is pending for this purpose.";
+    case "sms_paused": return "Agency texting is paused.";
+    case "affinity_sender_unready": return "The assigned SMS sender is no longer registered and ready.";
+    case "affinity_binding_changed":
+    case "affinity_sender_changed": return "The assigned SMS sender changed before handoff.";
+    case "sms_request_conflict": return "The original SMS attempt has different message details.";
+    default: return undefined;
+  }
+}
 export async function policy(db: Db, org: string): Promise<Policy | null> {
   return checked(
     await db.from("sms_agency_policies").select("*").eq("organization_id", org)
@@ -33,7 +48,7 @@ export async function bridge(
   payload: Record<string, unknown>,
   transport = fetch,
 ) {
-  if (p.uv_project !== "jzdzeevjpootbeuniygx" || !UUID.test(p.uv_profile_id)) {
+  if (p.uv_project !== "jzdzeevjpootbeuniygx" || !p.uv_profile_id || !UUID.test(p.uv_profile_id)) {
     throw new SmsError(
       "CONSENT_MAPPING",
       "Consent connection needs review.",
@@ -73,6 +88,7 @@ export async function eligibility(
   recipient: string,
   messagePurpose: unknown,
   transport = fetch,
+  requirement: "website" | "legacy" = "legacy",
 ) {
   const normalized = phone(recipient), category = purpose(messagePurpose);
   const result = await bridge(p, {
@@ -80,9 +96,9 @@ export async function eligibility(
     phone: normalized,
     purpose: category,
   }, transport);
-  const age = Date.now() - Date.parse(result.checked_at);
+  const age = Date.now() - Date.parse(result?.checked_at);
   if (
-    result.organization_id !== p.organization_id ||
+    !result || result.organization_id !== p.organization_id ||
     result.profile_id !== p.uv_profile_id || result.phone !== normalized ||
     result.purpose !== category || !Number.isFinite(age) || age < -30000 ||
     age > 30000 || typeof result.allowed !== "boolean"
@@ -93,17 +109,23 @@ export async function eligibility(
       503,
     );
   }
+  if (requirement === "website" && (!(result.allowed ? result.reason === "granted" :
+    ["suppressed", "no_grant"].includes(result.reason)) || !Array.isArray(result.evidence))) {
+    throw new SmsError("CONSENT_RESPONSE", "The website permission decision could not be verified.", 503);
+  }
   if (!result.allowed) {
     throw new SmsError(
       result.reason === "suppressed" ? "SMS_SUPPRESSED" : "NO_CONSENT",
       result.reason === "suppressed"
         ? "This recipient has opted out of agency texts."
+        : requirement === "website"
+        ? `The registered campaign requires website permission for ${category} texts. No current grant was found.`
         : `This recipient has not granted ${category} SMS permission.`,
     );
   }
   if (
     !Array.isArray(result.evidence) || !result.evidence.length ||
-    result.evidence.some((e: { id: string }) => !UUID.test(e.id))
+    result.evidence.some((e: { id: string } | null) => !e || !UUID.test(e.id))
   ) {
     throw new SmsError(
       "CONSENT_EVIDENCE",

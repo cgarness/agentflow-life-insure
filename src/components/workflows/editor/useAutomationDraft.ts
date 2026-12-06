@@ -5,6 +5,8 @@ import { automationApi, type DraftRecord, type Issue, type Option, type SmsRequi
 import { readReleaseControls, sameReleaseControls, type ReleaseControls } from "@/lib/automation-release";
 import { emptyGraph, graphBlock, validateGraph, type AutomationGraph } from "../../../../supabase/functions/_shared/automations/graph";
 
+import { currentSms } from "../inspector/stepConfig";
+
 const nameSchema = z.string().trim().max(100, "Use 100 characters or fewer.");
 export type EditorMode = "edit" | "preview" | "review" | "activity";
 export interface Notice { text: string; tone: "status" | "error" }
@@ -44,7 +46,13 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const localIssues: Issue[] = validateGraph(graph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
+  // Adopt an older unclassified step only on an explicit save. Validate the same graph that will be saved.
+  const needsUpgrade = (node: AutomationGraph["nodes"][number]) => node.type === "send_sms" &&
+    (node.version === 2 || (node.version === 1 && !["informational", "marketing"].includes(String(node.config.purpose))));
+  const nextGraph = graph.nodes.some(needsUpgrade) ? {...graph, nodes: graph.nodes.map(node =>
+    needsUpgrade(node) ? currentSms(node) : node)} : graph;
+  const smsSteps = nextGraph.nodes.filter(node => node.type === "send_sms");
+  const localIssues: Issue[] = validateGraph(nextGraph).map(issue => ({node_id: issue.nodeId, message: issue.message}));
   // Saved problems stay visible. The open step shows what is still missing as the author fills it in, in place of its
   // saved problems: the two checks word the same problem differently, so showing both would count it twice.
   const openLocal = localIssues.filter(issue => issue.node_id === selected);
@@ -79,10 +87,12 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     const checked = nameSchema.safeParse(name);
     if (!checked.success) throw new Error(checked.error.issues[0].message);
     if (readOnly) throw new Error("This format is available for inspection.");
-    if (!dirty && revision > 0) return;
-    const saved = await automationApi.save(id, checked.data, graph, revision, session);
+    if (!dirty && revision > 0 && nextGraph === graph) return revision;
+    const saved = await automationApi.save(id, checked.data, nextGraph, revision, session);
     if (!mounted.current) throw new Error("The editor session changed.");
+    if (nextGraph !== graph) setGraph(nextGraph);
     setRevision(saved.revision); setDirty(false); onSaved(id);
+    return saved.revision;
   }
   const saveDraft = () => act(async () => {
     await save();
@@ -91,7 +101,8 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
   });
   const review = () => act(async () => {
     // A draft may be incomplete, so it is saved either way. Only a complete draft moves on to the review.
-    await save();
+    setReviewed(null); setRequirements(null);
+    const savedRevision = await save();
     if (localIssues.length) {
       const saved = await automationApi.validate(id).catch(() => []);
       setIssues(saved.length ? saved : localIssues); setMode("edit");
@@ -100,13 +111,16 @@ export function useAutomationDraft({record, session, scope, onSaved}: Input) {
     }
     const [errors, matches, latest, needs] = await Promise.all([
       automationApi.validate(id), automationApi.overlap(id), live.refetch(),
-      // The consent each text will need is a review aid. A failed lookup shows as Unknown and never blocks the review.
-      Promise.resolve().then(() => automationApi.smsRequirements(id)).catch(() => null),
+      smsSteps.length ? automationApi.smsRequirements(id).catch(() => null) : [],
     ]);
     setReviewed(latest.isSuccess ? latest.data.controls : null);
-    setIssues(errors); setOverlap(matches); setRequirements(needs); setMode("review");
+    const verified = Array.isArray(needs) && needs.length === smsSteps.length && smsSteps.every(step => needs.some(item =>
+      item?.node_id === step.id && item.revision === savedRevision &&
+      (step.config.purpose ? item.basis === "author" && item.purpose === step.config.purpose
+        : item.basis === "campaign" && item.purpose === "campaign")));
+    setIssues(errors); setOverlap(matches); setRequirements(verified ? needs : null); setMode("review");
   });
-  const canPublish = mode === "review" && !dirty && !issues.length && !readOnly && !!reviewed && reviewMatches && revisionMatches;
+  const canPublish = mode === "review" && requirements !== null && !dirty && !issues.length && !readOnly && !!reviewed && reviewMatches && revisionMatches;
   const publish = () => act(async () => {
     if (!canPublish || !reviewed) return;
     try {

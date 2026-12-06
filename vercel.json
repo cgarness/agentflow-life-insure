@@ -1,6 +1,11 @@
 {
   "git": {
     "deploymentEnabled": {
+      "integration/released-automations-20261206": false,
+      "review/workflow-sms-from-number": false,
+      "review/workflow-sms-agency-default": false,
+      "review/agency-managed-sms": false,
+      "review/automation-sms-eligibility": false,
       "fix/power-dialer-from-number": false,
       "fix/dialer-ring-timeout-redial": false,
       "feat/phone-system-directory": false,

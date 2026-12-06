@@ -1,6 +1,6 @@
 import type { Db } from "../a2p/types.ts";
 import { dispatch } from "../sms/dispatch.ts";
-import { policy } from "../sms/consent.ts";
+import { automationSmsIssue, policy } from "../sms/consent.ts";
 import { contactScope, selectedSender } from "../sms/scope.ts";
 import { phone, SmsError, UUID } from "../sms/wire.ts";
 import { type EmailRoute, gmailMessage, googleAccess, validMailbox } from "./gmail.ts";
@@ -20,7 +20,7 @@ interface Claim {
 }
 interface Node {
   type: "send_sms" | "send_email";
-  /** Version 2 SMS steps carry no author purpose. The published version pins one. */
+  /** The run uses the version and purpose pinned at publication. */
   version?: number;
   config: Record<string, unknown>;
 }
@@ -34,6 +34,20 @@ const SKIP = "skip:";
 const RETRY = "retry:";
 /** A retry the consent service definitively refuses is not sent, and the run goes on. Other refusals hold it. */
 const OPTED_OUT = new Set(["SMS_SUPPRESSED", "NO_CONSENT"]);
+// SQL handoff failures outside the published messages can contain internal row details.
+const SMS_HANDOFF_REASONS = new Set([
+  "A contact state or known recipient timezone is needed to determine sending hours.",
+  "Agency sending limits and local sending hours require verification.",
+  "Agency sending limit reached.", "Outside the recipient local sending window.",
+  "Contact destination changed.", "Converted contact needs review.", "Published message step changed.",
+  "Publisher no longer has authority over this audience.", "Required reply feed is stale.",
+  "SMS sender is unavailable.", "The workflow owner must accept the communications agreement.",
+  "The contact has no usable destination.", "Run no longer permits a provider handoff.",
+  "SMS dispatch is already in progress or no longer eligible.",
+  "The appointment time of this message could not be recorded.",
+  "A receipt for the first attempt of this text is being recorded.",
+  "The first attempt of this text was delivered.", "This message was already given for this appointment time.",
+]);
 interface Handoff {
   id: string;
   from_email: string;
@@ -66,8 +80,9 @@ export async function dispatchChannel(
   const rawBody = String(config.body ?? config.body_override ?? "");
   const rawSubject = String(config.subject ?? config.subject_override ?? "");
   // A version published under the current rules carries a pinned purpose. Earlier versions keep their stored one.
-  const purpose = claim.context?.sms_purpose ?? (node.version === 2 ? undefined : config.purpose);
-  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing") {
+  const purpose = claim.context?.sms_purpose ?? ((node.version ?? 1) === 1 ? config.purpose : undefined);
+  const agencySms = node.version === 3 || node.version === 4;
+  if (channel === "sms" && purpose !== "informational" && purpose !== "marketing" && !(agencySms && purpose === "campaign")) {
     return { status: "held", reason: "SMS purpose could not be established. Republish this automation." };
   }
   // Asked before a provider request is reserved: an appointment moved or cancelled since the lease holds the
@@ -122,7 +137,15 @@ export async function dispatchChannel(
       p_sender_id: config.sender_id ?? null,
       p_sms_from: from ?? null,
     });
-    if (error || !data?.id) throw new Error(error?.message ?? "Provider handoff was held.");
+    if (error || !data?.id) {
+      const message = error?.message;
+      if (channel === "sms") {
+        const safe = automationSmsIssue(message) ??
+          (message?.startsWith(SKIP) || SMS_HANDOFF_REASONS.has(message) ? message : undefined);
+        throw new Error(safe ?? "The final SMS eligibility check did not authorize handoff.");
+      }
+      throw new Error(message ?? "Provider handoff was held.");
+    }
     handedOff = true;
     messageId = data.id;
     return data;
@@ -159,11 +182,15 @@ export async function dispatchChannel(
         org: claim.organization_id,
         key: `automation:${claim.run_id}:${claim.node_id}`,
         to: destination,
-        from: await selectedSender(db, smsPolicy),
+        // The versioned sender is resolved with the published step, recipient and lease in SQL.
+        from: node.version === 4 ? null : await selectedSender(db, smsPolicy),
         body,
         purpose,
         contactId: contactId,
         contactType: contactType,
+        automationStep: agencySms ? {
+          runId: claim.run_id, versionId: claim.version_id, leaseToken: claim.lease_token, nodeId: claim.node_id,
+        } : undefined,
         verifyRecipient: async () => {
           await contactScope(
             db,
@@ -277,9 +304,12 @@ export async function dispatchChannel(
       }
     }
     if (!handedOff) {
+      if (error instanceof SmsError && error.code === "SEND_UNCERTAIN") {
+        return { status: "unknown", reason: error.message };
+      }
       // A retry the consent service refuses for good (an opt-out, or no permission) is not sent, and the run goes on.
       if (retry && error instanceof SmsError && OPTED_OUT.has(error.code)) {
-        return { status: "skipped", reason: "Not retried: the lead can no longer receive this message" };
+        return { status: "skipped", reason: error.message };
       }
       if (error instanceof SmsError && error.code === "SMS_SUPPRESSED") {
         return { status: "skipped", reason: error.message };

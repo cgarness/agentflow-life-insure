@@ -33,3 +33,13 @@ it("loads older scoped activity with the original timestamp and run ID", async (
   });
   expect(screen.queryByRole("button", {name: "Load older activity"})).toBeNull();
 });
+
+it("keeps the skipped text and its reason visible after a later task completes", async () => {
+  rpc.mockResolvedValueOnce({data: [{
+    run_id: "run", workflow_name: "Inquiry follow-up", status: "completed", node_type: "create_task",
+    version_revision: 2, reason: null, step_reason: null, updated_at: "2026-12-05T12:00:00Z",
+    skipped_texts: [{node_id: "text", name: "Follow up", reason: "The recipient opted out of text messages"}],
+  }]});
+  render(<AutomationActivity workflowId="selected" />);
+  expect(await screen.findByText("Follow up skipped · The recipient opted out of text messages")).toBeInTheDocument();
+});

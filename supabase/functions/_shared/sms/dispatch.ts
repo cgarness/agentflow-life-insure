@@ -2,7 +2,7 @@ import { affinityGuard, cancelPrepared, isGuarded } from "./affinity.ts";
 import { authorizeSender } from "./readiness.ts";
 import type { Db } from "../a2p/types.ts";
 import { registeredSender } from "../a2p/sending.ts";
-import { checked, eligibility, policy, suppress } from "./consent.ts";
+import { automationSmsIssue, checked, eligibility, policy, suppress } from "./consent.ts";
 import { digest, phone, purpose, SmsError, UUID } from "./wire.ts";
 export interface FirstContactSender {
   senderId: string;
@@ -11,6 +11,8 @@ export interface FirstContactSender {
 export interface Dispatch {
   /** Internal entry-point choice; never copied from a request body or workflow config. */
   manual?: boolean;
+  /** Set only by the worker for steps authorized through the published agency SMS rules. */
+  automationStep?: { runId: string; versionId: string; leaseToken: string; nodeId: string };
   /** Worker-only transaction authorizes the workflow, calls sms_start_dispatch and returns its signed callback URL. */
   authorizeHandoff?: (from: string) => Promise<string>;
   expectedSenderId?: string;
@@ -20,7 +22,8 @@ export interface Dispatch {
   org: string;
   key: string;
   to: string;
-  from: string;
+  /** A versioned workflow can ask SQL to resolve the initial sender from its published step. */
+  from: string | null;
   body: string;
   purpose?: unknown;
   actor?: string;
@@ -42,6 +45,11 @@ function rejectRecordedFirstContact(row: Record<string, unknown>) {
   if (rejection) throw new SmsError("FIRST_CONTACT_REJECTED", rejection[1] === "21610"
     ? "This recipient has opted out of agency texts." : "The provider did not accept this message.", 409);
 }
+type AutomationBasis = "website" | "agency_attested" | "agency_written";
+function isAutomationBasis(value: unknown): value is AutomationBasis {
+  return value === "website" || value === "agency_attested" || value === "agency_written";
+}
+
 /** Returns null ONLY for agencies not enrolled in the independent SMS policy. */
 export async function dispatch(
   db: Db,
@@ -55,6 +63,12 @@ export async function dispatch(
   if (!first && sticky && !p?.enforced) throw new SmsError("SMS_POLICY", "Agency texting needs review.", 503);
   if (!first && !p?.enforced) return null;
   const manual = input.manual === true;
+  const step = input.automationStep;
+  const historicalWorkflow = !!input.authorizeHandoff && !step;
+  if (step && (manual || first || input.confirmation || input.actor || input.overrideSenderId ||
+      input.key !== `automation:${step.runId}:${step.nodeId}` || !input.authorizeHandoff || !input.verifyRecipient)) {
+    throw new SmsError("SEND_SCOPE", "The automation step could not be verified.", 403);
+  }
   if (first && (!manual || input.overrideSenderId || input.authorizeHandoff || input.confirmation ||
       !UUID.test(first.senderId) || first.senderId !== input.expectedSenderId ||
       !Number.isSafeInteger(first.generation) || first.generation < 0)) {
@@ -72,15 +86,49 @@ export async function dispatch(
     throw new SmsError("SEND_SCOPE", "Reload the contact before sending.", 403);
   }
   const to = phone(input.to);
-  let from = phone(input.from);
-  const category = manual ? "manual" : purpose(input.purpose);
+  let from = step && input.from === null ? null : phone(input.from);
+  const requested = step && input.purpose === "campaign" ? "campaign" : manual ? "manual" : purpose(input.purpose);
+  let category = requested;
   if (
     !input.key || input.key.length > 160 || !input.body.trim() ||
     input.body.length > 1600
   ) throw new SmsError("SMS_INPUT", "Message or request ID is invalid.", 400);
-  const intentFields = [to, from, input.body, category, input.actor ?? null, input.contactId ?? null, input.contactType ?? null, input.confirmation?.id ?? null];
-  const hash = await digest(JSON.stringify(first ? [...intentFields, "first_contact", first.senderId, first.generation] : intentFields));
-  const prepare = async (evidence: string[]) => {
+  const stepArgs = step && {
+    p_org: input.org, p_run: step.runId, p_token: step.leaseToken, p_node: step.nodeId, p_recipient: to, p_purpose: requested,
+  };
+  const automationRoute = async () => {
+    const { data, error } = await db.rpc("automation_sms_authorization", { ...stepArgs, p_from: from });
+    if (error || !data) throw new SmsError("SMS_ROUTE", "The registered campaign’s permission rules could not be verified.");
+    if (typeof data.issue === "string" && data.issue) throw new Error(data.issue);
+    if (!step || data.organization_id !== input.org || data.run_id !== step.runId ||
+        data.version_id !== step.versionId || data.node_id !== step.nodeId || data.contact_id !== input.contactId ||
+        data.recipient !== to || !["informational", "marketing"].includes(data.purpose) ||
+        (requested !== "campaign" && data.purpose !== requested)) {
+      throw new SmsError("SMS_SCOPE", "The permission decision does not match this workflow step and recipient.");
+    }
+    if (data.basis === "website" && (!p?.uv_profile_id || !p.uv_project || data.uv_profile_id !== p.uv_profile_id || data.uv_project !== p.uv_project)) {
+      throw new SmsError("CONSENT_MAPPING", "The registered campaign’s website permission source changed.");
+    }
+    if (!isAutomationBasis(data.basis) || !data.from_number ||
+        (data.basis === "agency_written" && data.purpose !== "marketing")) {
+      throw new SmsError("SMS_ROUTE", "The registered campaign’s permission rules do not authorize this purpose.");
+    }
+    return { basis: data.basis, purpose: data.purpose, from: phone(data.from_number), account: data.account_sid, service: data.service_sid };
+  };
+  const prepare = async (evidence: string[], basis?: AutomationBasis) => {
+    // Hash the sender used for this reservation. A replay uses its recorded sender.
+    const intent = [to, from, input.body, category, input.actor ?? null, input.contactId ?? null,
+      input.contactType ?? null, input.confirmation?.id ?? null];
+    const hash = await digest(JSON.stringify(first ? [...intent, "first_contact", first.senderId, first.generation] : intent));
+    if (stepArgs) {
+      const result = await db.rpc("automation_prepare_sms_dispatch", {
+        ...stepArgs, p_purpose: category, p_from: from, p_body: input.body, p_hash: hash, p_evidence: evidence,
+        p_basis: basis, p_bound: sticky,
+      });
+      const issue = automationSmsIssue(result.error?.message) ?? result.data?.issue;
+      if (typeof issue === "string" && issue) throw new Error(issue);
+      return checked(result);
+    }
     const args = { p_org: input.org, p_key: input.key, p_phone: to, p_from: from, p_body: input.body, p_purpose: category,
       p_hash: hash, p_evidence: evidence, p_actor: input.actor ?? null, p_contact: input.contactId ?? null,
       p_type: input.contactType ?? null, p_confirmation: input.confirmation?.id ?? null };
@@ -95,20 +143,28 @@ export async function dispatch(
       ? await db.rpc("sms_prepare_bound_dispatch", { ...args, p_expected: input.expectedSenderId ?? null, p_override: input.overrideSenderId ?? null })
       : await db.rpc("sms_prepare_dispatch", args));
   };
-  if (sticky || first) {
+  if (sticky || first || input.authorizeHandoff) {
     // Inspect only an already-existing intent here. Never reserve a new automated
     // send before its consent checks, and never hide a receipt behind new readiness.
-    const prior = checked(await db.from("sms_dispatches").select("request_key")
+    const prior = checked(await db.from("sms_dispatches").select(step ? "request_key,automation_sms_basis,from_number,state,purpose" : "request_key,from_number,state")
       .eq("organization_id", input.org).eq("request_key", input.key).maybeSingle());
-    if (prior) {
+    if (prior && !(input.authorizeHandoff && prior.state === "prepared")) {
       await input.verifyRecipient?.();
       if (input.actor) {
         const actor = checked(await db.from("profiles").select("status,organization_id").eq("id", input.actor).maybeSingle());
         if (actor?.status !== "Active" || actor.organization_id !== input.org) throw new SmsError("ACTOR", "Your account cannot access this message.", 403);
       }
-      const replay = await prepare(input.confirmation?.evidence ?? []);
+      if (step) {
+        if (!isAutomationBasis(prior.automation_sms_basis)) throw new SmsError("SEND_REVIEW", "The original automation send needs review.");
+        if (requested === "campaign") category = purpose(prior.purpose);
+      }
+      if (input.authorizeHandoff) from = phone(prior.from_number);
+      const replay = await prepare(input.confirmation?.evidence ?? [], prior.automation_sms_basis);
       if (replay.state === "accepted") return {success:true,message_id:replay.message_id,provider_message_id:replay.provider_sid,status:replay.provider_status,replayed:true};
       if (first) rejectRecordedFirstContact(replay);
+      if (input.authorizeHandoff && (replay.state === "attempting" || replay.state === "uncertain")) {
+        throw new SmsError("SEND_UNCERTAIN", "The original SMS handoff is awaiting confirmation.");
+      }
       if (replay.state !== "prepared") throw new SmsError("SEND_REVIEW", "This send already has an attempt. Check its recorded status.");
     }
   }
@@ -117,6 +173,14 @@ export async function dispatch(
   }
   if (!p?.enforced) return null;
   if (!p.send_enabled) throw new SmsError("SMS_PAUSED", "Agency texting is not activated.");
+  const route = step ? await automationRoute() : undefined;
+  if (route) {
+    from = route.from;
+    category = route.purpose;
+  }
+  if (!from) throw new SmsError("SENDER_NOT_SELECTED", "The workflow texting number could not be verified.");
+  const needsWebsite = !manual && (!route || route.basis === "website");
+  const proofRequirement = route ? "website" : "legacy";
   if (!sticky) {
   const sender = checked(
     await db.from("phone_numbers").select("id,assignment_type").eq(
@@ -157,14 +221,30 @@ export async function dispatch(
       );
     }
   }
-  let evidence: string[] = [];
-  if (!manual) {
-    for (const item of input.confirmation?.purposes ?? [category]) {
-      evidence.push(...await eligibility(p, to, item, transport));
+  const currentWebsiteEvidence = async (recipientBeforeReservation: string | null) => {
+    const evidence: string[] = [];
+    if (!needsWebsite) return evidence;
+    if (historicalWorkflow) {
+      // Older workers pin the wording and purpose, but have no agency-acknowledgement reservation.
+      const { data, error } = await db.rpc("automation_legacy_sms_website_route", {
+        p_org: input.org, p_from: from, p_recipient: recipientBeforeReservation,
+      });
+      if (error || typeof data !== "boolean") {
+        throw new SmsError("SMS_ROUTE", "The registered campaign’s website permission settings could not be verified.", 503);
+      }
+      if (!data) {
+        throw new SmsError("WORKFLOW_REVIEW", "This older SMS step requires a website-authorized campaign. Publish a new SMS step to use your agency’s current texting setup.");
+      }
     }
-  }
-  if (input.confirmation) evidence = input.confirmation.evidence; // Job's immutable enrollment references; current decisions still checked above.
-  const row = await prepare(evidence);
+    for (const item of input.confirmation?.purposes ?? [category]) {
+      const proof = await eligibility(p, to, item, transport, proofRequirement);
+      evidence.push(...proof);
+    }
+    return evidence;
+  };
+  const evidence = await currentWebsiteEvidence(to);
+  // Confirmation jobs retain their immutable enrollment references after the current decisions are checked.
+  const row = await prepare(input.confirmation?.evidence ?? evidence, route?.basis);
   if (row.blocked) throw new SmsError("NUMBER_REVIEW", "Call evidence is still being reconciled. Refresh before sending.");
   const receipt = (r: Record<string, string>, replayed: boolean): Receipt => ({
     success: true,
@@ -185,14 +265,22 @@ export async function dispatch(
   try {
   if (first && (row.affinity_number_id !== first.senderId || phone(row.from_number) !== from ||
       row.affinity_override !== false)) throw new SmsError("SENDER_CHANGED", "Review the selected sending number.");
+  if (route && (row.automation_sms_basis !== route.basis || phone(row.from_number) !== route.from)) {
+    throw new SmsError("SMS_ROUTE_CHANGED", "The authorized texting route changed before this message was reserved.");
+  }
   if (sticky) { from = phone(row.from_number); registered = await authorizeSender(db, input.org, input.key, row, input.actor); }
   // Automated consent stays purpose-specific. Manual sends make no consent claim.
   // Both paths retain the final serialized local suppression/DNC check.
-  if (!manual) {
-    for (const item of input.confirmation?.purposes ?? [category]) {
-      await eligibility(p, to, item, transport);
+  if (route) {
+    const finalRoute = await automationRoute();
+    if (!sticky) registered = await registeredSender(db, input.org, from, input.actor);
+    if (!registered || finalRoute.basis !== route.basis || finalRoute.purpose !== category || finalRoute.from !== from ||
+        finalRoute.account !== registered.accountSid || finalRoute.service !== registered.messagingServiceSid ||
+        finalRoute.account !== route.account || finalRoute.service !== route.service) {
+      throw new SmsError("SMS_ROUTE_CHANGED", "The authorized texting route changed before handoff.");
     }
   }
+  await currentWebsiteEvidence(null);
   await input.verifyRecipient?.();
   if (input.contactType === "lead" && input.contactId) {
     const converted = checked(

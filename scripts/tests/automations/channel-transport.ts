@@ -21,6 +21,7 @@ for (const [token, role] of [[config.SERVICE_ROLE_KEY, "service_role"], [config.
     throw new Error("Current isolated fixture credentials required");
   }
 }
+export let websiteReads = 0;
 export const calls: URLSearchParams[] = [];
 export const emails: { subject: string; text: string; from: string; reply_to: string }[] = [];
 let permitted = true;
@@ -93,12 +94,14 @@ export const testFetch: typeof fetch = async (input, init) => {
     return Response.json({ id: crypto.randomUUID() });
   }
   if (url.pathname.endsWith("/agentflow-consent")) {
+    websiteReads++;
     const payload = JSON.parse(String(init?.body));
     return Response.json({
       ...payload,
       allowed: permitted,
       checked_at: new Date().toISOString(),
-      evidence: [{ id: id(99) }],
+      reason: permitted ? 'granted' : 'no_grant',
+      evidence: permitted ? [{ id: id(99) }] : [],
     });
   }
   if (url.hostname === "api.twilio.com" && url.pathname.endsWith("/Messages.json")) {
@@ -107,11 +110,17 @@ export const testFetch: typeof fetch = async (input, init) => {
     return Response.json({ sid: "SM" + crypto.randomUUID().replaceAll("-", ""), status: "queued" });
   }
   if (url.hostname === "api.twilio.com" || url.hostname === "messaging.twilio.com") {
+    const senderSuffix = url.pathname.match(/PN0{30}([a-f]1)/i)?.[1] ?? suffix;
+    const senderPhones: Record<string, string> = {
+      a1: "+12025550141", b1: "+12025550181", c1: "+12025550191", d1: "+14155550181",
+      e1: "+12025550189", f1: "+14155550189",
+    };
+    const extraPhoneServices: Record<string,string> = { d1: "b1", f1: "e1" };
     return Response.json({
       sid: url.pathname.match(/PN[0-9a-f]{32}/i)?.[0],
       account_sid: account,
-      phone_number: suffix === "b1" ? "+12025550181" : "+12025550141",
-      service_sid: "MG" + "0".repeat(30) + suffix,
+      phone_number: senderPhones[senderSuffix],
+      service_sid: "MG" + "0".repeat(30) + (extraPhoneServices[senderSuffix] ?? senderSuffix),
       capabilities: { sms: true },
     });
   }

@@ -40,7 +40,7 @@ describe("editing a stable versioned graph", () => {
   });
 
   it("creates the newest version of a block", () => {
-    expect(newNode("send_sms")).toMatchObject({type:"send_sms",version:2,config:{}});
+    expect(newNode("send_sms")).toMatchObject({type:"send_sms",version:4,config:{sender_mode:"local_presence"}});
     expect(newNode("send_sms")).not.toHaveProperty("meta");
   });
 });
