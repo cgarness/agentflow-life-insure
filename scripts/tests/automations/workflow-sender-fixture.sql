@@ -92,6 +92,8 @@ INSERT INTO private.contact_number_affinities(organization_id,phone_e164,history
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.publish_sender(1203,'specific',4,2);
 RESET ROLE;
+-- End the first author's session before the system creates the next synthetic agency.
+SELECT set_config('request.jwt.claim.sub','',true), set_config('request.jwt.claims','',true);
 
 -- This independent agency has never enforced permanent contact numbers. Exercise
 -- off, shadow and guard-only without undoing an agency's monotonic rollout.
