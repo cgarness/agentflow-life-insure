@@ -1,3 +1,13 @@
+# Foundation and SEC-01 source publication · December 6, 2026 Pacific
+
+Chris Garness approved publication of the reviewed 15-file reconciliation to `integration/foundation-sec01-reconciliation-20261206` and one draft PR to `main`. The starting commit is `1c22469780463d9940fdeb667fa38bb98aa9ae59`, tree `a7411d846d1f41ea6482cb3f1f919d967121d958`. Codex owns publication and CI observation. AgentFlow remains NOT READY and the feature freeze continues.
+
+1. Compare the base, source tree and native evidence. Verify both Vercel projects and their live aliases, the Supabase Git integration controls, branch state, migration ledger and complete live retirement handler using management reads.
+2. Include the exact branch exclusion in `vercel.json` before the first push. Correct the historical SEC-01 note and identify the portable monitoring receipt. Preserve every reviewed implementation and test byte. Compare the 14 reviewed paths plus `vercel.json` to `main`.
+3. Publish only the named ref and open a draft PR. Observe its normal isolated jobs, retain exact head and integration-tree identities, and record outcomes and post-publication live readbacks in the PR and publication receipt. The earlier native rehearsal is independent evidence. Durable CI coverage belongs to FND-02. Merge and production changes require separate approval.
+
+---
+
 # SECURITY · SEC-01 production retirement · December 6, 2026 UTC
 
 Chris Garness approved one deployment of the reviewed singleton to project `jncvvsvckxhqgqvkppmj`, function `create-organization`, ID `262d4d91-c1ed-4301-87b7-d10d5fa60039`. He accepted possible loss of standalone provisioning for unknown callers. Stop for a known required caller, unexpected drift or ambiguous verification. Codex is release operator. Feature work stays paused and foundation readiness remains open.

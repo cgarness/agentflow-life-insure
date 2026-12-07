@@ -1,3 +1,13 @@
+## December 6, 2026 Pacific — Foundation and SEC-01 source publication candidate
+
+Chris approved publication of `integration/foundation-sec01-reconciliation-20261206` and one draft PR to `main` from release-record commit `1c22469780463d9940fdeb667fa38bb98aa9ae59`, tree `a7411d846d1f41ea6482cb3f1f919d967121d958`. The 15-path diff carries forward the foundation tests, fixture, native test and production retirement handler. The new commit adds the exact branch exclusion in `vercel.json`, corrects the historical standalone-route note in `AGENT_RULES.md` and updates the plan, release record, checkpoint and this log. The published monitoring evidence is identified by ZIP member and digest in the [checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+All implementation and test inputs match the release-record tree. On the publication branch the root typecheck exited 0. The app typecheck exited 2 with the original 73 diagnostics in 45 files and byte-identical output. A fresh Deno 2.5.6 check, lint and 56-request native loopback run passed. The Deno permission trace covered one loopback port and the handler side-effect counters remained zero. The prior fenced Edge-runtime and database rehearsals remain separately identified in the [release record](docs/plans/foundation-stabilization/release-plan.md). Durable native checks in GitHub Actions belong to FND-02.
+
+At preparation, remote `main` was `3a53e40bcee557063c2b822e61cd986404921855`. Management reads confirmed the exact 466-byte v79 handler, its provider bundle, the 416-entry migration ledger, the known failed default Supabase branch and the four existing frontend alias assignments. The first push requires the remaining current integration-control reads. Record the exact tested head, integration tree, check conclusions and final management readbacks with the draft PR. This is source publication only. Chris retains merge and release authority. AgentFlow remains NOT READY and the feature freeze continues.
+
+---
+
 ## December 6, 2026 UTC — SECURITY · SEC-01 standalone provisioning retired in production
 
 Chris Garness accepted the potential disruption to remaining external, dynamic or infrequent callers and approved one targeted deployment on `jncvvsvckxhqgqvkppmj`. At 17:13:57.415 UTC Supabase activated `create-organization` v79, ID `262d4d91-c1ed-4301-87b7-d10d5fa60039`. Codex submitted the approved singleton file array once. Full source, entrypoint, provider hash and settings were read back before one bodyless OPTIONS (200, `ok`) and one bodyless GET (410, expected retirement response). Both retained the CORS contract. [Release manifest and recovery](docs/plans/foundation-stabilization/release-plan.md)
