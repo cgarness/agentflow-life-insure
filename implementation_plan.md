@@ -1,3 +1,28 @@
+# SEC-02a | Invitation-only signup reconciliation | December 10, 2026 Pacific
+
+Chris Garness approved this ten-file local security repair after separately approving the production Auth signup switch. Codex owns the local candidate. The release authority stays with Chris. AgentFlow remains **NOT READY**. All feature work stays frozen.
+
+Start at PR #557 merge `5dd7d2c0386ef58b8f992383e60ac502582605ad`, tree `8f8ce860867f20639a46463103efddd5cc60f5de`. The approved SEC-02 plan has SHA-256 `b329bb478c8f8544c2ae90a469116290ec8212c910021bc2032aeb815e55546e`. Preserve the three-file merge closeout below and in the checkpoint and work log exactly once.
+
+1. Write this plan first. In `supabase/functions/create-user/index.ts` restore the v79 non-invite 403 after required credentials and trimmed token classification. Preserve OPTIONS, invitation behavior, gateway JWT verification and all shared files. Keep the dormant self-service branch unreachable. No frontend or lockfile edits.
+2. Add `scripts/tests/security/create-user-invitation-only.ts`, `scripts/tests/security/support/create-user-http.ts` and `scripts/tests/security/support/create-user-mail.ts`. Execute the real callback with two synthetic agencies, the locked SDK and controlled transport. Check exact status and payload, row-derived authority, redirects, mail outcomes and zero downstream work on non-invite requests. Removing the guard must fail the suite. Even a caught unexpected fetch must fail verification.
+3. Use Node 22.16.0, npm 10.9.2, npm ci, Deno 2.5.6, SDK 2.98.0 and esbuild 0.21.5. Bind remote imports locally and deny sockets for tests. Check and lint the Deno files. Run the four signup browser suites, root and application typechecks, lint, build and git diff --check. Compare to an untouched baseline and identify outstanding failures without suppressions.
+4. Update `AGENT_RULES.md` and `docs/plans/foundation-stabilization/` records in `findings.md`, `verification-matrix.md` and `checkpoint.md`. Prepend `WORK_LOG.md` last. Verify the ten-path diff, independent patch application, evidence digests and next action.
+
+No publication, PR, merge, live invocation, provider communication, deployment or further production change. Separate work covers privileged invitation acceptance, issuer and token access, trusted profile creation and recovery. Keep the standalone 410 refusal and direct public signup disabled.
+
+---
+
+# Foundation and SEC-01 source reconciliation · December 10, 2026 Pacific
+
+**Completed under Chris Garness’s separate merge approval.** Codex merged [PR #557](https://github.com/cgarness/agentflow-life-insure/pull/557) at `5dd7d2c0386ef58b8f992383e60ac502582605ad` after confirming the tested head and base. The merge preserved the seven commits and the tested tree. The default branch now contains the same standalone organization provisioning refusal as production v79.
+
+The approved procedure temporarily disabled automatic production domain assignment on both Vercel projects. Both automatic builds finished staged. Codex restored both original settings and verified all four serving aliases. Supabase Git production deployment and automatic branching stayed off. The [merge receipt](https://github.com/cgarness/agentflow-life-insure/pull/557#issuecomment-7609755529) and [foundation checkpoint](docs/plans/foundation-stabilization/checkpoint.md) record verification and remaining limits.
+
+The local closeout updates only this plan, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`. It is separate from the merged tree. AgentFlow remains **NOT READY** and the feature freeze continues. Scope SEC-02 next, starting with the invitation-only `create-user` refusal. Review legacy invitation acceptance separately. Plan FND-02 alongside it for application typechecking and native security checks in CI.
+
+---
+
 # Foundation and SEC-01 source publication · December 6, 2026 Pacific
 
 Chris Garness approved publication of the reviewed 15-file reconciliation to `integration/foundation-sec01-reconciliation-20261206` and one draft PR to `main`. The starting commit is `1c22469780463d9940fdeb667fa38bb98aa9ae59`, tree `a7411d846d1f41ea6482cb3f1f919d967121d958`. Codex owns publication and CI observation. AgentFlow remains NOT READY and the feature freeze continues.
