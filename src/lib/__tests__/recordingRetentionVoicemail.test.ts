@@ -13,20 +13,10 @@
 //     progress;
 //   * degraded outcomes are distinguishable from a healthy empty queue.
 import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** True when a git ref is readable here; a shallow clone may lack origin/main or old commits. */
-function gitRefReadable(ref: string): boolean {
-  try {
-    execFileSync("git", ["cat-file", "-e", ref], { cwd: REPO_ROOT, stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-const REPO_ROOT = path.resolve(__dirname, "../../..");
 import {
   LIMITS,
   PROVIDER_WAIT_GRACE_MS,
@@ -43,7 +33,7 @@ import {
   type VoicemailDeps,
 } from "../../../supabase/functions/recording-retention-purge/voicemail";
 
-const REPO = REPO_ROOT;
+const REPO = path.resolve(__dirname, "../../..");
 const ORG = "aaaaaaaa-0000-0000-0000-00000000000a";
 const sid = (n: number) => "RE" + n.toString(16).padStart(32, "0");
 const OWNER = "AC" + "d".repeat(32);          // the account that owns the recordings
@@ -1233,14 +1223,22 @@ describe("handler wiring", () => {
     expect(s).toMatch(/clearTimeout\(timer\)/);
   });
 
-  const V29 = "origin/main:supabase/functions/recording-retention-purge/index.ts";
-  it.skipIf(!gitRefReadable("origin/main"))(
-    "the authentication and conversation-recording purge are byte-identical to deployed v29", () => {
+  it("preserves the pre-voicemail authentication and conversation-recording purge", () => {
+    // Exact region from supabase/functions/recording-retention-purge/index.ts at
+    // 1b93f89f990b1482d90bf935633594c2851b8da8, blob 6742882905812ca569b35917c9d189f501a55700.
+    const fixture = readFileSync(path.join(__dirname, "fixtures/recording-retention-pre-voicemail.txt"), "utf8");
+    expect(createHash("sha256").update(fixture).digest("hex")).toBe(
+      "0de994f14c9bc147c672e10c82efce801cf39eda9c52085e6d45938350cf1f77",
+    );
+
     const s = source();
-    const v29 = execFileSync("git", ["show", V29], { cwd: REPO, encoding: "utf8" });
-    const START = 'import { createClient } from "https://esm.sh/@supabase/supabase-js@2";';
-    const END = "      rowsCleared += ids.length;\n    }\n  }\n";
-    const region = (t: string) => t.slice(t.indexOf(START), t.indexOf(END) + END.length);
+    const start = 'import { createClient } from "https://esm.sh/@supabase/supabase-js@2";';
+    const end = "      rowsCleared += ids.length;\n    }\n  }\n";
+    expect(s.startsWith(start)).toBe(true);
+    expect(s.split(start)).toHaveLength(2);
+    const sections = s.split(end);
+    expect(sections).toHaveLength(2);
+    let region = sections[0] + end;
     // Permitted, and only these: the helper import, the invocation-clock capture (explicitly allowed
     // as "a timestamp capture"), and the comment marking the retention anchor as separate.
     const PERMITTED = [
@@ -1252,14 +1250,13 @@ describe("handler wiring", () => {
       "  // Retention cutoff anchor — deliberately SEPARATE from the invocation clock and left exactly\n" +
         "  // where it was, so the conversation-recording pass below is unchanged.\n",
     ];
-    let stripped = region(s);
-    for (const ins of PERMITTED) {
-      expect(stripped).toContain(ins);
-      stripped = stripped.replace(ins, "");
+    for (const insertion of PERMITTED) {
+      const parts = region.split(insertion);
+      expect(parts).toHaveLength(2);
+      region = parts.join("");
     }
-    expect(stripped).toBe(region(v29));
-  },
-  );
+    expect(region).toBe(fixture);
+  });
 
   it("runVoicemailPhases never rejects, even when every dependency throws", async () => {
     const throwing = new Proxy(

@@ -1,3 +1,57 @@
+# Foundation and SEC-01 source publication · December 6, 2026 Pacific
+
+Chris Garness approved publication of the reviewed 15-file reconciliation to `integration/foundation-sec01-reconciliation-20261206` and one draft PR to `main`. The starting commit is `1c22469780463d9940fdeb667fa38bb98aa9ae59`, tree `a7411d846d1f41ea6482cb3f1f919d967121d958`. Codex owns publication and CI observation. AgentFlow remains NOT READY and the feature freeze continues.
+
+1. Compare the base, source tree and native evidence. Verify both Vercel projects and their live aliases, the Supabase Git integration controls, branch state, migration ledger and complete live retirement handler using management reads.
+2. Include the exact branch exclusion in `vercel.json` before the first push. Correct the historical SEC-01 note and identify the portable monitoring receipt. Preserve every reviewed implementation and test byte. Compare the 14 reviewed paths plus `vercel.json` to `main`.
+3. Publish only the named ref and open a draft PR. Observe its normal isolated jobs, retain exact head and integration-tree identities, and record outcomes and post-publication live readbacks in the PR and publication receipt. The earlier native rehearsal is independent evidence. Durable CI coverage belongs to FND-02. Merge and production changes require separate approval.
+
+---
+
+# SECURITY · SEC-01 production retirement · December 6, 2026 UTC
+
+Chris Garness approved one deployment of the reviewed singleton to project `jncvvsvckxhqgqvkppmj`, function `create-organization`, ID `262d4d91-c1ed-4301-87b7-d10d5fa60039`. He accepted possible loss of standalone provisioning for unknown callers. Stop for a known required caller, unexpected drift or ambiguous verification. Codex is release operator. Feature work stays paused and foundation readiness remains open.
+
+1. Verify current main, worktree, caller and incident evidence. Preserve the hosted preimage and complete metadata. Match the exact approved array `7e0d8c6529a72adefda68550e6437a7e5a7a88eadd83ea3d1ebbc5168974acf5` and handler `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e` before submission.
+2. Submit the verified array once with entrypoint `functions/create-organization/index.ts`, `verify_jwt=false` and import-map field omitted. Verify the complete active source, identity, settings and provider digest through management reads before one bodyless OPTIONS and one bodyless GET. Use the canonical URL without credentials, query, redirects or retries.
+3. Observe aggregated function and onboarding traffic for 30 minutes and read relevant advisors. Record actual coverage, impacts, source/live divergence and recovery that keeps provisioning closed. If verification is ambiguous determine the active version by readback and record the outstanding gate.
+
+Local records for this release are this plan, `AGENT_RULES.md`, `WORK_LOG.md` and `docs/plans/foundation-stabilization/{release-plan,findings,verification-matrix,checkpoint}.md`. Preserve prior receipts and source. Publication, further deployments and data or settings changes require separate authority.
+
+**Release result.** Production activated v79 at 17:13:57.415 UTC. The full source and settings matched the approved retirement, both bodyless smokes passed, and a management read after the observation window still returned the approved singleton. GitHub main was rechecked at 17:41 UTC and still held the preimage. Resume from the [production checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+---
+
+# SECURITY · SEC-01 standalone provisioning retirement · December 6, 2026 UTC
+
+Chris authorized local implementation and native rehearsal of the one-file retirement candidate, with FND-00/FND-01 retained at `57b965ebbad7b74189f8a624f5681955482b5899`. Remote main is `3a53e40bcee557063c2b822e61cd986404921855`. Codex owns local integration. The program remains NOT READY and feature implementation stays paused.
+
+**Exact files** — this plan first, `supabase/functions/create-organization/index.ts`, `scripts/tests/security/create-organization-retirement.ts`, `docs/plans/foundation-stabilization/release-plan.md`, `docs/plans/foundation-stabilization/findings.md`, `docs/plans/foundation-stabilization/verification-matrix.md`, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`.
+
+**Implementation and acceptance** — use the approved singleton source digest; preserve OPTIONS status/body/CORS and return 410 for other handler methods. Exercise the actual native handler including HEAD, varied synthetic authorities, malformed inputs, concurrent retries and operation-level side-effect observations. Use disposable synthetic state, credential isolation and outbound fences. Check complete live metadata via management reads and continue bounded caller tracing. Run root and app TypeScript, native checks and relevant canonical-onboarding tests; retain exact receipts, failures and evidence limits. Document FND-01 runner bootstrap and keep FND-01c open.
+
+**Release boundary** — the business decision on unknown callers, exact deployment authorization, and operator readbacks are outstanding. Preserve verify_jwt, canonical signup, schema and existing service settings. Recovery must keep the standalone privileged operation closed. The release packet, local incremental patch and verification receipts are the handoff.
+
+---
+
+# Foundation stabilization · December 6, 2026
+
+**Status** — NOT READY. Chris Garness retains release authority. Codex owns integration. Automations expansion and new features are paused until Chris accepts F1–F13. Preserve existing enrollment, delivery, sending windows, single-leg browser calling and canonical telemetry.
+
+**Baseline** — Start from main `3a53e40bcee557063c2b822e61cd986404921855`, tree `eee1d4a279f409dfdd12f69c1b9f6bc3bddcbf62`. The latest work-log entry records the PR #556 integration. Its release authority was specific to that task.
+
+**Approved local batch** — Chris's December 6 reply authorizes FND-00, FND-01 and SEC-01 caller review and containment planning. First write this plan, then record the baseline, findings, verification matrix and checkpoint under `docs/plans/foundation-stabilization/`, and prepend the work log. Test changes are confined to `vitest.config.ts`, `src/test/setup.ts`, `src/lib/__tests__/recordingRetentionVoicemail.test.ts` and `src/lib/__tests__/fixtures/recording-retention-pre-voicemail.txt`. Preserve the lockfile and production code. Additional test paths require a specific scope expansion.
+
+**Verification** — Select Node 22.16.0, install locked packages, capture one local baseline, make all eight blocked suites run with controlled synthetic transport, and pin the historical retention region with provenance. Record both TypeScript commands, whole-repo lint, nine focused files, full Vitest with runtime-error reporting and production build. Compare diagnostic identities, assertion names, pending cases and unhandled errors. Keep prior failures visible.
+
+**Security and release** — Trace real provisioning callers now and prepare the SEC-01 authorization or retirement decision, native verification plan and exact release/containment packet. Preserve the approved live signup restriction, effective tenant boundaries and full resume-worker bundle. Preview isolation and promotion controls require readback before branch publication. This batch ends locally. Native backend setup and all remote actions remain separately scoped.
+
+**Subsequent packages** — Reconcile invitation paths and Training Storage in separate security reviews. Wire trustworthy app/tooling/native CI, then repair diagnostics by domain, with dedicated Training save/draft and dialer cancellation/ownership tests. Prove clean replay, populated upgrade and fenced restore with separate Storage recovery. Run the critical product matrix and synthetic workday. Verify performance, dependencies, operations, enforcement, immutable release artifacts and live behavior. Retain the Reports p95 budgets for specified readers (2 s) and journey (4 s). Set additional budgets and business recovery targets with Chris after measurement. An independent review and Chris's explicit acceptance close the program.
+
+[Resume from the checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+---
+
 # Released automation stack — approved source integration
 
 ## December 5, 2026: integration scope and decision
