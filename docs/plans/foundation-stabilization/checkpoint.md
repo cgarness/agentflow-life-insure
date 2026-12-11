@@ -1,3 +1,39 @@
+# SEC-02b production closeout · December 11, 2026 Pacific
+
+**Verified live. Source reconciliation awaits approval. AgentFlow remains NOT READY and the feature freeze continues.** This checkpoint supersedes the earlier local planning notes below.
+
+Chris Garness accepted the risk to unknown direct callers, then approved one deployment of accept-invite, the two non-writing checks, advisor reads and 30 minutes of observation. Production activated v69 at 12:42:52 p.m. Pacific. The preflight and generic 410 checks passed. Only the two probes matched through 1:12:52 p.m. The full source and settings still matched after delayed log review. [Evidence and limitations](verification-matrix.md#sec-02b-production-verification)
+
+## Resume here
+
+1. Obtain separate authorization for source publication. GitHub main remained at [4067d620](https://github.com/cgarness/agentflow-life-insure/commit/4067d6206c305646710374fa8259fa233ae03781) with the old writer. Use the reviewed candidate `524649ab` plus these local records. Review the exact branch, workflow triggers, automatic deployments, settings and preview isolation before publishing. Keep merge and promotion decisions separate.
+2. Preserve the 2,718-byte refusal, JWT verification and website signup. Never redeploy the v68 writer. Read back any uncertain state before further action. Additional deployment, new signup tests or account intervention require separate approval.
+3. Scope the [open signup findings](findings.md) separately. A failed release can consume an invitation without creating an account. A mail refusal can strand an unconfirmed user behind a sent-message screen. Trusted profile creation, issuer restrictions, token access and claim ownership still need work. Keep FND-01c, FND-02, the database branch failure and other foundation gates open.
+
+---
+
+# Foundation checkpoint · December 11, 2026 Pacific
+
+**SEC-02b verified locally. Production v68 remains open. AgentFlow is NOT READY. The feature freeze continues.** This section supersedes older next-action notes. Chris approved the eight-file local repair and tests only. No branch publication, PR, deployment, settings write, migration, live invocation or actual communication in this batch.
+
+## Previous merge closed
+
+[PR #558](https://github.com/cgarness/agentflow-life-insure/pull/558) merged on December 10 at 22:37:30 PST. Main `4067d6206c305646710374fa8259fa233ae03781` shares tree `c38d3c64bd3c954257f7d3f8a0c6e6a65469c9f2` with the tested head `7b6e1dcf6a0a79d582b40c27ce79025e4197f3b2`. Its seven PR jobs passed. Both Vercel builds staged under temporary controls. Both switches were restored. All four aliases stayed on the prior deployments. There was no promotion or Supabase write. The verified merge receipt SHA-256 is `5eb39d6fe27483fd65ae6307f086466c3dd7aac9145f25861cfc7c98ece9b66e`.
+
+## Current candidate
+
+The separate legacy acceptance action receives a generic 410 before secret access, client construction or token resolution. The candidate contains only the invitation read. Existing web links use the independent RPC, signup page and create-user. Preserve that route, the separate agency-group flow, the direct registration shutdown, the SEC-01 refusal and SEC-02a non-invite guard.
+
+The [verification matrix](verification-matrix.md#sec-02b-local-verification) separates actual callback tests from future hosted proof. The live v68 provider digest is `bbb80ce1f8b5a92ce65b0fda4bc6b68c5df5b5a2a749aded28be3935922fe17b`. Preserve JWT verification and no deployed import map. No change to create-user or its two differing mail modules.
+
+## Resume here
+
+1. Confirm whether external clients still use the old action or obtain Chris's explicit acceptance that a release may interrupt them. Keep the tested web invitation path available. The current approval covers local work only.
+2. Define a separate native rehearsal with isolated Auth and PostgreSQL, a real Edge worker, fake providers, stopped schedules and denied external egress. Exercise two agencies, concurrent refusals, account and invitation state, notifications and provider queues. Prove legitimate invited confirmation and login. Do not restore the old writer during recovery.
+3. Obtain separate GitHub and production decisions. Recheck exact source, imports, settings, caller impact, readbacks and recovery before any release. The [findings](findings.md) for trusted creation, issuer permissions, token visibility and recovery in create-user remain open. Keep FND-01c, FND-02, the Supabase branch failure and remaining gates open.
+
+---
+
 # SEC-02a local checkpoint · December 10, 2026 Pacific
 
 **NOT READY. The feature freeze continues.** Chris approved the ten-path local package. Codex prepared it on `local/sec-02a-invitation-only` from the exact PR #557 merge below. This checkpoint supersedes the next-action notes in the historical records. The prior local PR #557 closeout is preserved once in the plan, checkpoint and work log. Closeout patch SHA-256 `87794771b874bdaeb36c86b183c2049f9f487479ef3083f27807665d8d4490fb`.

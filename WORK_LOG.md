@@ -1,3 +1,27 @@
+## December 11, 2026 Pacific — SECURITY · SEC-02b verified in production
+
+Chris accepted the risk to unknown direct clients and approved one targeted deployment, two non-writing checks, advisor reads and a 30-minute observation. At 12:42:52 p.m. Pacific Supabase activated `accept-invite` v69 from local commit `524649ab`. The verified 2,718-byte handler preserves JWT verification, OPTIONS and lookup. Direct acceptance returns a generic non-cacheable 410. The earlier isolated rehearsal passed 162 refusal checks and two-agency signup, email confirmation and login on both stacks.
+
+Both authorized production checks passed. Only the matching v69 OPTIONS and POST appeared in the 30-minute window. The [verification matrix](docs/plans/foundation-stabilization/verification-matrix.md#sec-02b-production-verification) records delayed logs and the final matching source. Live signup and delivery remain unverified. Advisor counts, 84 adjacent functions and the 416 migration records were unchanged. The root typecheck passed and application TypeScript retained 73 diagnostics in 45 files.
+
+Local records touched `implementation_plan.md`, `AGENT_RULES.md`, `docs/plans/foundation-stabilization/findings.md`, `docs/plans/foundation-stabilization/verification-matrix.md`, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`. No GitHub write, Vercel change, migration, settings change, real signup or message. The tested function source and tests were unchanged locally.
+
+[Next](docs/plans/foundation-stabilization/checkpoint.md) is separately approved source reconciliation. Main still contains the unsafe writer. Keep it out of releases and recovery. The isolated rollback and mail failure findings remain open. AgentFlow remains NOT READY and the freeze continues.
+
+---
+
+## December 11, 2026 Pacific — SECURITY · SEC-02b legacy acceptance repair verified locally
+
+Chris approved an eight-file local repair and isolated tests. Production accept-invite v68 remains unchanged. The candidate removes its confirmed-account creation and invitation update. The existing POST acceptance action now returns 410 before secret or service access. Keep OPTIONS, the read-only lookup, website invitation link, signup RPC, canonical signup and agency-group acceptance separate. Lookup JSON is now non-cacheable, only string body tokens are used for lookup and unhandled errors use a generic message.
+
+The local files are `implementation_plan.md`, `supabase/functions/accept-invite/index.ts`, `scripts/tests/security/accept-invite-retirement.ts`, `AGENT_RULES.md`, `docs/plans/foundation-stabilization/findings.md`, `docs/plans/foundation-stabilization/verification-matrix.md`, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`. No migration, deployment, GitHub change, production mutation, live endpoint test or real message.
+
+[Verification](docs/plans/foundation-stabilization/verification-matrix.md#sec-02b-local-verification) covers 56 handler cases, 12 detected negative controls, 31 canonical signup cases, 62 email tests and 74 focused UI tests on each tree. Root TypeScript passed. Both builds produced 58 identical files. Application TypeScript still has 73 diagnostics across 45 files. Lint retained 10 errors and 147 warnings.
+
+The [checkpoint](docs/plans/foundation-stabilization/checkpoint.md) closes the separately approved December 10 [#558 merge](https://github.com/cgarness/agentflow-life-insure/pull/558) at `4067d620`. Its builds stayed staged. Next resolve external caller impact and plan isolated native proof before any release. AgentFlow remains **NOT READY**. The feature freeze continues.
+
+---
+
 ## December 10, 2026 Pacific — SECURITY · SEC-02a invitation-only guard verified locally
 
 Chris approved local source reconciliation against PR #557 merge `5dd7d2c0386ef58b8f992383e60ac502582605ad`. Codex restored the live create-user v79 non-invite 403 after credential validation and token classification. The old self-service code remains unreachable. Invitation processing, JWT verification, shared mail code, the frontend and the lockfile are unchanged.

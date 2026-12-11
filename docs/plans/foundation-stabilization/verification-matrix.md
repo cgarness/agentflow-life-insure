@@ -1,5 +1,54 @@
 # Foundation verification matrix
 
+## SEC-02b production verification
+
+**December 11, 2026, Pacific.** Chris accepted possible interruption to external clients of direct invitation acceptance, then approved one Supabase deployment, two non-writing requests, advisor reads and a 30-minute observation. Website invitation lookup and signup remain separate. No GitHub publication, merge, frontend promotion, migration, customer invitation or real communication.
+
+| Check | Result and limits |
+| --- | --- |
+| Source | Main `4067d6206c305646710374fa8259fa233ae03781` and production v68 matched before release. Local commit `524649abcd8819d007ac9f23366055c3de312378`, blob `fccac6824299ebc0f04dddd0b17fe1a52d45fa1a`, supplied the only uploaded file. The 2,718-byte source SHA-256 is `e1c9a296884458f7472f5462adc02d8c5187f52f93ea0b7b373d98daac94c86d`. |
+| Upload | The payload utility verified the 2,918-byte files array with SHA-256 `f61b9fe504cd3c2fbd19c6a45b8aac7cf37531a42a997ce662923483a7878f9d`. It was parsed directly. Entrypoint `functions/accept-invite/index.ts`, JWT verification enabled, no import map. The hosted SDK import uses major version 2. Local checks used 2.98.0. |
+| Activation | Supabase activated v69 at 20:42:52.492 UTC on the existing function ID `fab1e39d-c20a-4ec6-996d-c8c5edab7bef`. Provider bundle SHA-256 `8d2b9ce37f8915a092f1ae677429dee8554c8df6c8f1ba75cbbb3ae9838e4607`. Deployment, complete source and list reads agreed. The first literal path comparison flagged a file URI versus an absolute path. Removing only the URI scheme produced identical full paths. The returned filename was relative to functions/. |
+| Hosted requests | Bodyless OPTIONS returned 200 and `ok`. A POST with the public anonymous JWT and only `{"action":"accept"}` returned 410, the exact generic instruction to open the original link and Cache-Control no-store. Both CORS checks passed. No invitation token, password, identity, redirects or retries. No live lookup, signup, delivery or authenticated user test. |
+| Isolation | The native receipt SHA-256 is `4d2eb2e151f28f136292290df08871cd8c75adbcfacfe68aa705e6849e8e6366`. The repository and locally copied create-user v79 stacks each returned 81 expected 410s. Each had 23 unchanged table fingerprints during refusal windows. The two stacks each confirmed and signed in an Agent and Team Leader in separate synthetic agencies. No external delivery. |
+| Concurrency and recovery | One winner and one 409 per two simultaneous claims. A revocation before claim blocked creation. An already rotated token failed. Injected release and mail failures exposed separate [recovery gaps](findings.md). These experiments do not prove the behavior of all live grants or post-lookup changes to invitation authority. |
+| Observation | 20:42:52.492–21:12:52.492 UTC. The first complete read counted 1,445 gateway records. Two delayed reads agreed on 1,447. Both additional records were unrelated to the monitored routes. The 114 function-edge records included only two target matches, v69 OPTIONS 200 and POST 410 within the two request intervals. Of 12 Auth records, none matched the selected signup or invite events. The three sources can overlap. No organic signup or real delivery was verified. |
+| Closeout | At 21:14:02 UTC the entire v69 singleton still matched. Only accept-invite changed among 85 functions. The two adjacent refusal bundles matched byte for byte. The 416-entry migration ledger was unchanged through `20261206033345`. Security, performance and health retained 6, 7 and 0 advisor groups respectively, with identical names, levels and counts. The existing main branch MIGRATIONS_FAILED record remains open. |
+| Checks | Root TypeScript passed. Application TypeScript reproduced 73 diagnostics in 45 files. Its log was byte-identical to the candidate. The release changed only the hosted handler and local documentation. |
+
+The earlier local verification below records the state before native and production work.
+
+## SEC-02b local verification
+
+**December 11, 2026 Pacific.** Base [PR #558 merge](https://github.com/cgarness/agentflow-life-insure/commit/4067d6206c305646710374fa8259fa233ae03781). The candidate only changes the legacy Edge handler at runtime. It has not been deployed.
+
+| Check | Result and limits |
+| --- | --- |
+| Source | Deployed v68 and main matched byte for byte, 4,435 bytes, SHA-256 `1437b13d558b49ef7401a700462e570ae8f767a0cac3b05999977d6050734f1c`. JWT verification on, no import map. The 2,718-byte local index has SHA-256 `e1c9a296884458f7472f5462adc02d8c5187f52f93ea0b7b373d98daac94c86d`. The production gateway was not invoked. |
+| Legitimate path | Main and the serving revisions `6a6a4ea1` and `d47ecc8e` use the website invitation page, RPC and create-user. The 84 other deployed slugs and versions match the December 10 review of 504 bundled files. That prior scan found three website link builders and no direct legacy API call. No literal accept-invite match in 15 active cron jobs or 964 public/private routines. Zero unexpired Pending invitations at the 11:15 a.m. snapshot. No identity or invitation token was retrieved. |
+| Traffic | Seven daily aggregate windows through December 11 at 11:10 a.m. Pacific contained 360,919 gateway and 38,003 function-edge records. No match on function ID or accept-invite path. Streams can overlap. Retention limits, dynamically assembled requests and rare external clients remain unknown. No successful onboarding was established. |
+| Handler | 56/56 cases passed using two synthetic agencies. One preflight 200. All 32 legacy requests returned the same no-store 410, including 16 concurrent requests, replay, revoked, expired, used, rotated, replacement and forged-claim cases. No environment reads or fetch attempts in this phase. No profile, invitation, provider or notification writer remains in the handler. |
+| Read path | Six missing or invalid token requests returned 400 before service access. Sixteen verified SDK GETs gave eleven 200 and five 404 outcomes including a simulated service rejection. The old token failed and its replacement resolved. One configuration exception returned a sanitized 500 without transport. All JSON is non-cacheable. Only string body tokens are considered. Query tokens still take precedence. Query-only action text remains lookup-only. HEAD was checked on the callback before HTTP framing. |
+| Failure controls | The unmodified candidate passed in the disposable runner. Twelve controls exited 1 for their expected reasons. These cover the v68 handler, attempted update, caught transport, early secret access, lost refusal, wrong status, shared caching, reflected token, missing Pending or expiry checks, extra response fields and raw exception leakage. No tracked source was mutated for these controls. |
+| Onboarding | The separate SEC-02a Deno harness passed 31/31. The offline system email and template suites passed 62/62. The five focused Vitest files passed 74/74 on each tree, including the 13 invite modal tests. No real accounts, mail or provider calls. |
+| Tooling and debt | Deno check, lint and test formatting passed. Root TypeScript exited 0. Application TypeScript exited 2 with 73 unchanged diagnostics in 45 files and identical output SHA-256 `3ebfe6dbe21f2dceb218bb94826abd0bcf64e3048cdd3a3d9a1bbb0677b48580`. Lint exited 1 with the same 10 errors and 147 warnings after normalizing checkout paths. Both builds exited 0 and all 58 generated files matched. No full Vitest or hosted CI run for this package. |
+
+### Reproducing SEC-02b
+
+Use the [SEC-02a setup](#reproducing-the-local-signup-check) with Node 22.16.0, npm 10.9.2, Deno 2.5.6, the local SDK bundle, synthetic values, isolated cache and process-level network denial. Start this test in a fresh process. Both handler imports and test imports must resolve to the same local HTTP dispatcher. The map is test infrastructure only. Never deploy it.
+
+```bash
+entry=supabase/functions/accept-invite/index.ts
+testfile=scripts/tests/security/accept-invite-retirement.ts
+flags=(--no-remote --no-config --no-lock --node-modules-dir=manual --import-map="$MAP")
+deno check "${flags[@]}" "$entry" "$testfile"
+deno lint --no-config "$entry" "$testfile"
+deno fmt --no-config --line-width=110 --check "$testfile"
+deno run --no-prompt --cached-only "${flags[@]}" --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY "$testfile"
+```
+
+The SDK used intercepted in-memory transport. This proves handler-level refusal and request shape. It does not exercise a live Edge worker, Auth, PostgreSQL, RLS, delivery or database concurrency. Before release, require isolated before-and-after state checks for two agencies, legitimate confirmation and login, and zero writes on legacy refusal. The [findings register](findings.md) keeps issuer controls, token visibility, metadata trust and canonical claim recovery open.
+
 ## SEC-02a local verification
 
 **December 10, 2026 Pacific.** The reviewed base is PR #557 merge `5dd7d2c0386ef58b8f992383e60ac502582605ad`. This package changes only the invitation-only guard at runtime. Deployment, database authorization and delivery are separate gates.
