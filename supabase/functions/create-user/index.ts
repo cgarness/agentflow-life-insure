@@ -12,34 +12,23 @@
 //   hundreds of RLS policies. Accepting a body-supplied role/org was a
 //   cross-tenant account-takeover primitive.
 //
-//   Two modes, both server-derived:
+//   Invitation-only. After credential validation, reject non-invite signup
+//   before any Auth, provisioning, database or mail request (SEC-02a).
 //
-//   1. INVITE  (signup_source === 'invite' or an invite_token is present)
+//   INVITE (signup_source === 'invite' or a non-empty trimmed token)
 //      Authority comes exclusively from the `invitations` row looked up by
 //      token with the service-role client. The invitation must be Pending,
 //      unexpired, and its email must equal the signup email after
 //      lower(trim()) normalization — exact equality, never `ilike` (an `ilike`
 //      match treats `%` / `_` in the address as wildcards). The invitation is
 //      claimed ATOMICALLY (UPDATE ... WHERE status='Pending' RETURNING id)
-//      BEFORE the account exists, so it is single-use even under a race; the
-//      claim is released back to Pending if account creation then fails.
+//      BEFORE the account exists. This checks status only. Expiry and row
+//      changes after lookup and failed compensation need separate hardening.
 //      Only first_name/last_name may prefer the body value — names carry no
 //      authority.
 //
-//   2. SELF-SERVE (no invite token)
-//      Body org/role fields are ignored outright. The user is created FIRST
-//      with no organization_id and no role (handle_new_user defaults to
-//      role 'Agent', organization_id NULL), then the organization is minted
-//      server-side, then the profile is patched to that org as 'Admin'.
-//      This ordering is deliberate: the compensating action on failure is
-//      deleting a brand-new auth user, which has no external side effects.
-//      The reverse order (org first, as the old frontend did) left a fully
-//      provisioned orphan organization — Twilio subaccount included — behind
-//      every failed signup, and every retry minted another.
-//
-//   Failures after the account exists are compensated (invitation released, or
-//   auth user deleted) so a partial signup never leaves an orphan. Confirmation
-//   email failure remains non-fatal: the account stands and email_sent is false.
+//   Keep the historical self-service branch unreachable, including on recovery.
+//   Confirmation delivery can fail after creation. Check email_sent separately.
 // =============================================================================
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -128,6 +117,16 @@ serve(async (req: Request) => {
     const bodyLastName = trimmedString(last_name);
 
     let createdUserId: string;
+
+    if (!isInviteSignup) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: "Self-service signup is temporarily disabled. Please use a valid invitation link.",
+        }),
+        { status: 403, headers }
+      );
+    }
 
     if (isInviteSignup) {
       // ---------------------------------------------------------------------
@@ -256,7 +255,7 @@ serve(async (req: Request) => {
       createdUserId = created.user.id;
     } else {
       // ---------------------------------------------------------------------
-      // SELF-SERVE MODE — user first, then a server-minted organization.
+      // Disabled self-service path. The invitation-only guard above must stay.
       // Body-supplied organization_id / role / upline_id / licensed_states /
       // commission_level are ignored entirely.
       // ---------------------------------------------------------------------

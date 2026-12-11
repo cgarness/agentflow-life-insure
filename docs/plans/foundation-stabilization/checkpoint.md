@@ -1,3 +1,44 @@
+# SEC-02a local checkpoint · December 10, 2026 Pacific
+
+**NOT READY. The feature freeze continues.** Chris approved the ten-path local package. Codex prepared it on `local/sec-02a-invitation-only` from the exact PR #557 merge below. This checkpoint supersedes the next-action notes in the historical records. The prior local PR #557 closeout is preserved once in the plan, checkpoint and work log. Closeout patch SHA-256 `87794771b874bdaeb36c86b183c2049f9f487479ef3083f27807665d8d4490fb`.
+
+**Separate production containment.** At 20:44 PST on December 10, Chris's earlier approval covered one Supabase Auth setting. The saved value of Allow new users to sign up was OFF after reload. Existing email login and confirmation remained enabled. No live invitation or delivery test ran. Receipt SHA-256 `715c689f1d7b52eeb3a380e9c90ce04a598e888b15bf0846e207181e67f80071`. Keep public signup off. The [open findings](findings.md) explain why the privileged routes and profile trigger still need work.
+
+**Source and tests.** The 21:27 PST management read of create-user v79 matched the four-file inventory. Index SHA-256 `fd99c905522a1e99fbca3e565d95098978d6eeefe834313a9492d7dfa3d3104c`. Local candidate index SHA-256 `0d57dda3afac55dafec98094bfa49f000e009670e1f46113830e8c3acb771089`. The normalized entrypoint logic matches. A raw Edge deployment is out of scope. The two email modules differ, so require full bundle and recovery review before considering one.
+
+The [verification matrix](verification-matrix.md#sec-02a-local-verification) records 31 Deno scenarios on each source, eight failure controls, 61 browser tests on each tree, identical app and lint diagnostics and 58 identical build files. Root TypeScript passed. Application TypeScript still exits 2 and lint exits 1. This package has no remote CI, PR, deployment, migration, new production setting, live endpoint invocation or provider traffic.
+
+**Resume here.** Chris may authorize a dedicated D6 source publication after pre-push checks. Recheck the exact main tree and candidate, read deployment settings and ensure preview isolation before publishing. A branch exclusion for an earlier integration does not cover a new name. Do not deploy an Edge function to resolve source drift. Next isolate SEC-02b legacy acceptance, external caller impact, token and issuer privileges, trusted grants and claim recovery. Preserve the separate SEC-01 refusal. FND-02, FND-01c and all remaining foundation gates stay open.
+
+---
+
+# Foundation checkpoint · December 10, 2026 Pacific
+
+**PR #557 merged. AgentFlow remains NOT READY. The feature freeze continues.** This entry supersedes the publication and integration steps in the historical checkpoints below. Chris Garness approved the controlled merge, temporary Vercel settings, limited recovery and closeout. [GitHub receipt](https://github.com/cgarness/agentflow-life-insure/pull/557#issuecomment-7609755529)
+
+## Verified integration and checks
+
+At 20:21:12 PST on December 10 (04:21:12 UTC on December 11), GitHub merged [`5dd7d2c0386ef58b8f992383e60ac502582605ad`](https://github.com/cgarness/agentflow-life-insure/commit/5dd7d2c0386ef58b8f992383e60ac502582605ad). The parents in order were `3a53e40bcee557063c2b822e61cd986404921855` and `18463173bfeea13f2ee2fd181dc3025a6a8b2ecd`. The 15-file candidate, tested integration commit `a25483212f7f9d73da0b137e48ac5b533d06ee6d` and actual merge share tree `8f8ce860867f20639a46463103efddd5cc60f5de`.
+
+All 12 pull request Actions jobs in seven workflows passed on attempt one. Supabase Preview was skipped. The [Reports run](https://github.com/cgarness/agentflow-life-insure/actions/runs/47856577907) produced artifact `16077054101`, SHA-256 `22256de8873274fa28e41479e9cb3e695ab2b95fd47c4d12cf14d53b74b98c29`. All 535 Vitest files passed with 7,771 passing cases, 38 unchanged pending cases, zero failures and zero reported unhandled errors. Root `npx tsc --noEmit` exited 0. The application check exited 2 with the same 73 diagnostics in 45 files and byte-identical output. The 56-request retirement rehearsal remains local evidence. No Actions workflow ran on the resulting merge SHA. Both Vercel statuses succeeded.
+
+## Production controls and readbacks
+
+Both Vercel projects tracked `main` with Auto-assign Custom Production Domains initially ON. On December 11 UTC, dashboard reads confirmed both OFF at 04:20:53. Both merge-created builds were READY and staged by 04:21:55. With no pending production builds or active rollouts, Codex restored both settings to ON and verified them at 04:22:21. The 04:22:24 readback confirmed the same serving assignments and alias update times.
+
+| Project | Staged build for the merge | Existing deployment still serving | Aliases |
+| --- | --- | --- | --- |
+| `agentflow` | `dpl_GHFxZwrznnqicWrMLXK2TboCoypU` | `dpl_FcHrhnPabhLCjmCevgSD5aLYuEi3` | `www.fflagent.com`, `fflagent.com`, `agentflow-eta.vercel.app` |
+| `agentflow-life-insure` | `dpl_DDQ1hUZ88WZLTckSd4woWgibXUb9` | `dpl_AZJBP5RyxqPhDo28ua7u4hLvP2JF` | `agentflow-life-insure.vercel.app` |
+
+Supabase Deploy to production and Automatic branching remained OFF. Management reads confirmed ACTIVE `create-organization` v79, identical to the merged 466-byte file with SHA-256 `9399323a815a1cfc9d8f1a7e7de41db727f88a8fa2c1069a6aa04de860e62b3e`, `verify_jwt=false` and no import map. The 85 active Edge functions and all 416 migration entries through `20261206033345` were unchanged. The default branch still reports `MIGRATIONS_FAILED`. No alias recovery, promotion, manual deployment, production endpoint request or Supabase mutation took place.
+
+## Resume here
+
+Keep the standalone refusal in place during recovery. Scope SEC-02 to reconcile the invitation-only `create-user` guard, then separately review legacy invitation acceptance. FND-02 owns durable application and native CI checks. Keep FND-01c, the pending test dispositions, existing type and lint debt, unmatched Edge names, dialer and Training reviews, migration replay, recovery and product proof open. Chris retains release and feature-unlock authority. These three local documentation additions are outside the merged tree.
+
+---
+
 # SEC-01 production checkpoint · December 6, 2026 UTC
 
 **Source publication · December 6, 2026 Pacific.** Chris authorized the named `integration/foundation-sec01-reconciliation-20261206` branch, its exact Vercel exclusion and a draft PR against `main` from the verified release-record commit `1c22469780463d9940fdeb667fa38bb98aa9ae59`. After publication, record the resulting Git identities, CI conclusions and management readbacks against the draft PR. The integration decision remains with Chris. FND-02 owns durable CI coverage for the native retirement test.

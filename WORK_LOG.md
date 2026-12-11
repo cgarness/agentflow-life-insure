@@ -1,3 +1,29 @@
+## December 10, 2026 Pacific — SECURITY · SEC-02a invitation-only guard verified locally
+
+Chris approved local source reconciliation against PR #557 merge `5dd7d2c0386ef58b8f992383e60ac502582605ad`. Codex restored the live create-user v79 non-invite 403 after credential validation and token classification. The old self-service code remains unreachable. Invitation processing, JWT verification, shared mail code, the frontend and the lockfile are unchanged.
+
+Earlier, under separate approval, Supabase public signup was disabled and verified after reload at 20:44 PST. Existing email sign-in and confirmation remained enabled. This local package made no deployment, migration, production change or provider call. No publication, PR or merge.
+
+The ten paths are `implementation_plan.md`, `supabase/functions/create-user/index.ts`, `scripts/tests/security/create-user-invitation-only.ts`, `scripts/tests/security/support/create-user-http.ts`, `scripts/tests/security/support/create-user-mail.ts`, `AGENT_RULES.md`, `docs/plans/foundation-stabilization/findings.md`, `docs/plans/foundation-stabilization/verification-matrix.md`, `docs/plans/foundation-stabilization/checkpoint.md` and `WORK_LOG.md`. The three-file PR #557 closeout is retained once.
+
+[Verification](docs/plans/foundation-stabilization/verification-matrix.md#sec-02a-local-verification) covers 31/31 handler cases locally and on a local copy of v79, eight detected mutations, Deno check and lint, 61/61 focused browser tests per tree, root TypeScript exit 0 and 58 byte-identical build outputs. Application TypeScript retained 73 diagnostics in 45 files. Lint retained 10 errors and 147 warnings. No new diagnostics.
+
+[Next](docs/plans/foundation-stabilization/checkpoint.md) is a dedicated source review and separately approved publication. Keep public registration off. Legacy acceptance, invitation token visibility and issuance, database metadata trust, recovery and real confirmation delivery remain open. AgentFlow remains **NOT READY**. The feature freeze continues.
+
+---
+
+## December 10, 2026 Pacific — SECURITY / DOCS · PR #557 merged, existing frontends retained
+
+Chris Garness separately approved merging the verified 15-file FND-00/FND-01 and SEC-01 reconciliation. At 20:21:12 PST GitHub merged [PR #557](https://github.com/cgarness/agentflow-life-insure/pull/557) at `5dd7d2c0386ef58b8f992383e60ac502582605ad`. Its tree matches the tested candidate. The repository’s `create-organization` handler now matches the live v79 refusal byte for byte. [Merge receipt](https://github.com/cgarness/agentflow-life-insure/pull/557#issuecomment-7609755529)
+
+Both automatic Vercel builds finished READY and staged while automatic production domain assignment was OFF. Codex restored both settings to ON and verified all four aliases still served their previous deployments. Supabase Git production deployment and automatic branching remained OFF. The 85 active Edge functions and 416 migration entries were unchanged. No promotion, recovery, manual deployment, migration, production probe or Supabase mutation occurred.
+
+All 12 PR Actions jobs passed on their first attempt. All 535 Vitest files passed with 7,771 passing cases, 38 unchanged pending cases and zero reported unhandled errors. Root TypeScript passed. Application TypeScript retained the same 73 diagnostics in 45 files. The 56-request native rehearsal remains local evidence. No Actions workflows ran on the merge SHA.
+
+Local documentation only, prepared separately in order, covers `implementation_plan.md`, [`docs/plans/foundation-stabilization/checkpoint.md`](docs/plans/foundation-stabilization/checkpoint.md) and `WORK_LOG.md`. The checkpoint lists the exact builds, serving deployments and outstanding gates. AgentFlow remains **NOT READY** and the feature freeze continues. Next scope SEC-02 and FND-02 separately.
+
+---
+
 ## December 6, 2026 Pacific — Foundation and SEC-01 source publication candidate
 
 Chris approved publication of `integration/foundation-sec01-reconciliation-20261206` and one draft PR to `main` from release-record commit `1c22469780463d9940fdeb667fa38bb98aa9ae59`, tree `a7411d846d1f41ea6482cb3f1f919d967121d958`. The 15-path diff carries forward the foundation tests, fixture, native test and production retirement handler. The new commit adds the exact branch exclusion in `vercel.json`, corrects the historical standalone-route note in `AGENT_RULES.md` and updates the plan, release record, checkpoint and this log. The published monitoring evidence is identified by ZIP member and digest in the [checkpoint](docs/plans/foundation-stabilization/checkpoint.md).

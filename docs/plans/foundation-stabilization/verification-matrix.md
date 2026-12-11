@@ -1,5 +1,45 @@
 # Foundation verification matrix
 
+## SEC-02a local verification
+
+**December 10, 2026 Pacific.** The reviewed base is PR #557 merge `5dd7d2c0386ef58b8f992383e60ac502582605ad`. This package changes only the invitation-only guard at runtime. Deployment, database authorization and delivery are separate gates.
+
+| Check | Result and limits |
+| --- | --- |
+| Direct signup containment | Separate approved dashboard save. At 20:44:31 PST the reloaded AGENTFLOW CRM production panel showed public signup OFF. Of 30 visible entries, only that switch changed. Email sign-in and confirmation stayed on, anonymous access and manual linking stayed off. All advisor checks completed with unchanged groups (6 security, 7 performance, 0 health). No live identity or message test. |
+| Current source | The management read returned ACTIVE create-user v79, `verify_jwt=true`, no import map, bundle `2dc286da9fe29ef6a107e74cf05f4167ee520313e33be9bcd1a045489e086c44`. All four source hashes matched the pre-approval inventory. The normalized entrypoint runtime syntax matched the candidate. Removing the guard restored the base's emitted JavaScript byte for byte with comments omitted. The shared email modules differ. No whole-bundle equivalence claim. |
+| Handler | 31/31 local Deno scenarios passed against the candidate. Repeating the same harness on a local copy of the four v79 files produced the same case transcript. One OPTIONS returned 200 with the existing CORS contract. Six credentialed non-invite cases returned the exact 403 JSON without downstream work. The other 24 POSTs covered 12 responses with 200, 11 with 400 and one lost claim with 409. Assertions checked the failure payloads even on HTTP 200. |
+| Authority and delivery | Two synthetic agencies, Agent and Team Leader. Explicit and token-only invitations, padded tokens, normalized email in both directions, wildcard mismatches, conflicting roles, agency, upline, states, commission and privilege fields. Checked required lookup columns, claim order, unconfirmed creation, failed-create release request, redirect, link failures and both message formats. 52 simulated SDK requests, seven simulated mail attempts, zero unexpected requests per run. No external transport. |
+| Mutation checks | All eight disposable copies exited 1 for their intended reasons. Removed refusal, caught unexpected fetch, wrong status, caller-supplied role, missing role projection, altered claim predicate, wrong redirect and incorrect delivery status. No tracked file was used as a mutation target. |
+| Native checks | Deno 2.5.6 check and lint passed for the entrypoint and three test files. Formatting passed for the three new files. The bundled SDK uses the installed declaration file. Remote modules, real providers and sockets were disabled. No hosted gateway, Auth service, database transaction, genuine confirmation link or concurrency proof in this run. |
+| Browser | Baseline and candidate each passed 61/61 cases. signupPayload 4, acceptInvitePage 15, signupPage 18, onboardingInviteFlow 24. The standard signup UI still assumes success in mocked cases. A dedicated browser review must cover the non-invite invitation-only message and avoid false success. |
+| TypeScript and lint | Root check exited 0 on both trees. Application check exited 2 on both with identical 73 diagnostics in 45 files. Output SHA-256 `3ebfe6dbe21f2dceb218bb94826abd0bcf64e3048cdd3a3d9a1bbb0677b48580`. Lint exited 1 on both. All 10 errors and 147 warnings matched after normalizing the checkout directory only. |
+| Build | Both Vite builds exited 0. SHA-256 matched for all 58 files using the same synthetic configuration. Existing bundle-size and browser data warnings remain. |
+
+### Reproducing the local signup check
+
+Use Node 22.16.0 and npm 10.9.2 in a disposable checkout. Install with `npm ci --no-audit --no-fund`. Use an isolated environment with no production credentials. For verification, block network sockets at the operating system boundary including subprocesses. The evidence runner uses Linux seccomp and verifies IPv4, IPv6 and Unix socket denial. Use Deno 2.5.6. Do not grant network access.
+
+Generate an import map outside the tree. Use absolute file URLs for these three specifiers. Keep the real relative handler and shared imports.
+
+| Module | Local target |
+| --- | --- |
+| `https://deno.land/std@0.190.0/http/server.ts` | `scripts/tests/security/support/create-user-http.ts` |
+| `https://esm.sh/resend@3.2.0` | `scripts/tests/security/support/create-user-mail.ts` |
+| `https://esm.sh/@supabase/supabase-js@2` | Bundle `node_modules/@supabase/supabase-js/dist/index.mjs` (2.98.0) with installed esbuild 0.21.5, browser platform and ESM output. Include a `// @ts-self-types` directive pointing to the sibling `index.d.mts` file URL so Deno checks the real SDK types. The original remote major import is floating. |
+
+Set only the four synthetic values checked by the harness for Edge configuration. Use a scratch Deno cache. The verification archive supplies the map generator, fence, checks and disposable mutation runner. With `MAP` set to the generated path, the Deno commands inside the fence are
+
+```bash
+testfile=scripts/tests/security/create-user-invitation-only.ts
+flags=(--no-lock --no-config --no-remote --node-modules-dir=manual --import-map="$MAP")
+deno check "${flags[@]}" "$testfile" supabase/functions/create-user/index.ts
+deno lint --no-config supabase/functions/create-user/index.ts "$testfile" scripts/tests/security/support/create-user-{http,mail}.ts
+deno run --no-prompt --cached-only "${flags[@]}" --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,PUBLIC_SITE_URL,RESEND_API_KEY "$testfile"
+```
+
+The harness records forbidden requests outside the handler's exception boundary. Exits on invalid transport are part of acceptance. Never relax this to a successful HTTP response alone. FND-02 owns the durable CI gate.
+
 ## SEC-01 production verification · December 6, 2026 UTC
 
 | Check | Evidence and scope |
