@@ -1,3 +1,82 @@
+# SECURITY · SEC-02b production retirement · December 11, 2026 Pacific
+
+Chris Garness accepted the potential interruption to unknown direct acceptance clients. He then approved one production deployment of the tested accept-invite handler and its two non-writing checks, advisor reads and 30 minutes of observation. The scope is AGENTFLOW CRM, project `jncvvsvckxhqgqvkppmj`, function ID `fab1e39d-c20a-4ec6-996d-c8c5edab7bef`. The feature freeze continues.
+
+1. Recheck GitHub main, active v68, recent callers, the two adjacent signup guards, ledger and advisor baseline. Preserve the historical preimage privately. Stop for drift or a new incompatible caller. The isolated rehearsal passed on two stacks, with 81 retired-action refusals per stack and successful two-agency confirmation and login.
+2. Verify the singleton from local commit `524649abcd8819d007ac9f23366055c3de312378`. Submit the decoded file array with SHA-256 `f61b9fe504cd3c2fbd19c6a45b8aac7cf37531a42a997ce662923483a7878f9d` once. Use `functions/accept-invite/index.ts`, retain JWT verification and omit the import map. Match the full readback to the 2,718-byte source with SHA-256 `e1c9a296884458f7472f5462adc02d8c5187f52f93ea0b7b373d98daac94c86d`.
+3. After active source and settings verification, check one bodyless OPTIONS and one POST with only the JSON acceptance action and the project public anonymous JWT. Never use a real invitation, password, email, service credential or signed-in session. No redirect or retry. Expect the preflight and a generic non-cacheable 410. Report a gateway refusal as inconclusive.
+4. Compare advisors and inventories, review aggregate onboarding and function logs for 30 minutes, recheck delayed logs and active source, then record the outcome. Keep the retirement in place if any issue arises. Review an uncertain result before any further action. A second deployment, GitHub publication, configuration change, frontend release or data intervention requires separate approval.
+
+Local records only in `implementation_plan.md` first, `AGENT_RULES.md`, `docs/plans/foundation-stabilization/{findings,verification-matrix,checkpoint}.md` and `WORK_LOG.md` last. Preserve the original code, tests and historical records. Keep the separate signup compensation and confirmation delivery findings open.
+
+**Production result.** v69 activated at 20:42:52.492 UTC on December 11. Both approved checks passed. Only those two events matched during the 30-minute window. The final read matched the complete source and settings. Main remained at `4067d620` with the old writer. See the [current checkpoint](docs/plans/foundation-stabilization/checkpoint.md) and [verification](docs/plans/foundation-stabilization/verification-matrix.md#sec-02b-production-verification).
+
+The next section is the historical plan for the original local repair.
+
+---
+
+# AgentFlow | SEC-02b implementation plan
+
+**SECURITY · December 11, 2026 Pacific · Chris Garness owns release decisions · Codex owns integration**
+
+**Approved local scope.** On December 11 Chris authorized the eight-file local repair and isolated checks. A release would require old direct acceptance clients to use the invitation link. Caller-impact acceptance, GitHub publication and production release are separate decisions. No live registration, messaging, migration, setting change or deployment is authorized.
+
+**Prior integration.** PR #558 merged the SEC-02a refusal at the tested tree on December 10. Both automatic builds finished staged. Vercel assignment returned to ON and all four serving deployment IDs stayed fixed. No Edge deployment. The merge receipt ZIP has SHA-256 `5eb39d6fe27483fd65ae6307f086466c3dd7aac9145f25861cfc7c98ece9b66e`.
+
+## What needs fixing
+
+[PR #558](https://github.com/cgarness/agentflow-life-insure/pull/558) merged at 10:37 p.m. Pacific on December 10. The base is `4067d6206c305646710374fa8259fa233ae03781`, tree `c38d3c64bd3c954257f7d3f8a0c6e6a65469c9f2`. It protects invitation-only signup in create-user. The starting entry in [WORK_LOG.md](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/WORK_LOG.md) predates the merge. Preserve its history and include the merge closeout with this repair. The feature freeze continues.
+
+The separate [accept-invite handler](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/supabase/functions/accept-invite/index.ts#L51-L115) still contains a second account-creation path. Live v68 matched the 4,435-byte source exactly. It checks the invitation, creates a confirmed account and only then updates the invitation by ID. A change between those steps can leave the account and invitation in conflicting states. A previous isolated simulation reproduced a revoked invitation being overwritten, a missing row reported as accepted and a failed update leaving a confirmed account. No production incident was established. Running the old writer twice on real accounts would create risk and is outside this review.
+
+## Who uses it
+
+- [The invitation page](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/src/pages/AcceptInvitePage.tsx#L48-L60) calls [the database lookup](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/src/lib/supabase-users.ts#L763-L785), forwards the token to signup, and [the signup client](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/src/contexts/AuthContext.tsx#L563-L576) invokes create-user. The primary frontend at `6a6a4ea1` and secondary at `d47ecc8e` follow that path. The six core browser files match main. Copied links and emailed links open the website.
+- [Control Center](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/src/lib/control-center/systemInventoryManifest.ts#L467-L478) lists the browser route. Its Edge dependency for this item is invite-user. The agency-group acceptance function serves a different purpose. Leave both unchanged.
+- All 84 other deployed function names and versions matched the prior scan of 504 files. That scan found invitation website links in three bundles and no direct API calls. On December 11 a read-only search found no literal matches in 15 active cron jobs or 964 public/private routines. At the time of that check, 0 invitations were both Pending and unexpired. This is a snapshot.
+- Seven requested 24-hour windows ending at 11:10 a.m. Pacific on December 11 returned 360,919 gateway records and 38,003 function-edge records. Neither stream showed a matching accept-invite request. These streams can overlap. Missing records at the retention boundary and rare, external or dynamically constructed requests limit the conclusion. Older sampled windows returned no records and add no coverage. The sample does not establish successful invited signup.
+
+## Proposed behavior
+
+| Request reaching the handler | Expected behavior |
+| --- | --- |
+| OPTIONS | Preserve HTTP 200, body and CORS exactly. No secret or service access. |
+| POST with the existing JSON acceptance action | Return the same generic 410 JSON for every token, password and account state. Set Cache-Control to no-store. Give a static instruction to open the original invitation link. No redirect or token echo. Make the decision before creating an SDK client, reading secrets, resolving a token or making any outbound request. |
+| Existing lookup, including GET and POST with query or body token | Preserve query-token precedence, the lookup-only contract, success fields, missing-token 400 and invalid, expired or revoked 404. Retain Pending and unexpired predicates. Use maybeSingle() for zero rows. Never return a password, token or raw service error. Preserve v68 handling of query-only action text as a lookup. |
+| Every other input | Never create or confirm an identity, write an invitation, send mail or enqueue work. Preserve the existing read-only behavior where applicable. Test malformed bodies with and without a query token. |
+
+Delete account creation and all invitation mutation code from this handler. A response guard alone leaves a second writer in the file. Retain the current gateway JWT verification and import configuration. Keep direct public Auth registration disabled. No change to the canonical create-user flow, public lookup RPC, frontend, RLS, database, provider configuration, dialer, automation runtime or agency-group acceptance.
+
+## File list in edit order
+
+1. `implementation_plan.md` — prepend this authorized scope, baseline, checks, release exclusions and #558 closeout first.
+2. `supabase/functions/accept-invite/index.ts` — isolate lookup and retire the legacy write.
+3. `scripts/tests/security/accept-invite-retirement.ts` — new offline Deno regression test. Reuse the existing HTTP dispatcher unchanged in a separate process.
+4. `AGENT_RULES.md` — clarify the invariant near line 222 and distinguish candidate and live status.
+5. `docs/plans/foundation-stabilization/findings.md` — disposition of SEC-02a, SEC-02b evidence, unknown caller impact and remaining security work.
+6. `docs/plans/foundation-stabilization/verification-matrix.md` — methods, results, negative controls, limitations and future native checks.
+7. `docs/plans/foundation-stabilization/checkpoint.md` — record merge and serving versions, local evidence, live state, next approval and recovery limits.
+8. `WORK_LOG.md` — prepend dated verification, decisions, exact touched files, release status and open work last.
+
+## Verification and stop conditions
+
+1. Refresh main, the [workflow protocol](https://github.com/cgarness/agentflow-life-insure/blob/4067d6206c305646710374fa8259fa233ae03781/AGENT_RULES.md#8-workflow-protocol), product vision, newest work log and live v68. If the caller contract or source has changed, re-evaluate before edits. Use separate clean baseline and candidate worktrees. Install the existing lockfile with npm ci on Node 22.16.0 and npm 10.9.2. Reuse the prior isolated runner, Deno 2.5.6, locked SDK 2.98.0 and esbuild 0.21.5. Keep test infrastructure outside the checkout and block network sockets in test processes. Use synthetic values only.
+2. Exercise the actual handler via a local import map and the real locked SDK against instrumented in-memory transport. Test two agencies, valid and invalid tokens, absent fields, expired, revoked, previously used and rotated invitations, role and tenant overrides, repeated and concurrent requests, mixed query and body inputs, malformed JSON and service failures. Assert constant refusal, unchanged simulated state, and zero secret reads, downstream attempts, provider calls or catches masking unexpected effects on the retired action. Separately assert lookup response field allowlist and predicates.
+3. Make the tests fail on disposable variants that restore the old write, attempt a caught request, read a secret before denial, change the status, omit the cache directive, leak a token, or drop a lookup predicate. Preserve the original test files and recorded results.
+4. Run Deno check and lint on touched TypeScript, format-check the new test, and rerun the SEC-02a security harness separately. Run focused Vitest for signupPayload, acceptInvitePage, signupPage, onboardingInviteFlow and InviteUserModal. Use the email-link fixtures where their offline imports are supported. Record exactly which assertions ran.
+5. Compare `npx tsc --noEmit`, `npx tsc -p tsconfig.app.json --noEmit`, `npm run lint` and `npm run build` on both trees. Check diagnostic identities, build bytes, lockfile and exact diff. The inherited comparison is 73 application diagnostics across 45 files, 10 lint errors and 147 warnings. Never weaken tests or suppress errors. Run `git diff --check` and verify clean application of the local patch against the base.
+6. Return a local patch, evidence digests and a context snapshot. Keep the source private to this workspace until a separately approved publication. A local simulation does not verify hosted identity, database triggers or email delivery.
+
+## Production remains a separate decision
+
+Before release, confirm external clients or get explicit acceptance of the possible interruption. Rehearse on a disposable two-agency Auth, PostgreSQL and Edge target with blocked egress, stopped schedules, fake mail and no production secrets. Use independent snapshots of identities, profiles, invitation state and timestamps, notification jobs and HTTP/provider queues. Compare before and after concurrent refusals, revocation, replay, rotation and cleanup failure scenarios. Prove canonical invited signup, confirmation and login in isolation. Do not reuse live invitations or infer an incident from a test. Stop if any legacy write or unexpected effect occurs.
+
+Obtain separate approval for publication, merge and the precise production release. Before any release, verify complete live source and dependencies, caller impact, recovery artifacts and JWT settings. Recheck source and version after the change, run advisors and use a separately approved observation window. If onboarding breaks, preserve the denial and investigate the canonical path. Never restore the v68 write, reopen public signup, delete accounts, or retry a partially completed invitation automatically.
+
+**Remaining work.** The canonical claim, trusted profile creation, role and issuer restrictions, existing token access, failed-attempt recovery and real confirmation delivery need their own evidence. Restricting this one writer cannot close those findings. FND-02 still owns permanent CI coverage. AgentFlow remains NOT READY.
+
+---
+
 # SEC-02a | Invitation-only signup reconciliation | December 10, 2026 Pacific
 
 Chris Garness approved this ten-file local security repair after separately approving the production Auth signup switch. Codex owns the local candidate. The release authority stays with Chris. AgentFlow remains **NOT READY**. All feature work stays frozen.

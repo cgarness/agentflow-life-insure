@@ -11,35 +11,26 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const headers = { ...corsHeaders, "Content-Type": "application/json" };
+  // This endpoint is lookup-only. The website completes signup through create-user.
+  const headers = { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" };
 
   try {
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-
-    // Extract token from query param (GET) or request body (POST)
-    let token: string | null = null;
-    let action: string | null = null;
-
-    const url = new URL(req.url);
-    token = url.searchParams.get("token");
-
-    let password: string | null = null;
-
+    let bodyToken: string | null = null;
     if (req.method === "POST") {
-      try {
-        const body = await req.json();
-        if (!token && body.token) token = body.token;
-        if (body.action) action = body.action;
-        if (body.password) password = body.password;
-      } catch {
-        // body may be empty for GET-style POST calls
+      // Empty or malformed bodies can still be query-token lookups, as in v68.
+      const body: unknown = await req.json().catch(() => null);
+      if (body && typeof body === "object") {
+        if ("action" in body && body.action === "accept") {
+          return new Response(
+            JSON.stringify({ success: false, error: "Please open the original invitation link to sign up." }),
+            { status: 410, headers }
+          );
+        }
+        if ("token" in body && typeof body.token === "string") bodyToken = body.token;
       }
     }
 
+    const token = new URL(req.url).searchParams.get("token") || bodyToken;
     if (!token) {
       return new Response(
         JSON.stringify({ success: false, error: "Missing token parameter" }),
@@ -47,14 +38,19 @@ serve(async (req: Request) => {
       );
     }
 
-    // Validate the invitation using service role (bypasses RLS)
+    const supabaseAdmin = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    );
+
     const { data: invitation, error: queryError } = await supabaseAdmin
       .from("invitations")
-      .select("id, email, role, first_name, last_name, organization_id, status, expires_at, upline_id, licensed_states, commission_level")
+      .select("id, email, role, first_name, last_name, organization_id")
       .eq("token", token)
       .eq("status", "Pending")
       .gt("expires_at", new Date().toISOString())
-      .single();
+      .maybeSingle();
 
     if (queryError || !invitation) {
       return new Response(
@@ -63,58 +59,6 @@ serve(async (req: Request) => {
       );
     }
 
-    // If action=accept, create user via admin API (skips confirmation email) then mark invitation Accepted
-    if (action === "accept") {
-      if (!password) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Password is required" }),
-          { status: 400, headers }
-        );
-      }
-
-      const { data: userData, error: createError } = await supabaseAdmin.auth.admin.createUser({
-        email: invitation.email,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          first_name: invitation.first_name,
-          last_name: invitation.last_name,
-          organization_id: invitation.organization_id,
-          role: invitation.role,
-          upline_id: invitation.upline_id ?? null,
-          licensed_states: invitation.licensed_states ?? [],
-          commission_level: invitation.commission_level ?? "0%",
-          needs_app_wizard: true,
-          signup_source: "invite",
-        },
-      });
-
-      if (createError) {
-        return new Response(
-          JSON.stringify({ success: false, error: createError.message }),
-          { status: 400, headers }
-        );
-      }
-
-      const { error: updateError } = await supabaseAdmin
-        .from("invitations")
-        .update({ status: "Accepted" })
-        .eq("id", invitation.id);
-
-      if (updateError) {
-        return new Response(
-          JSON.stringify({ success: false, error: `Failed to mark invitation accepted: ${updateError.message}` }),
-          { status: 500, headers }
-        );
-      }
-
-      return new Response(
-        JSON.stringify({ success: true, user_id: userData.user.id }),
-        { status: 200, headers }
-      );
-    }
-
-    // Default: return invitation data for the accept-invite page to use
     return new Response(
       JSON.stringify({
         success: true,
@@ -127,10 +71,9 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers }
     );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+  } catch {
     return new Response(
-      JSON.stringify({ success: false, error: message }),
+      JSON.stringify({ success: false, error: "Could not verify invitation" }),
       { status: 500, headers }
     );
   }
