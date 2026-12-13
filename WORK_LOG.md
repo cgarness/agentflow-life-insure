@@ -1,3 +1,26 @@
+## December 13, 2026 Pacific — BUGFIX · Twilio provisioning verified locally
+
+**Local review only. AgentFlow remains NOT READY. The feature freeze continues.** Chris approved a 12-file implementation and isolated verification from `9c736e8d`. The trigger sent a bracket-wrapped service credential and worker v46 returned 401 before Twilio. The 24 pending token failures were downstream 503 responses. Chris remains the sole Super Admin. No credential was exported or changed.
+
+The insert trigger queues an expiring organization-bound proof. A new dispatcher validates and consumes it after the agency transaction commits, then calls the existing authenticated worker with its runtime credential. The worker shares a durable organization claim with the unchanged owner retry route. One provider request is allowed. Separate SID capture, create-only Vault storage, an atomic link and a permanent hold protect ambiguous results. The migration starts paused. Its containment script preserves in-flight settlement and all existing links.
+
+**Paths**
+
+- `implementation_plan.md`, `AGENT_RULES.md`, `WORK_LOG.md`
+- `supabase/config.toml`
+- `supabase/migrations/20261213174637_twilio_provisioning_guard.sql`
+- `supabase/migrations/rollback/20261213174637_twilio_provisioning_guard.rollback.sql`
+- `supabase/functions/dispatch-twilio-provisioning/index.ts`
+- `supabase/functions/provision-twilio-subaccount/index.ts`
+- `supabase/tests/twilio_provisioning_guard.sql`
+- `scripts/tests/twilio-provisioning/run.mjs`, `scripts/tests/twilio-provisioning/provider.mjs`, `scripts/tests/twilio-provisioning/handlers.test.ts`
+
+**Verification.** The loopback database and PostgREST harness passed 21 checks. The automatic transaction and eight simultaneous owner retries each produced one simulated account on their separate synthetic targets. Credential denial, replay, interference, lost responses, timeout, Vault and save failures produced no duplicate. The synthetic Admin token transitioned from 503 to 200. Deno passed 18 cases and both new handler versions type-checked. Seven Vitest files passed 111 cases including simulated device registration and call guards. Root TypeScript and the Vite build passed. Application TypeScript retained all 72 pre-existing diagnostics with identical output. The fixture simulates Auth, unrelated defaults and Twilio. See [reproduction and limits](implementation_plan.md#local-verification-record).
+
+**Context snapshot.** No GitHub publication, hosted migration, Edge deployment, provider action, retry or browser phone registration was part of this local approval. Read-only deployment checks found both Vercel preview tracking and automatic production assignments disabled, and both Supabase automatic branching and Git production deploy disabled. The default Supabase branch reports MIGRATIONS_FAILED. Do not replay historical migrations. Hosted warning baseline was 273 security and 246 performance findings with no health findings. Publication, release, activation and any one-agency recovery need separate approval. Verify the Twilio parent, account history, existing mappings and Vault before any recovery. The automatic path is verified in isolation, live confirmation pending.
+
+---
+
 ## December 11, 2026 Pacific — SECURITY · SEC-02e invitation access complete locally
 
 Chris approved the 24-path local plan on SEC-02d. The candidate routes ordinary invitation management through one verified server operation. Agency Admins manage their own agency. Team Leaders manage only Agent invitations they issued to their direct recruits. Chris retains the sole Super Admin identity and a specific cross-agency resend. The first Admin of a new agency continues through the protected provisioning request.

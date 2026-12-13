@@ -92,8 +92,11 @@ verify_jwt = false
 [functions.recording-retention-purge]
 verify_jwt = false
 
-# Twilio subaccount provisioning — invoked by Postgres AFTER INSERT trigger on organizations
-# via pg_net (private.twilio_provisioning_config), not by an authenticated user JWT.
+# Automatic setup consumes an org-bound proof, then forwards the runtime bearer.
+[functions.dispatch-twilio-provisioning]
+verify_jwt = false
+
+# Worker requires the exact service bearer from the dispatcher or Super Admin retry.
 [functions.provision-twilio-subaccount]
 verify_jwt = false
 
