@@ -1,3 +1,54 @@
+# BUGFIX · Twilio provisioning · December 13, 2026 Pacific
+
+**Chris approved a local review branch and isolated tests only. AgentFlow remains NOT READY under the feature freeze.** Base `9c736e8dc6423e8afcaaa53a1ea27c04802f6031` on `fix/twilio-provisioning-guard`. No publication, merge, remote writes, credential correction, provider creation or production retry in this batch.
+
+## Evidence and scope
+
+The enabled insert trigger posts row 1's credential unchanged with angle brackets around a service-role JWT. Boolean checks confirmed the project, role and expiry claims, without checking the enclosed signature or exporting any credential. The worker v46 rejected the pg_net request before contacting Twilio. All 24 test-agency pending outcomes correspond to token v59, which has a separate readiness gate. Manual retry v45 authenticates the Super Admin and uses its own runtime credential. The three live entry points and the shared agreement dependency match main. The database queue has broad SQL privileges. Keep the reusable service credential out of it.
+
+Preserve SEC-02 and the owner-only privilege boundary, existing grants and RLS, the shared Voice.js master account, TwiML App, device.connect(), re-entry guards, presence, status, disposition and telemetry. Leave all existing numbers, calls, SMS, agencies and profile permissions alone. Never replay old migrations or the setup flow. No frontend or token handler change.
+
+## Local changes
+
+1. Keep the existing trigger and its nonblocking failure behavior. Send a two-minute, organization-bound, one-use proof through pg_net to a dedicated dispatcher. Store only its digest. Consume it atomically after commit against the first-agency receipt. Use the existing service bearer for the internal worker hop. Preserve manual retry and its agreement, verified identity, claim and database checks. Do not read the old key.
+2. Serialize claims on the organization, restrict to authorized agency receipts, and reject linked, suspended, closed, conflicting or uncertain records. Commit a nonexpiring operation before any provider request. Issue at most one POST with redirects disabled. Record the provider SID separately. In one guarded transaction create a fresh Vault secret, verify its server-side read and link the same agency. Refuse all overwrites. Preserve uncertain attempts for operator reconciliation and record only bounded diagnostic codes.
+3. Run only synthetic localhost tests with egress denied, simulated Twilio, real insert trigger and concurrent requests. Cover denial, replay, stale or wrong proof, ordinary Admin, cap at one creation, prior links, orphaned secrets, ambiguous failures, database/Vault failures, a containment pause, pending phone response and activation through the unchanged token/lifecycle contracts. Distinguish simulated registration from an actual browser.
+4. Compare root and app TypeScript diagnostics to baseline and run focused Deno, SQL and Vitest suites, build and diff checks. Document verified results, limitations and release gates.
+
+## Approved paths and commands
+
+- `implementation_plan.md`, `AGENT_RULES.md`, `WORK_LOG.md`
+- `supabase/config.toml`, `supabase/functions/dispatch-twilio-provisioning/index.ts`, `supabase/functions/provision-twilio-subaccount/index.ts`
+- `supabase/migrations/20261213174637_twilio_provisioning_guard.sql` and `supabase/migrations/rollback/20261213174637_twilio_provisioning_guard.rollback.sql`
+- `supabase/tests/twilio_provisioning_guard.sql`, `scripts/tests/twilio-provisioning/run.mjs`, `scripts/tests/twilio-provisioning/provider.mjs`, `scripts/tests/twilio-provisioning/handlers.test.ts`
+
+Use `npm ci --ignore-scripts`, `supabase migration new twilio_provisioning_guard`, `node scripts/tests/twilio-provisioning/run.mjs`, targeted Deno and Vitest, `npx tsc --noEmit`, `npx tsc -p tsconfig.app.json --noEmit`, `npm run build` and `git diff --check`.
+
+## Local verification record
+
+The isolated run passed 21 checks with PostgreSQL 17.12, pg_net 0.19.5, Vault 0.3.3, PostgREST 16.8 and Node 24.24.0. Use a new empty localhost cluster with pg_net, supabase_vault and pgcrypto in the appropriate schemas, with pgcrypto in extensions. Grant the database process network access only to the simulated gateway on 127.0.0.1 port 55438 and block external traffic for the test processes. PostgreSQL must listen on 127.0.0.1 port 55437 in database `postgres`. Put PostgREST on PATH and reserve port 55439. Run from the repository root.
+
+```sh
+node scripts/tests/twilio-provisioning/run.mjs
+deno check --no-config --no-lock --cached-only supabase/functions/{dispatch-twilio-provisioning,provision-twilio-subaccount}/index.ts
+deno test --no-config --no-lock --no-npm --cached-only --deny-net --deny-env --allow-read=supabase/functions scripts/tests/twilio-provisioning/handlers.test.ts
+npx vitest run src/lib/__tests__/{deviceLifecycle,twilioVoiceLifecycle,inboundDeviceLifetime,agencyProvisioning}.test.ts src/contexts/__tests__/{twilioProviderLifecycle,twilioViewAsIdentity}.test.tsx src/components/super-admin/provisioning/__tests__/AgencyProvisioningWizard.test.tsx
+```
+
+The integration harness runs the original SEC-02 first-agency transaction and organization trigger with synthetic sessions and reduced seed dependencies. It runs the TypeScript handlers through a local HTTP adapter with simulated Auth and Twilio. Separate Deno tests passed 18 cases, and seven browser lifecycle and agency suites passed 111 cases with a simulated SDK. Root TypeScript and Vite passed. Application TypeScript produced the same 72 diagnostics byte for byte. No assertion of live device registration, production automatic success or provider reconciliation follows from these results.
+
+The private gate starts disabled with no destination. With separate approval deploy the guarded worker first, then the dispatcher, then the paused migration during a quiet provisioning window. Recheck the full bundles, service-only privileges, PostgREST schema, settings and absence of in-flight work. A separate guarded single-row update must bind the exact HTTPS project origin already in row 1 and enable the gate. The original malformed credential stays unused. Check for newly pending organizations without replay. For an uncertain outcome inspect the durable attempt, time, SID, completion and failure code, then verify ownership and state against the parent account. A held attempt can never be retried by this release. A confirmed orphan needs a separately authorized, exact relink with guarded credential handling.
+
+## Gates outside this approval
+
+Check main, open work, Git deployment controls and both Vercel assignments before publication. Reconcile divergent hosted migration timestamps and the existing failed branch status without replay or repair. Obtain exact review, deployment and activation approvals. Before any release compare current sources, dependencies, grants, trigger and in-flight work, rehearse against the full schema, and refresh both advisor baselines. Leave the secondary site, unrelated settings and Git publication alone. Deploy only the reviewed complete bundles, with the internal verification settings intact, behind safe staging. Verify source, schema, privileges and advisors afterward. Never create a production agency for a test. A later legitimate automatic event is needed for live confirmation.
+
+Recovery is separate. Revalidate the uniquely resolved AgentFlow SEC-02 Test ID, owner receipt and pending state. Match the Twilio parent against established mappings, check all account statuses, expected name, creation window, events, Vault and outstanding work. Hold any ambiguity. Relinking requires a new plan and approval. Only after clearance and explicit approval allow one Super Admin action on the matching row and at most one external creation. Verify one SID, timestamp, usable matching Vault secret, untouched peers and sole owner. Account for normal identity and registration writes when authorizing test Admin access. Observe successful token, registered device, presence and dashboard separately. Avoid live verification writes under rule 28. Do not place a call, send messages, buy numbers or run cleanup.
+
+Containment requires separate approval. Pause new dispatch and claims while allowing in-flight settlements to finish. Inspect the ledger and provider before further action. Never restore the unsafe retry loop, remove a receipt, delete an account or roll back a valid agency link. Follow rule 29 for any export used as recovery.
+
+---
+
 # AgentFlow invitation access review and local repair plan
 
 **SEC-02e · December 11, 2026 Pacific · Chris approved local implementation and isolated verification**

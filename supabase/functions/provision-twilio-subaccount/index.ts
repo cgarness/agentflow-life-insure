@@ -1,231 +1,128 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "no-store",
 };
 
 const json = (body: Record<string, unknown>, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  Response.json(body, { status, headers: corsHeaders });
 
-const RETRY_BACKOFF_MS = [2_000, 8_000, 30_000];
-const MAX_ATTEMPTS = RETRY_BACKOFF_MS.length;
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-type TwilioErrorPayload = {
-  code?: number | string;
-  message?: string;
-  more_info?: string;
-  status?: number;
-};
-
-type TwilioCreateAccountResponse = {
-  sid?: string;
-  auth_token?: string;
-  friendly_name?: string;
-  status?: string;
-} & TwilioErrorPayload;
+const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const sidPattern = /^AC[0-9a-f]{32}$/i;
+type Failure = "provider_uncertain" | "invalid_response" | "receipt_failed" | "activation_failed";
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-  if (req.method !== "POST") {
-    return json({ error: "Method not allowed" }, 405);
-  }
-
-  const masterSid = Deno.env.get("TWILIO_MASTER_ACCOUNT_SID");
-  const masterToken = Deno.env.get("TWILIO_MASTER_AUTH_TOKEN");
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) return json({ error: "Server configuration error" }, 500);
 
-  if (!masterSid || !masterToken) {
-    console.error("[provision-twilio-subaccount] Missing TWILIO_MASTER_* env vars");
-    return json({ error: "Missing Twilio master credentials" }, 500);
-  }
-  if (!supabaseUrl || !serviceRoleKey) {
-    console.error("[provision-twilio-subaccount] Missing Supabase env vars");
-    return json({ error: "Missing Supabase configuration" }, 500);
-  }
-
-  // Only the organization trigger and authenticated admin retry call this worker.
+  // Both the automatic dispatcher and verified Super Admin retry must use
+  // the runtime service credential. A database dispatch proof cannot pass.
   if (req.headers.get("Authorization") !== `Bearer ${serviceRoleKey}`) {
     return json({ error: "Unauthorized" }, 401);
   }
 
-  let body: { organization_id?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
+  const masterSid = Deno.env.get("TWILIO_MASTER_ACCOUNT_SID");
+  const masterToken = Deno.env.get("TWILIO_MASTER_AUTH_TOKEN");
+  if (!masterSid || !sidPattern.test(masterSid) || !masterToken) {
+    return json({ error: "Server configuration error" }, 500);
   }
+  const body = await req.json().catch(() => null);
+  const org = body?.organization_id;
+  if (typeof org !== "string" || !uuid.test(org)) return json({ error: "Invalid organization" }, 400);
 
-  const organizationId = body.organization_id?.trim();
-  if (!organizationId) {
-    return json({ error: "organization_id is required" }, 400);
-  }
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const { data: org, error: orgError } = await supabase
-    .from("organizations")
-    .select("id, name, twilio_subaccount_sid, twilio_subaccount_status")
-    .eq("id", organizationId)
-    .maybeSingle();
-
-  if (orgError) {
-    console.error("[provision-twilio-subaccount] org lookup:", orgError.message);
-    return json({ error: "Organization lookup failed", detail: orgError.message }, 500);
-  }
-  if (!org) {
-    return json({ error: "Organization not found", organization_id: organizationId }, 404);
-  }
-  if (org.twilio_subaccount_sid) {
-    return json({
-      status: "already_provisioned",
-      organization_id: organizationId,
-      subaccount_sid: org.twilio_subaccount_sid,
-    });
-  }
-
-  const friendlyName = (org.name && String(org.name).trim().length > 0)
-    ? String(org.name).trim().slice(0, 64)
-    : `AgentFlow Org ${organizationId}`;
-
-  const basicAuth = "Basic " + btoa(`${masterSid}:${masterToken}`);
-  const twilioUrl = "https://api.twilio.com/2010-04-01/Accounts.json";
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const formBody = new URLSearchParams({ FriendlyName: friendlyName }).toString();
-
-    let httpStatus = 0;
-    let payload: TwilioCreateAccountResponse | null = null;
-    let rawText = "";
-    let networkError: string | null = null;
-
+  // Separate committed transactions. No redirect, automatic HTTP retry,
+  // database error text, raw provider response or token leaves this boundary.
+  async function rpc(name: string, params: Record<string, string>): Promise<unknown> {
     try {
-      const resp = await fetch(twilioUrl, {
+      const res = await fetch(new URL("/rest/v1/rpc/" + name, supabaseUrl), {
         method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(3500),
         headers: {
-          Authorization: basicAuth,
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
+          apikey: serviceRoleKey!,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
         },
-        body: formBody,
+        body: JSON.stringify({ p_org_id: org, ...params }),
       });
-      httpStatus = resp.status;
-      rawText = await resp.text();
-      try {
-        payload = rawText ? JSON.parse(rawText) as TwilioCreateAccountResponse : null;
-      } catch {
-        payload = null;
-      }
-    } catch (err) {
-      networkError = err instanceof Error ? err.message : String(err);
+      if (res.ok) return await res.json();
+      await res.body?.cancel();
+    } catch {
+      // Unknown outcome. The next handler must read the durable receipt.
     }
-
-    const ok = !networkError && httpStatus >= 200 && httpStatus < 300 && payload?.sid && payload?.auth_token;
-
-    if (ok) {
-      const sid = payload!.sid as string;
-      const authToken = payload!.auth_token as string;
-
-      const { data: vaultKey, error: vaultError } = await supabase.rpc(
-        "set_twilio_subaccount_token",
-        { p_org_id: organizationId, p_token: authToken },
-      );
-
-      if (vaultError) {
-        // Vault write failure: log to provisioning_errors (does not retry — Twilio side already succeeded).
-        await supabase.from("provisioning_errors").insert({
-          organization_id: organizationId,
-          attempt_number: attempt,
-          error_code: "vault_write_failed",
-          error_message: vaultError.message,
-          twilio_response: { sid, friendly_name: payload?.friendly_name ?? friendlyName },
-        });
-        console.error("[provision-twilio-subaccount] vault RPC:", vaultError.message);
-        return json({ error: "Vault write failed", detail: vaultError.message, subaccount_sid: sid }, 500);
-      }
-
-      const { error: updateError } = await supabase
-        .from("organizations")
-        .update({
-          twilio_subaccount_sid: sid,
-          twilio_subaccount_auth_token_vault_key: vaultKey ?? `twilio_subaccount_token_${organizationId}`,
-          twilio_subaccount_status: "active",
-          twilio_provisioned_at: new Date().toISOString(),
-        })
-        .eq("id", organizationId);
-
-      if (updateError) {
-        await supabase.from("provisioning_errors").insert({
-          organization_id: organizationId,
-          attempt_number: attempt,
-          error_code: "org_update_failed",
-          error_message: updateError.message,
-          twilio_response: { sid },
-        });
-        console.error("[provision-twilio-subaccount] org update:", updateError.message);
-        return json({ error: "Organization update failed", detail: updateError.message, subaccount_sid: sid }, 500);
-      }
-
-      return json({
-        status: "active",
-        organization_id: organizationId,
-        subaccount_sid: sid,
-        attempts: attempt,
-      });
-    }
-
-    const errorCode = networkError
-      ? "network_error"
-      : (payload?.code != null ? String(payload.code) : `http_${httpStatus}`);
-    const errorMessage = networkError
-      ?? payload?.message
-      ?? (rawText ? rawText.slice(0, 500) : `Twilio returned HTTP ${httpStatus}`);
-
-    const { error: insertError } = await supabase.from("provisioning_errors").insert({
-      organization_id: organizationId,
-      attempt_number: attempt,
-      error_code: errorCode,
-      error_message: errorMessage,
-      twilio_response: networkError
-        ? { network_error: networkError }
-        : { http_status: httpStatus, body: payload ?? rawText.slice(0, 1000) },
-    });
-    if (insertError) {
-      console.error("[provision-twilio-subaccount] error log insert:", insertError.message);
-    }
-
-    if (attempt < MAX_ATTEMPTS) {
-      await sleep(RETRY_BACKOFF_MS[attempt - 1]);
-      continue;
-    }
-
-    const { error: pendingError } = await supabase
-      .from("organizations")
-      .update({ twilio_subaccount_status: "pending_manual" })
-      .eq("id", organizationId);
-    if (pendingError) {
-      console.error("[provision-twilio-subaccount] pending_manual update:", pendingError.message);
-    }
-
-    return json({
-      status: "pending_manual",
-      organization_id: organizationId,
-      attempts: attempt,
-      last_error: { code: errorCode, message: errorMessage },
-    }, 502);
+    return null;
   }
 
-  // Unreachable — loop always returns.
-  return json({ error: "Unexpected provisioning state" }, 500);
+  const claim = await rpc("claim_twilio_provisioning", {}) as {
+    status?: string;
+    name?: string;
+    attempt_id?: string;
+    subaccount_sid?: string;
+  } | null;
+  if (claim?.status === "already_provisioned") {
+    return json({ status: claim.status, organization_id: org, subaccount_sid: claim.subaccount_sid });
+  }
+  if (claim?.status === "missing") return json({ error: "Organization not found" }, 404);
+  if (claim?.status === "needs_review") {
+    return json({ status: "needs_review", error: "Reconcile provisioning before proceeding" }, 409);
+  }
+  if (claim?.status !== "claimed" || !claim.attempt_id || !uuid.test(claim.attempt_id)) {
+    return json({ error: "Provisioning unavailable" }, 503);
+  }
+
+  const attempt = { p_attempt_id: claim.attempt_id };
+  async function hold(failure: Failure) {
+    // Even if this write fails, the original claim permanently blocks another POST.
+    const held = await rpc("hold_twilio_provisioning", { ...attempt, p_failure: failure });
+    if (held !== true) return json({ status: "unconfirmed", error: "Verify provisioning outcome" }, 503);
+    return json({ status: "pending_manual", error: "Provisioning requires reconciliation" }, 502);
+  }
+
+  const friendlyName = (claim.name?.trim() || `AgentFlow Org ${org}`).slice(0, 64);
+  let payload: Record<string, unknown> | null;
+  try {
+    const result = await fetch("https://api.twilio.com/2010-04-01/Accounts.json", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        Authorization: "Basic " + btoa(`${masterSid}:${masterToken}`),
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: new URLSearchParams({ FriendlyName: friendlyName }).toString(),
+    });
+    if (!result.ok) {
+      await result.body?.cancel();
+      return hold("provider_uncertain");
+    }
+    payload = await result.json();
+  } catch {
+    return hold("provider_uncertain");
+  }
+
+  const sid = payload?.sid;
+  if (
+    typeof sid !== "string" || !sidPattern.test(sid) || sid.toLowerCase() === masterSid.toLowerCase() ||
+    payload?.owner_account_sid !== masterSid
+  ) return hold("invalid_response");
+
+  // Preserve the SID even when the token is missing or settlement subsequently fails.
+  const receipt = { ...attempt, p_sid: sid };
+  if (await rpc("record_twilio_provisioning_sid", receipt) !== true) return hold("receipt_failed");
+  const token = payload.auth_token;
+  if (
+    typeof token !== "string" || !token || /\s/.test(token) ||
+    payload.status !== "active" || payload.friendly_name !== friendlyName
+  ) {
+    return hold("invalid_response");
+  }
+  if (await rpc("finish_twilio_provisioning", { ...receipt, p_token: token }) !== true) {
+    return hold("activation_failed");
+  }
+  return json({ status: "active", organization_id: org, subaccount_sid: sid, attempts: 1 });
 });

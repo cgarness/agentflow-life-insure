@@ -1,5 +1,5 @@
 # AgentFlow | AI System Instructions & Protocols (v5.0.0)
-**Owner:** Chris Garness | **Last Updated:** December 12, 2026 UTC (SEC-02e local invitation management contract)
+**Owner:** Chris Garness | **Last Updated:** December 13, 2026 Pacific (Twilio provisioning candidate)
 
 ---
 
@@ -345,6 +345,12 @@ Non-negotiables from production:
 - The browser Voice JWT and TwiML App execute on the **master Twilio account** (invariant #1), so every number offered as `<Dial callerId>` must be **master-owned or master-verified**. A number purchased inside an organization subaccount is not a valid caller ID for that master-account call leg and can terminate immediately (Twilio 13214 / false-busy symptom). Never move the Voice JWT back to a subaccount while the TwiML App remains on master; that reintroduces ConnectionError 53000.
 - `twilio-buy-number` therefore purchases on the account returned by `loadOutboundTwilioCreds()` while the inserted `phone_numbers.organization_id` remains the mandatory AgentFlow tenant boundary. **Twilio account ownership and Postgres organization ownership are separate controls; neither replaces the other.** Keep organization telephony-status gating and all caller-ID eligibility rules from invariant #18.
 - The existing `twilio-trust-hub` automation is subaccount-scoped. A newly master-owned or transferred number stays `trust_hub_status = 'pending'` until assignment is successfully performed against the owning master account; never report the losing subaccount's approval as current. Per-subaccount TwiML Apps/JWTs/signature validation are a separate architecture project, not an incident hotfix.
+
+### Twilio subaccount provisioning · local candidate, December 13, 2026
+
+- Never put a reusable service credential in the pg_net queue. An organization insert can pass a single-use proof to the dispatcher. Check the committed first-agency receipt after the transaction, because the organization trigger runs before that receipt exists. Only the dispatcher and verified owner retry use the runtime service credential to call the worker. A manual recovery does not verify automatic dispatch.
+- Claim the organization durably before the sole create request. The proof may expire. An attempt never expires. Preserve the provider SID separately and settle a fresh Vault secret and the guarded link atomically. An incomplete response, ambiguous commit, lost network reply, missing credential or conflicting mapping requires reconciliation. Never click again, overwrite a Vault secret or log the raw response. Never bulk-retry pending agencies.
+- Migration `20261213174637` starts paused. After separate approval, pin the verified project origin and enable the private gate only when the deployed handlers and RPCs match. The rollback pauses new work and retains all receipts. Production verification follows rules 28 and 29.
 
 25. **Applied migrations are immutable; the active history begins at the production-derived baseline (Migration-Baseline Repair, 2026-08-09; branch `repair/migration-baseline`)** —
 - **Never edit a migration file after it has been applied anywhere.** Explanations, design notes, and annotations belong in `WORK_LOG.md` / `implementation_plan.md` / PR descriptions — not in the applied SQL. (Phase 0 proved 25 applied migrations had been edited post-application; all deltas were cosmetic, but the as-applied SQL survived **only** in production's `supabase_migrations.schema_migrations` — the repo had silently stopped being the record.)
