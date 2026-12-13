@@ -1,194 +1,132 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { Ban, Copy, Mail, RefreshCw, X } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
-import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
+import { invitationManagement, invitationDeliveryMessage, invitationRequestId, clearInvitationRequest, type PendingInvitation } from "@/lib/supabase-users";
 import { formatDate } from "./userManagementUtils";
 
-interface Props {
-  organizationId: string | null;
-  active: boolean;
-}
+type Props = { revision: number; scope: string; active: boolean };
+type Action = "copy" | "resend" | "revoke";
 
-const PendingInvitesTable: React.FC<Props> = ({ organizationId, active }) => {
+export default function PendingInvitesTable({ revision, scope, active }: Props) {
   const { toast } = useToast();
-  const [invitations, setInvitations] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
-  const [invitesLoading, setInvitesLoading] = useState(false);
+  const [rows, setRows] = useState<PendingInvitation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [confirming, setConfirming] = useState("");
+  const generation = useRef(0);
+  const listSequence = useRef(0);
+  const lock = useRef(false);
+  const refreshButton = useRef<HTMLButtonElement>(null);
 
-  const fetchInvitations = useCallback(async () => {
-    if (!organizationId) return;
-    setInvitesLoading(true);
+  useLayoutEffect(() => {
+    const current = generation.current + 1;
+    generation.current = current;
+    lock.current = false;
+    return () => { generation.current = current + 1; };
+  }, [scope, revision, active]);
+
+  const refresh = useCallback(async () => {
+    if (!active) return;
+    const started = generation.current;
+    const sequence = ++listSequence.current;
+    const isCurrent = () => started === generation.current && sequence === listSequence.current;
     try {
-      const data = await usersApi.getInvitations(organizationId);
-      setInvitations(data);
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      toast({ title: "Error fetching invitations", description: e.message, variant: "destructive" });
+      const updated = await invitationManagement.list(scope, revision);
+      if (!isCurrent()) return;
+      setRows(updated);
+      setError("");
+    } catch {
+      if (!isCurrent()) return;
+      setRows([]);
+      setError("Invitations could not be loaded. Refresh to check your access.");
     } finally {
-      setInvitesLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [organizationId, toast]);
-
+  }, [active, revision, scope]);
   useEffect(() => {
-    if (active) fetchInvitations();
-  }, [active, fetchInvitations]);
+    if (!active) return;
+    void refresh();
+    const onFocus = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, refresh]);
 
-  useEffect(() => {
-    if (!organizationId) return;
-    const channel = supabase
-      .channel("invitations-changes")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "invitations", filter: `organization_id=eq.${organizationId}` },
-        () => { fetchInvitations(); }
-      )
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [organizationId, fetchInvitations]);
-
-  const handleRevoke = async (id: string) => {
+  async function act(row: PendingInvitation, action: Action) {
+    if (lock.current || !active) return;
+    const started = generation.current;
+    lock.current = true;
+    setBusy(row.id);
     try {
-      await usersApi.revokeInvitation(id);
-      toast({ title: "Invitation revoked" });
-      fetchInvitations();
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      toast({ title: "Error", description: e.message, variant: "destructive" });
+      if (action === "copy") {
+        const { link } = await invitationManagement.copy(scope, revision, row.id);
+        if (started !== generation.current) return;
+        await navigator.clipboard.writeText(link);
+        if (started === generation.current) toast({ title: "Invite link copied" });
+      } else if (action === "revoke") {
+        const result = await invitationManagement.revoke(scope, revision, row.id);
+        if (started !== generation.current) return;
+        toast({ title: result.revoked ? "Invitation revoked" : "Invitation already closed" });
+        setConfirming("");
+        refreshButton.current?.focus();
+      } else {
+        const key = scope + ".resend." + row.id;
+        const operation = await invitationRequestId(key, row.send_version);
+        if (started !== generation.current) return;
+        const result = await invitationManagement.resend(scope, revision, row.id, operation, row.send_version);
+        if (started !== generation.current) return;
+        clearInvitationRequest(key);
+        toast({ title: invitationDeliveryMessage(result.delivery) });
+      }
+    } catch {
+      if (started === generation.current) toast({ title: action === "copy" ? "Link could not be copied" : "Check the invitation status", variant: "destructive" });
+    } finally {
+      if (started === generation.current) {
+        lock.current = false;
+        setBusy("");
+        void refresh();
+      }
     }
-  };
+  }
 
-  const handleDelete = async (id: string) => {
-    try {
-      await usersApi.deleteInvitation(id);
-      toast({ title: "Invitation deleted permanently" });
-      fetchInvitations();
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      toast({ title: "Error", description: e.message, variant: "destructive" });
-    }
-  };
-
-  const handleResend = async (u: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
-    try {
-      await usersApi.sendInviteEmail(u.id);
-      toast({ title: "Invite resent", description: `Invitation resent to ${u.email}` });
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      toast({ title: "Error", description: e.message, variant: "destructive" });
-    }
-  };
-
-  const handleCopy = async (u: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
-    try {
-      const link = await usersApi.generateInviteLink(u.token);
-      await navigator.clipboard.writeText(link);
-      toast({ title: "Invite link copied", description: "Invite link copied to clipboard." });
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      toast({ title: "Error", description: e.message, variant: "destructive" });
-    }
-  };
-
+  if (!active) return null;
   return (
-    <div className="space-y-4 mt-6 animate-in slide-in-from-right-4 duration-300">
-      <div className="bg-card rounded-2xl border border-border/50 shadow-xl shadow-black/5 overflow-hidden">
-        {invitesLoading ? (
-          <div className="p-8 space-y-4">
-            {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-xl bg-muted/30 animate-pulse" />)}
-          </div>
-        ) : invitations.length === 0 ? (
-          <div className="p-16 text-center">
-            <div className="w-16 h-16 bg-muted/20 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Mail className="w-8 h-8 text-muted-foreground/50" />
-            </div>
-            <h4 className="text-lg font-medium text-foreground">No pending invitations</h4>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse">
-              <thead>
-                <tr className="text-muted-foreground/70 uppercase text-[10px] font-bold tracking-wider border-b border-border/50 bg-muted/20">
-                  <th className="text-left py-4 px-6">Invitee</th>
-                  <th className="text-left py-4 px-2">Role</th>
-                  <th className="text-left py-4 px-2">Sent At</th>
-                  <th className="text-left py-4 px-2">Expires</th>
-                  <th className="text-left py-4 px-2">Status</th>
-                  <th className="text-right py-4 px-6">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/50">
-                {invitations.map(inv => (
-                  <tr key={inv.id} className="hover:bg-accent/40 transition-all duration-200">
-                    <td className="py-4 px-6">
-                      <div>
-                        <div className="font-semibold text-foreground">{inv.first_name} {inv.last_name}</div>
-                        <div className="text-xs text-muted-foreground/70">{inv.email}</div>
-                      </div>
-                    </td>
-                    <td className="py-4 px-2"><Badge variant="outline" className="text-[10px] font-bold uppercase">{inv.role}</Badge></td>
-                    <td className="py-4 px-2 text-xs text-muted-foreground">{formatDate(inv.created_at)}</td>
-                    <td className="py-4 px-2 text-xs text-muted-foreground">{formatDate(inv.expires_at)}</td>
-                    <td className="py-4 px-2">
-                      <Badge className={inv.status === "Pending" ? "bg-warning/10 text-warning" : "bg-muted text-muted-foreground"}>
-                        {inv.status}
-                      </Badge>
-                    </td>
-                    <td className="py-4 px-6 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button variant="ghost" size="sm" className="h-8 w-8 rounded-lg" onClick={() => handleResend(inv)}>
-                                <RefreshCw className="w-3.5 h-3.5 text-muted-foreground" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent><p>Resend Invite</p></TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button variant="ghost" size="sm" className="h-8 w-8 rounded-lg" onClick={() => handleCopy(inv)}>
-                                <Copy className="w-3.5 h-3.5 text-muted-foreground" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent><p>Copy Link</p></TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-
-                        {inv.status === "Revoked" ? (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button variant="ghost" size="sm" className="h-8 w-8 rounded-lg hover:text-destructive" onClick={() => handleDelete(inv.id)}>
-                                  <X className="w-4 h-4 text-destructive" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent><p>Delete Invite</p></TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        ) : (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button variant="ghost" size="sm" className="h-8 w-8 rounded-lg hover:text-destructive" onClick={() => handleRevoke(inv.id)}>
-                                  <Ban className="w-3.5 h-3.5" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent><p>Revoke Invite</p></TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+    <section aria-label="Pending invitations" className="mt-6 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="font-semibold">Pending invitations</h4>
+        <Button ref={refreshButton} variant="outline" size="sm" onClick={refresh}>Refresh</Button>
       </div>
-    </div>
+      {loading && <p role="status">Loading invitations…</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {!loading && !error && !rows.length && <p className="text-muted-foreground">No pending invitations</p>}
+      <ul className="divide-y rounded-lg border bg-card">
+        {rows.map(row => (
+          <li key={row.id} className="flex min-w-0 flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between">
+            <div className="min-w-0 space-y-1">
+              <p className="break-words font-medium">{[row.first_name, row.last_name].filter(Boolean).join(" ") || row.email}</p>
+              <p className="break-all text-sm text-muted-foreground">{row.email}</p>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>{row.role}</span>
+                <Badge variant={row.status === "Expired" ? "warning" : "neutral"}>{row.status}</Badge>
+                {row.created_at && <span className="text-muted-foreground">Created {formatDate(row.created_at)}</span>}
+                {row.expires_at && <span className="text-muted-foreground">{row.status === "Expired" ? "Expired" : "Expires"} {formatDate(row.expires_at)}</span>}
+              </div>
+              {row.last_delivery && <p className="text-sm text-muted-foreground">{invitationDeliveryMessage(row.last_delivery)}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2" aria-label={`Actions for ${row.email}`}>
+              {confirming === row.id ? <>
+                <Button variant="outline" onClick={() => setConfirming("")} disabled={!!busy}>Cancel</Button>
+                <Button variant="destructive" onClick={() => act(row, "revoke")} disabled={!!busy}>Confirm revoke</Button>
+              </> : <>
+                {row.can_copy && <Button variant="outline" onClick={() => act(row, "copy")} disabled={!!busy}>Copy link</Button>}
+                {row.can_resend && <Button variant="outline" onClick={() => act(row, "resend")} disabled={!!busy}>Resend</Button>}
+                {row.can_revoke && <Button variant="ghost" onClick={() => setConfirming(row.id)} disabled={!!busy}>Revoke</Button>}
+              </>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
-};
-
-export default PendingInvitesTable;
+}

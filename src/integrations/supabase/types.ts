@@ -5998,6 +5998,16 @@ export type Database = {
         Args: { p_version: string; p_expected_actor: string; p_expected_organization: string }
         Returns: Json
       }
+      provision_first_agency_admin: {
+        Args: { p_request_id: string; p_revision: number; p_name: string; p_slug: string; p_first_name: string; p_last_name: string; p_email: string }
+        Returns: Json
+      }
+      resolve_first_agency_admin: { Args: { p_request_id: string; p_revision: number }; Returns: Json }
+      claim_first_agency_mail: {
+        Args: { p_invitation: string; p_actor: string; p_session: string | null; p_revision: number | null; p_home: string | null; p_exp: number | null; p_request: string | null; p_expected_attempt: number | null; p_retry: boolean }
+        Returns: Json
+      }
+      finish_first_agency_mail: { Args: { p_invitation: string; p_lease: string; p_delivery: string }; Returns: boolean }
       automation_session_context: { Args: Record<PropertyKey, never>; Returns: Json }
       automation_session_transition: { Args: { p_expected_revision: number; p_target_id: string | null }; Returns: Json }
       contact_number_modes: { Args: Record<PropertyKey, never>; Returns: Json }
@@ -6861,21 +6871,22 @@ export type Database = {
       get_invitation_by_token_rpc: {
         Args: { invite_token: string }
         Returns: {
-          commission_level: string
-          created_at: string
-          email: string
-          expires_at: string
-          first_name: string
-          id: string
-          last_name: string
-          licensed_states: Json
-          org_name: string
-          organization_id: string
-          role: string
+          email: string | null
+          first_name: string | null
+          last_name: string | null
+          role: string | null
+          org_name: string | null
           status: string
-          token: string
-          upline_id: string
+          expires_at: string | null
         }[]
+      }
+      manage_team_invitations: {
+        Args: { p_context: Json; p_revision: number; p_action: string; p_id: string | null; p_request: string | null; p_details: Json }
+        Returns: Json
+      }
+      finish_team_invitation_mail: {
+        Args: { p_id: string; p_lease: string; p_delivery: string; p_provider_id: string | null }
+        Returns: boolean
       }
       get_lead_sources_with_usage: {
         Args: never

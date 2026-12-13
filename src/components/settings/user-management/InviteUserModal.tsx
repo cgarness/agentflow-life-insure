@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOrganization } from "@/hooks/useOrganization";
-import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
-import { logActivity } from "@/lib/activityLogger";
+import { invitationManagement, invitationSessionScope, invitationRequestId, clearInvitationRequest, invitationDeliveryMessage } from "@/lib/supabase-users";
 import { UserRole } from "@/lib/types";
 import StateMultiSelect from "./StateMultiSelect";
 import type { LicensedStateEntry, ManagerOption } from "./userManagementTypes";
@@ -35,15 +34,23 @@ interface Props {
 
 const InviteUserModal: React.FC<Props> = ({ open, onClose, onSuccess, managers }) => {
   const { toast } = useToast();
-  const { user: currentUser, realProfile: currentProfile } = useAuth();
+  const { user: currentUser, session, realProfile: currentProfile, automationSessionRevision: revision, isImpersonating, isRealProfilePending } = useAuth();
   const { organizationId } = useOrganization();
   const isTeamLeader = currentProfile?.role === "Team Leader" && !currentProfile.is_super_admin;
-  const canInvite = Boolean(currentProfile && currentUser?.id === currentProfile.id && organizationId &&
+  const scope = invitationSessionScope(currentUser?.id, organizationId, session?.access_token);
+  const canInvite = Boolean(scope && !isImpersonating && !isRealProfilePending && revision != null && currentProfile?.status === "Active" && currentUser?.id === currentProfile.id && organizationId &&
     organizationId === currentProfile.organization_id && (currentProfile.is_super_admin ||
-      ["Admin", "Super Admin", "Team Leader"].includes(currentProfile.role)));
+      ["Admin", "Team Leader"].includes(currentProfile.role)));
+  const generation = useRef(0);
+  useLayoutEffect(() => {
+    const current = generation.current + 1;
+    generation.current = current;
+    return () => { generation.current = current + 1; };
+  }, [open, scope, revision, canInvite, isTeamLeader]);
   const inFlight = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const [copying, setCopying] = useState(false);
+  const firstField = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const [pendingAction, setPendingAction] = useState<"copy" | "email" | null>(null);
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -58,7 +65,8 @@ const InviteUserModal: React.FC<Props> = ({ open, onClose, onSuccess, managers }
     setForm({ firstName: "", lastName: "", email: "", role: "Agent", licensedStates: [], commissionLevel: "50%", uplineId: null });
 
   const submit = async (copyLink: boolean) => {
-    if (inFlight.current || !canInvite) return;
+    if (inFlight.current || !canInvite || revision == null) return;
+    const started = generation.current;
     const parsed = invitationSchema.safeParse({ ...form,
       role: isTeamLeader ? "Agent" : form.role,
       uplineId: isTeamLeader ? currentUser?.id : form.uplineId,
@@ -68,59 +76,60 @@ const InviteUserModal: React.FC<Props> = ({ open, onClose, onSuccess, managers }
       return;
     }
     inFlight.current = true;
-    copyLink ? setCopying(true) : setSaving(true);
-    const data = parsed.data;
+    setPendingAction(copyLink ? "copy" : "email");
+    const data = { ...form, ...parsed.data, licensedStates: form.licensedStates };
     try {
-      const result = await usersApi.invite({
-        firstName: data.firstName, lastName: data.lastName, email: data.email, role: data.role,
-        uplineId: data.uplineId || undefined, licensedStates: form.licensedStates,
-        commissionLevel: data.commissionLevel,
-      });
+      const operation = await invitationRequestId(scope, [copyLink, data]);
+      if (generation.current !== started) return;
       if (copyLink) {
+        const result = await invitationManagement.issueCopy(scope, revision, operation, data);
+        if (generation.current !== started) return;
         try {
-          await navigator.clipboard.writeText(await usersApi.generateInviteLink(result.token));
-          toast({ title: "Invite link copied", description: "Invite link copied to clipboard. Link expires after 7 days." });
+          await navigator.clipboard.writeText(result.link);
+          if (generation.current === started) toast({ title: "Invite link copied" });
         } catch {
-          // The invitation already exists. Refresh it rather than invite twice.
-          toast({ title: "Invitation created", description: "Could not copy the link. Copy it from Pending Invites." });
+          if (generation.current === started) toast({ title: "Invitation created", description: "Copy the link from Pending Invites." });
         }
-      } else if (result.email_sent) {
-        toast({ title: "Invitation sent", description: `Invitation email sent to ${data.email}` });
       } else {
-        toast({ title: "Invitation created", description: "The email could not be sent. Use Resend from Pending Invites." });
+        const result = await invitationManagement.issueSend(scope, revision, operation, data);
+        if (generation.current !== started) return;
+        toast({ title: "Invitation created", description: invitationDeliveryMessage(result.delivery) });
       }
-      if (organizationId) {
-        void logActivity({ action: `Invited ${data.email} as ${data.role}`, category: "user_management",
-          organizationId, userId: currentUser?.id,
-          userName: currentProfile ? `${currentProfile.first_name} ${currentProfile.last_name}` : undefined,
-          metadata: { invitedEmail: data.email, role: data.role },
-        });
-      }
+      if (generation.current !== started) return;
+      clearInvitationRequest(scope);
       resetForm();
       onSuccess();
       onClose();
     } catch (error: unknown) {
-      toast({ title: "Error", description: error instanceof Error ? error.message : "Could not create invitation", variant: "destructive" });
+      if (generation.current === started) toast({ title: "Error", description: error instanceof Error ? error.message : "Could not create invitation", variant: "destructive" });
     } finally {
       inFlight.current = false;
-      setSaving(false);
-      setCopying(false);
+      setPendingAction(null);
     }
   };
-  const busy = saving || copying;
+  const busy = pendingAction !== null;
 
   return (
-    <Dialog open={open} onOpenChange={v => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={v => !v && !busy && onClose()}>
+      <DialogContent className="w-[calc(100%-2rem)] sm:max-w-lg max-h-[90vh] overflow-y-auto"
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          firstField.current?.focus();
+        }}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (opener.current?.isConnected) opener.current.focus();
+        }}>
         <DialogHeader>
           <DialogTitle>Invite User</DialogTitle>
-          <DialogDescription>Send an invitation to join AgentFlow.</DialogDescription>
+          <DialogDescription>Invite someone to your agency by email or copy a signup link.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label htmlFor="invite-first-name">First Name *</Label>
-              <Input id="invite-first-name" value={form.firstName} autoFocus onChange={e => setForm(p => ({ ...p, firstName: e.target.value }))} />
+              <Input id="invite-first-name" ref={firstField} value={form.firstName} onChange={e => setForm(p => ({ ...p, firstName: e.target.value }))} />
             </div>
             <div>
               <Label htmlFor="invite-last-name">Last Name *</Label>
@@ -170,7 +179,7 @@ const InviteUserModal: React.FC<Props> = ({ open, onClose, onSuccess, managers }
         <DialogFooter className="flex-col gap-3 sm:flex-col">
           <div className="flex gap-2 w-full justify-end">
             <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button onClick={() => submit(false)} disabled={busy || !canInvite}>{saving ? "Sending..." : "Send Invitation"}</Button>
+            <Button onClick={() => submit(false)} disabled={busy || !canInvite}>{pendingAction === "email" ? "Sending..." : "Send Invitation"}</Button>
           </div>
           <div className="flex items-center gap-3 w-full">
             <Separator className="flex-1" />
@@ -179,7 +188,7 @@ const InviteUserModal: React.FC<Props> = ({ open, onClose, onSuccess, managers }
           </div>
           <Button variant="outline" className="w-full" onClick={() => submit(true)} disabled={busy || !canInvite}>
             <Copy className="w-4 h-4 mr-2" />
-            {copying ? "Copying..." : "Copy Invite Link"}
+            {pendingAction === "copy" ? "Copying..." : "Copy Invite Link"}
           </Button>
         </DialogFooter>
       </DialogContent>

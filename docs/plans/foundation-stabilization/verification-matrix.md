@@ -1,5 +1,119 @@
 # Foundation verification matrix
 
+## SEC-02e local verification
+
+December 11, 2026 Pacific. Chris approved 24 repository paths on the verified SEC-02d tree `623a1f4d20606bbf736e42735c576bfb111681d5`. Migration `20261212042848` and both email handlers were exercised together. Each runtime used a fresh PostgreSQL 17.12 database, GoTrue v2.177.0, PostgREST and Supabase Edge Runtime on loopback. Synthetic profiles, controlled provider responses and a locally captured email allowed verification without external delivery.
+
+| Check | Observed result |
+| --- | --- |
+| Roles, tenants and sessions | Two Team Leaders in one agency saw their own direct Agent invitations. An upline transfer took effect on the next request. A home Admin managed an older invitation with no issuer. A second agency stayed separate. Agent, Control Center-only, inactive, downgraded, View As, stale-revision and revoked sessions were refused. A new session could not inherit an earlier browser request. |
+| Platform owner and first Admin | Chris’s platform flag allowed a specific ordinary cross-agency resend. The target agency and outcome were audited. Cross-agency copy and revoke were refused. The first-Admin invitation was excluded from ordinary operations. The protected provisioning, receipt, cooldown, signup and confirmation tests also passed. |
+| Copy, send and retry | Four concurrent Copy requests created one invitation and caused zero email handoffs. Four sends with one operation ID caused one handoff. Three competing resends at the same displayed version caused one handoff. Provider refusal allowed an explicit retry. Missing, conflicting or interrupted acknowledgment held further sends. A held request stayed held on replay after its earlier handoff settled. |
+| Grants and response data | Direct table and column privileges were absent for anonymous and authenticated roles, including inherited privileges. The table remained outside publications. List responses contained only 14 display and action fields. A single explicit Copy released a link. Public display returned seven fields. Accepted, expired and revoked links masked personal and agency details. |
+| Signup and pause | Ordinary Agent, Team Leader and Admin invitations completed the protected signup and one-use confirmation flow. A pending email could settle exactly once during the management pause. An existing invitation remained usable for signup, confirmation and login. Expired signup confirmations were replaced through both local Auth mail configurations and redeemed once with the original password. |
+| Runtime results | 92 named checks passed with local SMTP and 94 passed with a signed local email hook. Each environment closed its six listeners and removed its private fixtures. |
+| Historical behavior | The original W13 direct-writer assertions passed on all seven historical schema states, plus their environment check. The other 182 historical test cases were unselected. The original eight invitation SQL assertions passed in each of S2 and S3, including the administrative status transition. The candidate separately enforced signup-bound acceptance and accepted a valid same-agency upline through the supported issuer. |
+| Mixed versions | An older client received a refresh/error response for its direct list, issue and ID-only resend. The old issue handler rejected the new command without storing an invitation or dispatching email. The retired acceptance endpoint retained its read-only lookup and 410 refusal. The release still requires draining the old privileged writer. |
+| Browser | Chromium rendered the actual modal and list at 375 × 812 and 1280 × 800 in light and dark themes with synthetic transport. Keyboard copy and revoke worked. Focus reached the first field, returned to the opener and moved to Refresh after revoke. All four layouts had zero horizontal overflow and zero email handoffs. |
+| Automated suites | 489 assertions passed across 28 Vitest files. Deno passed 73 signup, 56 retired acceptance and 63 mail-template cases. Both changed handlers passed type checking against the pinned SDK with the existing typed HTTP boundary and passed lint with the existing URL-import convention. |
+| TypeScript and build | `npx tsc --noEmit` and the production build passed. The application-level check returned 72 inherited diagnostics in 44 files, down from 73 in 45. ESLint reported 10 inherited errors and 138 warnings, down from 10 and 147. Normalized comparisons found no new diagnostics. |
+| Database advisors | The disposable database had 15 warnings and 26 informational findings before the migration, then 15 warnings and 27 informational findings afterward. The extra informational finding was the new private receipt index, which had no recorded use when advisors ran immediately after migration. |
+
+The fixture included the schema and services used by these operations. A full hosted-schema rehearsal, real mail delivery and a production rollout remain separate. The review packet includes the per-suite counts, both runtime receipts, four browser configurations, file hashes and Git replay results.
+
+
+## SEC-02d local verification
+
+December 11, 2026 Pacific. Chris approved 23 local paths on SEC-02c commit `7220bfe505bce7461f6e9d84ae095792f31079be`, tree `868fe1fb2e151380c398ca3d4cd29ccf04c351f6`. The CLI generated migration `20261212031911` after `20261212001623`. Each native run started fresh with only loopback, two synthetic agencies, GoTrue migrations, the prior signup fixture and the repository’s organization seed functions. The existing HTTP-queue stub has no transport. All six listeners closed and each temporary service directory was removed.
+
+| Contract | Observed result |
+| --- | --- |
+| Sole platform owner | Production read-only inspection found Chris Garness as the only flagged or Super Admin-labeled profile. The local profile check prevents assigning the flag or label to another UUID. New issue, direct insert and resend refuse Super Admin invitations. |
+| Eligibility | A valid anonymous request and signed-in Agent, Team Leader and agency Admin were refused. The isolated SQL cases covered an expired access token, stale session revision, revoked session, inactive or unconfirmed owner, missing agreement, home-agency mismatch, View As, missing platform claim, flag downgrade and Control Center role alone. A post-save downgrade refused the send. Private receipts deny direct client access. |
+| One commit | Four simultaneous submissions of the same operation yielded one newly created receipt and three replays. Two live sessions of the sole operator used distinct keys for the same slug and only one succeeded. Duplicate or incompatible details failed. A missing-request reconciliation closed the key against late arrival. |
+| Committed effects | Exactly one organization, branding row, Pending Admin invitation, inert Twilio queue item and agency-created notice. Six dispositions, six appointment types, eleven pipeline stages, eight lead sources and three standard lead fields were seeded. The operator remained in their home agency. The Auth user count stayed level until the invitee signed up. |
+| Atomic failures | Nine injected storage failures and four silently skipped inserts rolled back. This included failures caught by inherited seed triggers. Replays and receipt lookup returned the original identifiers. Reconciliation survived deletion of a fixture invitation and reported its unavailable state. |
+| Email handoff | Three simultaneous sends produced one provider attempt. Tests covered explicit acceptance with an ID, rejection, missing configuration, malformed or conflicting acknowledgments, lost transport, and a missing reply before or after receipt settlement. Indeterminate handoffs held further attempts. A definite decline required an explicit retry, the current attempt number and a 60-second cooldown. The stored limit is three total claims. |
+| Signup and pause | The first Admin accepted via SEC-02c, confirmed a single-use link, signed in with the original password and could read only their agency. Receipt status reflected acceptance. The populated SEC-02d pause held existing first-Admin sends and new provisioning, preserved reconciliation, and allowed an outstanding confirmation and existing account sign-in. The two retired operations remained at 410 and non-invite signup at 403. |
+| Existing callers | The original W13 callback ran against the candidate with the actual `usersSupabaseApi.createInvitation` helper, PostgREST and an ordinary Admin JWT. The deleted and foreign uplines were refused and the active same-agency upline succeeded. The historical multi-state hierarchy suite was not rerun. Ordinary Admin, Team Leader direct-downline and flagged staff resend scopes were checked separately. |
+| Confirmation recovery | GoTrue v2.177.0 returned 429 for an immediate signup resend. With the original link demonstrably expired and public signup disabled, signup resend returned 200 and generated one message in each of two configurations. Local SMTP and the signed local email hook each yielded one successful redemption, rejection on reuse, and sign-in with the existing password. The expired original remained unusable. A repeated signed hook event resulted in one local handoff. An unsigned event was refused. |
+| Password reset | A separate unconfirmed fixture account received one password-recovery message per transport. Redeeming it once established a session and confirmed the account. The old password still signed in. A confirmation recovery feature must use the signup-confirmation operation. |
+| Browser | Production-built styles and the actual wizard ran in isolated Chromium 149 with a synthetic transport. Desktop 1280 × 800 and phone 375 × 812 passed in light and dark. Error focus, keyboard submission, focus restoration and zero horizontal overflow passed in all four combinations. The full hosted dashboard was outside the rehearsal. |
+
+### Commands and receipts
+
+| Verification | Outcome |
+| --- | --- |
+| Fenced Vitest, invitation, signup, confirmation, session authority, View As and provisioning suites | 494 passing tests in 27 files. |
+| Fenced Deno handler regressions and mail renderer | 73 signup tests, 56 retirement tests and 63 mail tests passed. Native Edge v1.73.0 executed the protected invitation send. Static Deno checking of both changed handlers passed with the pinned SDK and a typed boundary for the legacy server and mail imports. Direct Deno 2 checking of the entire legacy Deno 1 HTTP library produces upstream runtime-type diagnostics. |
+| `npx tsc --noEmit`, `npm run build` | Passed. |
+| `npx tsc -p tsconfig.app.json --noEmit`, `npm run lint` | 73 application diagnostics in 45 files. Lint found 10 errors and 147 warnings. Full normalized output matched the SEC-02c baseline after ignoring worktree prefixes and shifted line numbers. |
+| Supabase CLI 2.84.5 `db advisors` on the disposable database, before and after the candidate | Identical sets of 40 findings, 25 informational and 15 warnings. The fixture has a different schema inventory from production. |
+| Git checks | The delivery receipt lists all 23 paths, exact commit and tree, patch SHA-256, whitespace check and an independent patch replay from the SEC-02c tree. |
+
+| File or receipt | SHA-256 |
+| --- | --- |
+| Candidate migration | `f4be9455aa7dead1a4259a5b0263ff9d8a10958b801194edbfafe8921a6d3c8f` |
+| Pause SQL | `c79fd08ba41464914add65762659ba5cdd223e1283443c95d8e762ac5acd7ca2` |
+| Rollback-only SQL tests | `de4de856065f99d4aee7ccb7c60a4b66c70d29162a8c583056e6e64436b062b1` |
+| Native SMTP rehearsal | `5bce0128953070f070b5144a9bd49b4d317ca69a535dc6a78c786352b4add87e` |
+| Native signed-hook rehearsal | `5e0b04fdb4dc39d64142b443d703fa11682a31150b5bf46414322fb02c450874` |
+| Browser geometry and keyboard checks | `4f5ee8a38f52ef6d15d75241052d19a385facc6340dbc2411c80eb9e54b3a134` |
+
+The two local sender tests use synthetic delivery adapters. Provider acceptance describes the handoff. Inbox placement, real Twilio provisioning, the hosted Auth mail route and full database replay require separate evidence. No hosted configuration or product data was changed. [Release decisions](checkpoint.md)
+
+## SEC-02c local verification
+
+**December 12, 2026 UTC · December 11 Pacific.** The approved local batch covers 18 paths on the PR #559 merge tree. No remote CI or hosted change. See the [checkpoint](checkpoint.md) for release blockers. All numbers below refer to isolated runs.
+
+### Transaction, access and recovery
+
+| Test | Observed result |
+| --- | --- |
+| Isolation | Fresh PostgreSQL 17.12, GoTrue 2.177.0 with 54 Auth migration versions, PostgREST 13.0.7, Edge Runtime 1.73.0 and Supabase JS 2.98.0. Two synthetic agencies. Only loopback, nonlocal route unreachable, no cron or network extension, no real secrets, HTTPS links handled locally, mail captured or refused. All four runs shut down, all six ports closed per run and temporary data directories removed. Zero unexpected proxy requests. |
+| Upgrade | The pre-migration Auth probe returned and stored the supplied UUID. The migration preserved fingerprints of all 23 original tables and added one private table. The fixture uses 43 selected excerpts from five migrations. SQL assertions rolled back with matching snapshots. The candidate had 11 read-only windows and the prior writer had seven. Each compared 24 relations without differences. This measures a populated subset only. |
+| Database guards | Verified RPC and table privileges, RLS enabled, exact email including literal wildcard, finite expiry, expired and superseded grants, wrong user or address, premature confirmation, forged acceptance by insert or update, skipped insert and outer rollback. No account, profile, acceptance or registration notice survived an aborted signup. A normal delete could not erase an unresolved committed receipt. Deletion after resolution and a synthetic organization cascade both worked. |
+| Authorization | Six unauthenticated or user RPC calls denied. Direct Auth signup returned 422, self-service returned 403, unbound Auth admin creation returned 500 without a write. Agent and Team Leader from different agencies could sign in only after local verification. Each redeemed a link once, replay produced no session, and JWT, authority and agency reads matched. The Admin row without issuer or upline produced no platform privilege. Unknown role, Super Admin invitation and inactive upline were refused. |
+| Issuing invitations | A supplemental transaction temporarily granted the fixture its baseline authenticated INSERT and DELETE on invitations. With synthetic Admin and Super Admin claims, a dashboard-style INSERT returning ID and token plus Pending DELETE worked in the actor's own agency. RLS rejected the other agency with 42501 on both sides of the migration. All changes rolled back and data fingerprints matched. This models the database policy separately from real Auth and dashboard UI. No hosted issuer result is inferred. |
+| Concurrency | Synchronized submissions returned 200 and 409, one user and one captured message. After grant, separate changes to revocation, token, email, expiration in the past or future, role, upline, issuer, agency, licenses and commission all failed. Expiry while waiting under lock also failed. Stale grants could neither create an account nor cancel a replacement. |
+| Interrupted writes | Duplicate email, forced profile failure and a dropped request before Auth insertion left Pending. Profile failure and the dropped request both permitted a later retry. Forced cleanup failure gave an unknown result with zero sends, then busy. After cleanup the late insert failed and a fresh attempt succeeded. A lost Auth response after commit resolved once. A dropped resolution request or response gave an unknown result without automatic mail. |
+| Delivery and effects | A failed link or refused send kept the unconfirmed account and consumed invitation. Login failed while unconfirmed. Nine messages captured, one refused. Fifteen distinct registration subjects matched 15 users, including two seeds. The test HTTP queue remained empty. Legacy direct acceptance returned 410 on 81 candidate and 41 previous-writer requests. |
+| Transition and pause | The unmodified v79 writer read the invitation and its PATCH failed with 400. No account, message or data change. The pause removed uncommitted proof, stopped new admissions and late Auth writes and preserved first resolution of a committed attempt. The second resolution returned unknown. Existing login returned 200. A pre-pause Admin link redeemed with 303 followed by login 200. |
+
+### Automated checks
+
+| Check | Result |
+| --- | --- |
+| Toolchain | Node 22.16.0, npm 10.9.2, TypeScript 5.8.3, Vitest 3.2.4, Deno 2.5.6, esbuild 0.21.5, Supabase CLI 2.84.5 for the migration filename. Reused installed lockfile dependencies in a separate checkout. No dependency or lockfile change. |
+| Edge | Deno check and lint passed. Test formatting passed at width 110. `create-user` passed 73 cases including preflight, six 403 refusals and transport, grant, resolution and provider failures. All 20 deliberate regressions detected. `accept-invite` passed 56 with all 12 negative controls detected. Neither suite recorded unexpected transport. |
+| Mail | 62/62 passed. First invocation passed 61 and failed to read two entrypoints required for a source assertion. Granted local read of only the invite-user and send-invite-email entrypoints in addition to the synthetic site variable. No production change or assertion removal. |
+| Browser components | Vitest passed 487/487 in 25 files with no reported unhandled errors. Includes 23 signup payload, 27 signup screen and 19 confirmation screen tests. The five-file regression command passed 102/102 and overlaps the 25 files. React Router future warnings remain. Tests exercise components and routing in jsdom. No real browser, inbox or production sign-in was exercised. |
+| Types and lint | Root `npx tsc --noEmit` exited 0. Application `npx tsc -p tsconfig.app.json --noEmit` exited 2 with 73 diagnostics across 45 files. Its log was byte-identical to the preceding integration baseline. `npm run lint` exited 1 with the same 10 errors and 147 warnings. After path normalization only three existing AuthContext warning line numbers moved. |
+| Build | `npm run build` exited 0, 58 output files, large chunk warning. Git whitespace and exact path checks are required before handoff. Full Vitest, historical SQL suites, hosted advisors, full schema replay, restore and remote checks remain outside these results. |
+
+### Evidence and reproduction
+
+The native receipt SHA-256 is `0fe53143ab84e03dd28e3267f640181628c0fdd6afb0fad31f30d3f40d654afe`. Extract separately, check `SHA256SUMS` and run `python3 scripts/verify.py --archived` offline. Its reproduction guide identifies local inputs and hashes. With those inputs prepared, use only the disposable harness, never a linked project.
+
+```bash
+# Inside the isolated native kit
+bash run.sh probe
+bash run.sh sql
+bash run.sh v79
+bash run.sh repo
+python3 scripts/verify.py
+```
+
+For Deno use the [offline SDK setup](#reproducing-the-local-signup-check) and the updated mail adapter. Run the supplied socket-denying runner from the checkout as described in the verification archive. The previous-writer test needs the pinned v79 bundle. No service credentials, provider responses, product source files or service binaries are required to verify the archived native receipts.
+
+| Input | SHA-256 |
+| --- | --- |
+| Forward migration | `90a364d3ba9ae454f2f6991c06021febf25b536c209c1129f8a36e4330b5dd01` |
+| Pause | `7d58e1ad66518342b2ffafc717476790062613bf9f57eb2591331e424f2dca11` |
+| SQL test | `edd8e62f749d4e685f1dffbe535702f5ce99725fd4afb058990fe0c3a00fcf1e` |
+| create-user entrypoint | `3ea30170e223c2f2d040d85c321df86e1af7d292857fc034bc529556efcf3f54` |
+| Application diagnostic log | `3ebfe6dbe21f2dceb218bb94826abd0bcf64e3048cdd3a3d9a1bbb0677b48580` |
+
 ## SEC-02b production verification
 
 **December 11, 2026, Pacific.** Chris accepted possible interruption to external clients of direct invitation acceptance, then approved one Supabase deployment, two non-writing requests, advisor reads and a 30-minute observation. Website invitation lookup and signup remain separate. No GitHub publication, merge, frontend promotion, migration, customer invitation or real communication.

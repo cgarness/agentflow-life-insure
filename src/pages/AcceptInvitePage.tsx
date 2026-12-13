@@ -24,18 +24,16 @@ import { cn } from "@/lib/utils";
 
 type InviteError = { title: string; message: string; icon: LucideIcon; tone: "error" | "warning" | "info" };
 
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-type Invitation = any;
+type Invitation = NonNullable<Awaited<ReturnType<typeof usersApi.getInvitationByToken>>>;
 
-const AcceptInvitePage: React.FC = () => {
+const InvitationLanding = ({ search }: { search: string }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<InviteError | null>(null);
   const [invite, setInvite] = useState<Invitation>(null);
-  const location = useLocation();
   const navigate = useNavigate();
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
+    const params = new URLSearchParams(search);
     const token = params.get("token");
 
     if (!token) {
@@ -69,10 +67,10 @@ const AcceptInvitePage: React.FC = () => {
             icon: Ban,
             tone: "error",
           });
-        } else if (inv.status === "Expired" || new Date(inv.expires_at) < new Date()) {
+        } else if (inv.status === "Expired" || (inv.status === "Pending" && (!inv.expires_at || !(Date.parse(inv.expires_at) > Date.now())))) {
           setError({
             title: "Invitation expired",
-            message: "This invitation expired after 7 days. Please request a new link.",
+            message: "Ask your agency administrator for a new invitation.",
             icon: Clock,
             tone: "warning",
           });
@@ -83,13 +81,14 @@ const AcceptInvitePage: React.FC = () => {
             icon: CheckCircle2,
             tone: "info",
           });
-        } else {
+        } else if (inv.status === "Pending") {
           setInvite(inv);
+        } else {
+          setError({ title: "Invalid invitation", message: "Please check your invitation link.", icon: XCircle, tone: "error" });
         }
       })
-      .catch((e) => {
+      .catch(() => {
         if (cancelled) return;
-        console.error("Failed to fetch invitation:", e);
         setError({
           title: "Verification failed",
           message: "We couldn't verify this invitation. Please try again in a moment.",
@@ -104,12 +103,12 @@ const AcceptInvitePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [location.search]);
+  }, [search]);
 
   const handleAccept = () => {
-    const params = new URLSearchParams(location.search);
+    const params = new URLSearchParams(search);
     const token = params.get("token");
-    navigate(`/signup?token=${token}`);
+    if (token) navigate(`/signup?token=${encodeURIComponent(token)}`, { replace: true });
   };
 
   if (loading) {
@@ -132,7 +131,7 @@ const AcceptInvitePage: React.FC = () => {
     );
   }
 
-  const orgName = invite.org_name || invite.organizations?.name || "AgentFlow";
+  const orgName = invite.org_name || "AgentFlow";
 
   return (
     <AuthShell>
@@ -156,4 +155,7 @@ const AcceptInvitePage: React.FC = () => {
   );
 };
 
-export default AcceptInvitePage;
+export default function AcceptInvitePage() {
+  const { search } = useLocation();
+  return <InvitationLanding key={search} search={search} />;
+}

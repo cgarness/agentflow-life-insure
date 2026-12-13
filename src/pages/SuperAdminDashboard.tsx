@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Building2, Users, PhoneCall, DollarSign, Plus, Search,
-  MoreHorizontal, ExternalLink, Loader2, CheckCircle2, ArrowRight,
+  MoreHorizontal, ExternalLink, Loader2, CheckCircle2,
   ShieldCheck, Activity,
 } from "lucide-react";
 import SystemMonitoringTab from "@/components/super-admin/system/SystemMonitoringTab";
@@ -11,11 +11,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle,
-  DialogDescription, DialogFooter,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuTrigger,
@@ -23,8 +18,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { usersSupabaseApi } from "@/lib/supabase-users";
-import { BRANDING_DEFAULTS } from "@/components/settings/brandingConfig";
+import AgencyProvisioningWizard from "@/components/super-admin/provisioning/AgencyProvisioningWizard";
 import ProvisioningPanel from "@/components/super-admin/provisioning/ProvisioningPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Mail, RefreshCw } from "lucide-react";
@@ -107,264 +101,18 @@ const HealthTile: React.FC<{
   </Card>
 );
 
-// ---- Provisioning Wizard ----
-const ProvisioningWizard: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-}> = ({ open, onClose, onSuccess }) => {
-  const { toast } = useToast();
-  const [step, setStep] = useState(1);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({
-    orgName: "",
-    orgSlug: "",
-    adminFirstName: "",
-    adminLastName: "",
-    adminEmail: "",
-  });
-  const [createdOrgId, setCreatedOrgId] = useState<string | null>(null);
-
-  const resetForm = () => {
-    setStep(1);
-    setForm({ orgName: "", orgSlug: "", adminFirstName: "", adminLastName: "", adminEmail: "" });
-    setCreatedOrgId(null);
-    setSaving(false);
-  };
-
-  const handleClose = () => {
-    resetForm();
-    onClose();
-  };
-
-  const handleCreateOrg = async () => {
-    if (!form.orgName.trim()) {
-      toast({ title: "Agency name is required", variant: "destructive" });
-      return;
-    }
-    setSaving(true);
-    try {
-      const slug = form.orgSlug.trim() || form.orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      const { data, error } = await supabase
-        .from("organizations")
-        .insert({ name: form.orgName.trim(), slug })
-        .select("id")
-        .single();
-      if (error) throw error;
-      const orgId = data.id;
-      const { error: brandError } = await supabase.from("company_settings").upsert(
-        {
-          organization_id: orgId,
-          company_name: form.orgName.trim(),
-          logo_url: null,
-          logo_name: null,
-          favicon_url: null,
-          favicon_name: null,
-          timezone: BRANDING_DEFAULTS.timezone,
-          time_format: BRANDING_DEFAULTS.timeFormat,
-          company_phone: "",
-          website_url: "",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "organization_id" }
-      );
-      if (brandError) {
-        console.warn("Provision wizard: company_settings upsert", brandError);
-        toast({
-          title: "Agency created",
-          description: `Organization row is ready; Company Branding could not be saved yet (${brandError.message}).`,
-          variant: "destructive",
-        });
-      } else {
-        toast({ title: "Agency created", description: `"${form.orgName}" is ready.` });
-      }
-      setCreatedOrgId(orgId);
-      setStep(2);
-    } catch (e: any) {
-      toast({ title: "Failed to create agency", description: e.message, variant: "destructive" });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleInviteAdmin = async () => {
-    if (!form.adminEmail.trim() || !form.adminFirstName.trim()) {
-      toast({ title: "Admin name and email are required", variant: "destructive" });
-      return;
-    }
-    setSaving(true);
-    try {
-      const { id: invitationId } = await usersSupabaseApi.createInvitation(
-        {
-          firstName: form.adminFirstName,
-          lastName: form.adminLastName,
-          email: form.adminEmail,
-          role: "Admin" as any,
-          licensedStates: [],
-          commissionLevel: "0%",
-        },
-        createdOrgId!
-      );
-
-      // The invitation row exists at this point — an email failure must not
-      // push the wizard back into re-creating a duplicate invitation.
-      try {
-        await usersSupabaseApi.sendInviteEmail(invitationId);
-        toast({ title: "Admin invited", description: `Invitation sent to ${form.adminEmail}` });
-      } catch {
-        // Note: the new agency's Pending Invites table is not reachable from
-        // the super-admin console (it is scoped to the viewer's own org), so
-        // do not point the operator at a screen that cannot show this row.
-        toast({
-          title: "Invitation recorded",
-          description:
-            "The agency and invitation were created, but the invitation email failed to send. Share the invite link with the admin directly, or retry from the agency's own User Management.",
-        });
-      }
-      setStep(3);
-    } catch (e: any) {
-      toast({ title: "Failed to invite admin", description: e.message, variant: "destructive" });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Provision New Agency</DialogTitle>
-          <DialogDescription>
-            {step === 1 && "Step 1 of 3 — Create the agency."}
-            {step === 2 && "Step 2 of 3 — Invite the first Admin."}
-            {step === 3 && "Step 3 of 3 — All done!"}
-          </DialogDescription>
-        </DialogHeader>
-
-        {/* Step indicators */}
-        <div className="flex items-center justify-center gap-2 my-2">
-          {[1, 2, 3].map((s) => (
-            <div
-              key={s}
-              className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
-                s === step
-                  ? "bg-primary text-primary-foreground scale-110"
-                  : s < step
-                    ? "bg-primary/20 text-primary"
-                    : "bg-muted text-muted-foreground"
-              }`}
-            >
-              {s < step ? <CheckCircle2 className="w-4 h-4" /> : s}
-            </div>
-          ))}
-        </div>
-
-        {step === 1 && (
-          <div className="space-y-4">
-            <div>
-              <Label>Agency Name *</Label>
-              <Input
-                value={form.orgName}
-                onChange={(e) => setForm((p) => ({ ...p, orgName: e.target.value }))}
-                placeholder="Apex Life Insurance Agency"
-                autoFocus
-              />
-            </div>
-            <div>
-              <Label>URL Slug (optional)</Label>
-              <Input
-                value={form.orgSlug}
-                onChange={(e) => setForm((p) => ({ ...p, orgSlug: e.target.value }))}
-                placeholder="apex-life"
-              />
-              <p className="text-xs text-muted-foreground mt-1">Leave blank to auto-generate from name.</p>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>First Name *</Label>
-                <Input
-                  value={form.adminFirstName}
-                  onChange={(e) => setForm((p) => ({ ...p, adminFirstName: e.target.value }))}
-                  autoFocus
-                />
-              </div>
-              <div>
-                <Label>Last Name</Label>
-                <Input
-                  value={form.adminLastName}
-                  onChange={(e) => setForm((p) => ({ ...p, adminLastName: e.target.value }))}
-                />
-              </div>
-            </div>
-            <div>
-              <Label>Admin Email *</Label>
-              <Input
-                type="email"
-                value={form.adminEmail}
-                onChange={(e) => setForm((p) => ({ ...p, adminEmail: e.target.value }))}
-                placeholder="admin@agency.com"
-              />
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="text-center py-6 space-y-3">
-            <CheckCircle2 className="w-16 h-16 text-green-500 mx-auto" />
-            <h3 className="text-lg font-semibold">Agency provisioned</h3>
-            <p className="text-sm text-muted-foreground">
-              <strong>{form.orgName}</strong> has been created and an invitation has been sent to{" "}
-              <strong>{form.adminEmail}</strong>.
-            </p>
-          </div>
-        )}
-
-        <DialogFooter>
-          {step === 1 && (
-            <Button onClick={handleCreateOrg} disabled={saving}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-              Create agency
-              <ArrowRight className="w-4 h-4 ml-2" />
-            </Button>
-          )}
-          {step === 2 && (
-            <Button onClick={handleInviteAdmin} disabled={saving}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-              Send Invitation
-              <ArrowRight className="w-4 h-4 ml-2" />
-            </Button>
-          )}
-          {step === 3 && (
-            <Button
-              onClick={() => {
-                handleClose();
-                onSuccess();
-              }}
-            >
-              Done
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
 // ---- Main Dashboard ----
 const SuperAdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { profile, realProfile } = useAuth();
+  const { profile, realProfile, isImpersonating, automationSessionRevision, isRealProfilePending } = useAuth();
+  const operator = !isImpersonating && !isRealProfilePending && realProfile?.status === "Active" && realProfile.is_super_admin ? realProfile.id : null;
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<OrgStatusFilter>("All");
   const [wizardOpen, setWizardOpen] = useState(false);
+  useEffect(() => { if (!operator || automationSessionRevision == null) setWizardOpen(false); }, [operator, automationSessionRevision]);
   const [totalUsers, setTotalUsers] = useState(0);
   const [totalLeads, setTotalLeads] = useState(0);
   const [activeCalls, setActiveCalls] = useState(0);
@@ -562,7 +310,7 @@ const SuperAdminDashboard: React.FC = () => {
             <ShieldCheck className="w-4 h-4" />
             Verify Security Badge
           </Button>
-          <Button onClick={() => setWizardOpen(true)} className="gap-2">
+          <Button id="new-agency-trigger" disabled={!operator || automationSessionRevision == null} onClick={() => setWizardOpen(true)} className="gap-2">
             <Plus className="w-4 h-4" />
             New Agency
           </Button>
@@ -898,7 +646,10 @@ const SuperAdminDashboard: React.FC = () => {
       </Tabs>
  
       {/* Provisioning Wizard */}
-      <ProvisioningWizard open={wizardOpen} onClose={() => setWizardOpen(false)} onSuccess={fetchData} />
+      {wizardOpen && operator && automationSessionRevision != null && (
+        <AgencyProvisioningWizard key={operator + ":" + automationSessionRevision} operator={operator} revision={automationSessionRevision}
+          onClose={() => setWizardOpen(false)} onCommit={fetchData} />
+      )}
     </div>
   );
 };

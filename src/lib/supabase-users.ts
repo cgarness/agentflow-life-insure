@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { loadPerformanceSummary, loadPerformanceDetails } from "@/lib/performanceSummary";
 import { formatTalkTime } from "@/components/leaderboard/leaderboardTypes";
 
@@ -5,6 +6,128 @@ import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
 import { User, UserProfile, UserRole, UserStatus } from "@/lib/types";
 import { appointmentSetterOrExpression } from "@/lib/appointmentAttribution";
+
+export const agencyDetailsSchema = z.object({
+  name: z.string().trim().min(1, "Enter an agency name").max(120),
+  slug: z.string().trim().toLowerCase().max(80).regex(/^$|^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use letters, numbers and single hyphens"),
+}).superRefine(({ name, slug }, ctx) => {
+  const chosen = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!chosen || chosen.length > 80 || ["admin","api","auth","www","super-admin","login","signup","control-center","accept-invite"].includes(chosen)) {
+    ctx.addIssue({ code: "custom", path: ["slug"], message: "Choose a different URL slug" });
+  }
+});
+export const firstAdminSchema = z.object({
+  firstName: z.string().trim().min(1, "Enter the Admin’s first name").max(80),
+  lastName: z.string().trim().max(80),
+  email: z.string().trim().email("Enter a valid email address").max(254).toLowerCase(),
+});
+export type AgencyDetails = z.infer<typeof agencyDetailsSchema> & z.infer<typeof firstAdminSchema>;
+const committedAgency = z.object({
+  state: z.literal("committed"), created: z.boolean(), organization_id: z.string().uuid(), invitation_id: z.string().uuid(),
+  invitation_status: z.enum(["pending", "accepted", "unavailable"]),
+  delivery: z.enum(["unsent", "sending", "accepted", "declined", "unknown"]), attempt: z.number().int().min(0).max(3),
+});
+const resolvedAgency = z.discriminatedUnion("state", [committedAgency, z.object({ state: z.literal("closed") })]);
+export type AgencyReceipt = z.infer<typeof committedAgency>;
+export class AgencySaveRefused extends Error {}
+
+export async function saveFirstAgency(request: string, revision: number, details: AgencyDetails): Promise<AgencyReceipt> {
+  const { data, error } = await supabase.rpc("provision_first_agency_admin", {
+    p_request_id: request, p_revision: revision, p_name: details.name, p_slug: details.slug,
+    p_first_name: details.firstName, p_last_name: details.lastName, p_email: details.email,
+  });
+  if (error && ["22023","23505","42501","23514","P0001"].includes(error.code)) {
+    throw new AgencySaveRefused(error.code === "42501" ? "Access changed. Reopen the wizard in your own session."
+      : error.code === "23505" ? "The agency slug or Admin email is unavailable." : "Could not save. Review the agency and Admin details.");
+  }
+  if (error) throw new Error("Check the saved request");
+  return committedAgency.parse(data);
+}
+export async function checkFirstAgency(request: string, revision: number) {
+  const { data, error } = await supabase.rpc("resolve_first_agency_admin", { p_request_id: request, p_revision: revision });
+  if (error) throw new Error("Request status unavailable");
+  return resolvedAgency.parse(data);
+}
+
+const pendingInvitation = z.object({
+  id: z.string().uuid(), first_name: z.string().nullable(), last_name: z.string().nullable(), email: z.string(),
+  role: z.enum(["Agent", "Team Leader", "Admin"]), status: z.enum(["Pending", "Expired"]),
+  created_at: z.string(), expires_at: z.string().nullable(), can_copy: z.boolean(), can_resend: z.boolean(),
+  can_revoke: z.boolean(), send_version: z.number().int().nonnegative(), delivery_held: z.boolean(),
+  last_delivery: z.enum(["accepted", "declined", "sending", "unknown"]).nullable(),
+});
+export type PendingInvitation = z.infer<typeof pendingInvitation>;
+const mailResult = z.object({ invitation_id: z.string().uuid(), delivery: z.enum(["accepted", "declined", "sending", "unknown", "held"]) });
+const copyResult = z.object({ invitation_id: z.string().uuid(), link: z.string().url() });
+
+// Scope is a UI consistency check. Auth and the database enforce the signed identity and live permissions.
+export function invitationSessionScope(actor: string | undefined, organization: string | null | undefined, bearer: string | undefined) {
+  if (!actor || !organization || !bearer) return "";
+  try {
+    const payload = JSON.parse(atob(bearer.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (payload.sub !== actor || payload.org_id !== organization || payload.app_metadata?.organization_id !== organization ||
+        !z.string().uuid().safeParse(payload.session_id).success) return "";
+    return [actor, organization, payload.session_id].join(".");
+  } catch { return ""; }
+}
+
+async function invitationCommand<Result extends z.ZodTypeAny>(scope: string, body: Record<string, unknown>, schema: Result): Promise<z.infer<Result>> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!scope || !session || invitationSessionScope(session.user.id, session.user.app_metadata.organization_id, session.access_token) !== scope) {
+    throw new Error("Invitation access changed. Reopen your own agency session.");
+  }
+  const { data, error } = await supabase.functions.invoke("invite-user", {
+    body, headers: { Authorization: "Bearer " + session.access_token },
+  });
+  if (error || data?.success !== true) {
+    const status = (error as { context?: Response } | null)?.context?.status;
+    throw new Error(status === 401 || status === 403 ? "Invitation access changed. Reopen your own agency session."
+      : status === 404 ? "Invitation unavailable." : status === 409 ? "Review the invitation details and refresh Pending Invites."
+      : "Check Pending Invites before trying again.");
+  }
+  return schema.parse(data);
+}
+
+// Persist only a digest and an opaque operation ID, including across a page reload.
+const fallbackRequests = new Map<string, string>();
+export async function invitationRequestId(scope: string, details: unknown) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(details)));
+  const digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
+  const key = "agentflow.team-invitation." + scope;
+  let previous = fallbackRequests.get(key);
+  try { previous = sessionStorage.getItem(key) ?? previous; } catch { /* Private browsing. */ }
+  if (previous?.startsWith(digest + ":")) return previous.slice(digest.length + 1);
+  const id = crypto.randomUUID();
+  const saved = digest + ":" + id;
+  fallbackRequests.set(key, saved);
+  try { sessionStorage.setItem(key, saved); } catch { /* Keep the same ID in this tab. */ }
+  return id;
+}
+export function clearInvitationRequest(scope: string) {
+  const key = "agentflow.team-invitation." + scope;
+  fallbackRequests.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* In-memory state is already clear. */ }
+}
+
+type InviteDetails = { firstName: string; lastName: string; email: string; role: UserRole;
+  uplineId?: string | null; licensedStates: { state: string; licenseNumber: string }[]; commissionLevel: string };
+export const invitationManagement = {
+  list: async (scope: string, revision: number) => (await invitationCommand(scope, { action: "list", revision }, z.object({ rows: z.array(pendingInvitation) }))).rows,
+  issueCopy: (scope: string, revision: number, operation_id: string, details: InviteDetails) =>
+    invitationCommand(scope, { action: "issue-copy", revision, operation_id, details }, copyResult),
+  issueSend: (scope: string, revision: number, operation_id: string, details: InviteDetails) =>
+    invitationCommand(scope, { action: "issue-send", revision, operation_id, details }, mailResult),
+  copy: (scope: string, revision: number, invitation_id: string) => invitationCommand(scope, { action: "copy", revision, invitation_id }, copyResult),
+  resend: (scope: string, revision: number, invitation_id: string, operation_id: string, expected: number) =>
+    invitationCommand(scope, { action: "resend", revision, invitation_id, operation_id, details: { expected } }, mailResult),
+  revoke: (scope: string, revision: number, invitation_id: string) =>
+    invitationCommand(scope, { action: "revoke", revision, invitation_id }, z.object({ revoked: z.boolean() })),
+};
+export function invitationDeliveryMessage(delivery: z.infer<typeof mailResult>["delivery"]) {
+  if (delivery === "accepted") return "Email provider accepted the invitation.";
+  if (delivery === "declined") return "Email declined. You can resend from Pending Invites.";
+  return "Email status unconfirmed. Check Pending Invites before sending again.";
+}
 
 function rowToUser(row: any): User & { profile: UserProfile } {
   return {
@@ -636,34 +759,6 @@ export const usersSupabaseApi = {
     return u.profile;
   },
 
-  async invite(data: { firstName: string; lastName: string; email: string; role: UserRole; licensedStates: { state: string; licenseNumber: string }[]; commissionLevel: string; uplineId?: string }): Promise<{ invitation_id: string; token: string; email_sent: boolean }> {
-    const { data: { session } } = await supabase.auth.getSession();
-    const response = await fetch(
-      `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/invite-user`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({
-          email: data.email,
-          firstName: data.firstName,
-          lastName: data.lastName,
-          role: data.role,
-          licensedStates: data.licensedStates,
-          commissionLevel: data.commissionLevel,
-          uplineId: data.uplineId,
-        }),
-      }
-    );
-    const result = await response.json();
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || "Failed to invite user");
-    }
-    return { invitation_id: result.invitation_id, token: result.token, email_sent: result.email_sent === true };
-  },
-
   async deactivate(id: string): Promise<void> {
     const { error } = await supabase
       .from("profiles")
@@ -692,96 +787,11 @@ export const usersSupabaseApi = {
   },
 
 
-  async createInvitation(data: { firstName: string; lastName: string; email: string; role: UserRole; licensedStates: { state: string; licenseNumber: string }[]; commissionLevel: string; uplineId?: string | null }, organizationId: string): Promise<{ id: string; token: string }> {
-    const { data: inv, error } = await supabase
-      .from("invitations")
-      .insert({
-        email: data.email,
-        first_name: data.firstName,
-        last_name: data.lastName,
-        role: data.role,
-        organization_id: organizationId,
-        upline_id: data.uplineId,
-        licensed_states: data.licensedStates,
-        commission_level: data.commissionLevel,
-      })
-      .select("id, token")
-      .single();
-
-    if (error) throw error;
-    return { id: inv.id, token: inv.token };
-  },
-
-  async getInvitations(organizationId: string): Promise<any[]> {
-    const { data: invitations, error } = await supabase
-      .from("invitations")
-      .select("*")
-      .eq("organization_id", organizationId)
-      .eq("status", "Pending")
-      .order("created_at", { ascending: false });
-
-    if (error) throw error;
-    if (!invitations?.length) return [];
-
-    const { data: profiles, error: profilesError } = await supabase
-      .from("profiles")
-      .select("email")
-      .eq("organization_id", organizationId)
-      .neq("status", "Deleted");
-
-    if (profilesError) throw profilesError;
-
-    const activeEmails = new Set(
-      (profiles || [])
-        .map((p) => p.email?.trim().toLowerCase())
-        .filter((e): e is string => Boolean(e))
-    );
-
-    return invitations.filter(
-      (inv) => !activeEmails.has(inv.email?.trim().toLowerCase())
-    );
-  },
-
-  async revokeInvitation(id: string): Promise<void> {
-    const { error } = await supabase
-      .from("invitations")
-      .update({ status: "Revoked" })
-      .eq("id", id);
-    
-    if (error) throw error;
-  },
-
-  async deleteInvitation(id: string): Promise<void> {
-    const { error } = await supabase
-      .from("invitations")
-      .delete()
-      .eq("id", id);
-    
-    if (error) throw error;
-  },
-
-  async getInvitationByToken(token: string): Promise<any> {
-    const { data, error } = await supabase
-      .rpc("get_invitation_by_token_rpc", { invite_token: token })
-      .maybeSingle(); 
-    
-    if (error) {
-      console.error("Error fetching invitation via RPC:", error);
-      throw new Error("Could not verify invitation. Please check your link or try again later.");
-    }
-    
-    // The RPC returns the flat record. If we need the organization name joined:
-    if (data && !data.organizations) {
-      // Small optimization: If organization name is needed, we could have included it in RPC
-      // but for now, we'll assume the frontend just needs the core data or we can update the RPC later.
-      // Let's check AcceptInvitePage usage... it uses invite.organizations?.name.
-    }
-    
+  async getInvitationByToken(token: string) {
+    const { data, error } = await supabase.rpc("get_invitation_by_token_rpc", { invite_token: token })
+      .select("email,first_name,last_name,role,org_name,status,expires_at").maybeSingle();
+    if (error) throw new Error("Could not verify invitation. Please check your link or try again later.");
     return data;
-  },
-
-  async generateInviteLink(token: string): Promise<string> {
-    return `${window.location.origin}/accept-invite?token=${token}`;
   },
 
   /**
@@ -789,29 +799,20 @@ export const usersSupabaseApi = {
    * The function looks up the invitation by id and builds the accept link
    * server-side, so no recipient details or URLs are passed from the client.
    */
-  async sendInviteEmail(invitationId: string): Promise<void> {
+  async sendInviteEmail(invitationId: string, attempt?: { request_id: string; revision: number; expected_attempt: number; retry: boolean }): Promise<void> {
     const { data, error } = await supabase.functions.invoke("send-invite-email", {
-      body: { invitation_id: invitationId },
+      body: { invitation_id: invitationId, ...attempt },
     });
     if (error) {
-      // supabase-js surfaces any non-2xx as a FunctionsHttpError whose body
-      // holds our specific message ("Invitation is no longer pending", etc.).
-      // Without this the admin only ever sees "non-2xx status code".
-      let serverMessage: string | null = null;
-      const ctx = (error as { context?: Response }).context;
-      if (ctx && typeof ctx.json === "function") {
-        try {
-          const body = await ctx.clone().json();
-          if (typeof body?.error === "string" && body.error) serverMessage = body.error;
-        } catch {
-          // Non-JSON body — fall back to the generic error below.
-        }
-      }
-      throw serverMessage ? new Error(serverMessage) : error;
+      const context = (error as { context?: Response }).context;
+      const body = context?.clone ? await context.clone().json().catch(() => null) : null;
+      const messages = ["Invitation is no longer pending or has expired", "Invitation not found",
+        "Only Admins and Team Leaders can resend invitations", "Unsupported invitation role",
+        "Invitation email was declined", "Check the current invitation status",
+        "Accept the communications agreement to continue.", "Refresh your session to access your current agency."];
+      throw new Error(messages.includes(body?.error) ? body.error : "Invitation email acceptance could not be confirmed");
     }
-    if (data && data.success === false) {
-      throw new Error(data.error || "Failed to send invitation email");
-    }
+    if (data?.success !== true || data?.email_sent !== true) throw new Error("Invitation email acceptance could not be confirmed");
   },
 
   /**

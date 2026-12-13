@@ -42,7 +42,7 @@ export function renderConfirmationEmail(params: {
     ],
     cta: { label: "Confirm email →", url: params.actionLink },
     ctaNote:
-      "This link expires for security. If it does, sign up again or use Forgot password on the login page.",
+      "If this confirmation link expires, contact your agency administrator for help.",
     fallbackUrl: params.actionLink,
   });
   return {

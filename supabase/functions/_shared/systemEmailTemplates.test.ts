@@ -82,6 +82,15 @@ Deno.test("renderConfirmationEmail returns the canonical subject and full payloa
   assertStringIncludes(rendered.text, ACTION_LINK);
 });
 
+Deno.test("expired confirmation links direct the recipient to their agency administrator", () => {
+  const { html, text } = renderConfirmationEmail({ firstName: "Agent", actionLink: ACTION_LINK });
+  for (const body of [html, text]) {
+    if (!body.includes("contact your agency administrator") || /sign up again|forgot password/i.test(body)) {
+      throw new Error("Incorrect expired-link guidance");
+    }
+  }
+});
+
 Deno.test("renderConfirmationEmail falls back to 'there' for a blank first name", () => {
   for (const firstName of ["", "   "]) {
     const rendered = renderConfirmationEmail({ firstName, actionLink: ACTION_LINK });

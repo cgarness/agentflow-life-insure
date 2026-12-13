@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { ArrowRight, Check, Eye, EyeOff, Lock, Mail, X } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
-import { mapAuthError } from "@/utils/auth-errors";
 import { Input } from "@/components/ui/input";
 import Logo from "@/components/shared/Logo";
 import AuthShell from "@/components/auth/AuthShell";
@@ -28,15 +27,15 @@ import { cn } from "@/lib/utils";
  * `?invite=` payload was REMOVED — it was an unsigned, client-authored blob whose
  * `organizationId` / `uplineId` / `role` / `commissionLevel` were forwarded as
  * authority, so anyone could mint a link making themselves an Admin of any org.
- * Legacy links now fall through to the plain self-serve form.
+ * Legacy links reach the plain form and cannot authorize account creation.
  *
  * The `?token=` lookup is DISPLAY-ONLY: it prefills the visible fields and
  * headlines the inviting organization, but the real organization, role, upline,
  * commission level and licensed states are derived by `create-user` from the
  * invitation row on the server. Only the token itself is forwarded to `signup(...)`.
  *
- * `mapAuthError` mapping and the `/confirmation` hand-off (carrying the email in
- * router state) are unchanged.
+ * Once creation has succeeded or the result is uncertain, leave the form and
+ * replace the invitation URL. Only the email and display outcome go with it.
  *
  * PASSWORD POLICY IS UNCHANGED: 8+ characters, one uppercase, one number, one
  * special character — the same four rules the previous implementation enforced,
@@ -67,9 +66,15 @@ const signupSchema = z.object({
 type FieldErrors = Partial<Record<"firstName" | "lastName" | "email" | "password", string>>;
 
 const SignupPage: React.FC = () => {
+  const { key, search } = useLocation();
+  // A new navigation must discard the previous agency, prefill and password.
+  return <SignupForm key={key} inviteToken={new URLSearchParams(search).get("token")} />;
+};
+
+const SignupForm: React.FC<{ inviteToken: string | null }> = ({ inviteToken }) => {
   const { signup } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
+  const mounted = useRef(true);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -78,10 +83,10 @@ const SignupPage: React.FC = () => {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   // Display-only invitation context. Never forwarded as authority — see the file header.
   const [organizationName, setOrganizationName] = useState<string | null>(null);
   const [role, setRole] = useState<string>("Agent");
-  const [inviteToken, setInviteToken] = useState<string | null>(null);
 
   const requirementResults = useMemo(
     () => PASSWORD_REQUIREMENTS.map((req) => ({ label: req.label, met: req.test(password) })),
@@ -90,34 +95,38 @@ const SignupPage: React.FC = () => {
   const isPasswordStrong = useMemo(() => requirementResults.every((r) => r.met), [requirementResults]);
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const token = params.get("token");
-
-    if (token) {
-      setInviteToken(token);
+    mounted.current = true;
+    let active = true;
+    if (inviteToken) {
       usersApi
-        .getInvitationByToken(token)
+        .getInvitationByToken(inviteToken)
         .then((inv) => {
-          if (inv) {
+          if (active && inv?.status === "Pending" && inv.expires_at && Date.parse(inv.expires_at) > Date.now()) {
             // Prefill for the human only. `create-user` re-reads the invitation row
             // server-side; nothing below is trusted for organization, role or hierarchy.
             if (inv.first_name) setFirstName(inv.first_name);
             if (inv.last_name) setLastName(inv.last_name);
             if (inv.email) setEmail(inv.email);
-            if (inv.org_name || inv.organizations?.name) setOrganizationName(inv.org_name || inv.organizations?.name);
+            if (inv.org_name) setOrganizationName(inv.org_name);
             if (inv.role) setRole(inv.role);
+          } else if (active) {
+            setError("This invitation link is unavailable. Contact your agency administrator.");
           }
         })
-        .catch((e) => {
-          console.error("Failed to fetch invitation:", e);
-          setError("This invitation link may be invalid or expired.");
+        .catch(() => {
+          if (active) setError("This invitation link may be invalid or expired.");
         });
     }
-  }, [location.search]);
+    return () => {
+      active = false;
+      mounted.current = false;
+    };
+  }, [inviteToken]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    // Protect the interval before React commits the disabled state.
+    if (submitting.current) return;
 
     const parsed = signupSchema.safeParse({ firstName, lastName, email, password });
     if (!parsed.success) {
@@ -132,23 +141,27 @@ const SignupPage: React.FC = () => {
       return;
     }
 
+    submitting.current = true;
     setFieldErrors({});
     setError("");
     setLoading(true);
-    try {
-      await signup(
-        parsed.data.email,
-        parsed.data.password,
-        parsed.data.firstName,
-        parsed.data.lastName,
-        inviteToken,
-      );
-      // Intentionally leaves `loading` true — the component navigates away.
-      navigate("/confirmation", { state: { email: parsed.data.email } });
-    } catch (err) {
-      setError(mapAuthError(err));
+    const values = parsed.data;
+    const result = await signup(values.email, values.password, values.firstName, values.lastName, inviteToken)
+      .catch(() => "unknown" as const);
+    if (!mounted.current) return;
+    if (result === "invitation-required" || result === "invalid-invitation" || result === "retryable") {
+      setError({
+        "invitation-required": "Open your agency invitation link to create an account.",
+        "invalid-invitation": "Check the email on your invitation. If you still need help, contact your agency administrator.",
+        retryable: "We couldn’t create your account. Please try again. If this continues, contact your agency administrator.",
+      }[result]);
+      submitting.current = false;
       setLoading(false);
+      return;
     }
+
+    const delivery = result === "accepted" || result === "unconfirmed" ? result : "unknown";
+    navigate("/confirmation", { replace: true, state: { email: values.email, delivery } });
   };
 
   return (

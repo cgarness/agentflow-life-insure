@@ -1,3 +1,60 @@
+# SEC-02e local checkpoint · December 11, 2026 Pacific
+
+**The invitation access repair is complete in the local candidate. AgentFlow remains NOT READY and the feature freeze continues.** Chris approved local implementation on SEC-02d. GitHub, the production database, Edge handlers and Vercel received no changes.
+
+Agency Admins manage ordinary invitations in their agency. Team Leaders manage Agent invitations they issued to their own direct recruits. Chris retains the platform’s sole Super Admin account and its targeted cross-agency resend. The first Admin of a new agency still uses the separate provisioning receipt. The private operation log records the actual tenant, actor, invitation, action and outcome. It stores no invitation token, recipient address or license data.
+
+## Resuming release work
+
+1. Start with the reviewed GitHub base `ba649c6f`. The private packet identifies and verifies the SEC-02c, SEC-02d and SEC-02e patches in order. Review the exact tree before requesting publication.
+2. Choose the product behavior for account-confirmation recovery. The isolated signup resend worked through both Auth configurations. An administrator-facing control requires an account- and agency-bound design and separate authorization.
+3. Rehearse on the complete schema before a hosted change. Recheck migration history, migration-owner privileges, function and Auth configuration, existing grants, current deployments and provider routing. The previously reviewed default Supabase branch reported `MIGRATIONS_FAILED`.
+4. Coordinate signup, the old New Agency browser writer and both privileged invitation email handlers. During the transition, pause admissions, drain old writers and resolve in-flight handoffs. Publish compatible components, refresh older browser sessions and verify grants, provider responses, signup, login and tenant isolation before resuming. The old Edge handler retains service privileges even when a browser role loses table access.
+5. If ordinary invitation management needs to pause, the SEC-02e contingency SQL withdraws new management operations. It preserves the ability to settle an existing email, redeem an outstanding link and sign in. The SEC-02c admission and SEC-02d provisioning pauses remain independently controlled. Recovery must preserve the narrower grants and receipt history.
+
+Closing read-only checks found GitHub main at `ba649c6f3a0145e89dc244d2a0a737a05fe2b497` with zero open PRs. Production had one platform-privileged profile, matching Chris’s active, confirmed account, and 416 migrations through `20261206033345`. The SEC-02e management function was absent. The primary Vercel domain served READY deployment `dpl_FcHrhnPabhLCjmCevgSD5aLYuEi3` at `6a6a4ea1ea4d494c646ab47462a5f60247013c8f`. The foundation findings register continues to track release readiness.
+
+---
+
+# SEC-02d local checkpoint · December 11, 2026 Pacific
+
+**Local implementation and isolated verification complete. AgentFlow remains NOT READY. The feature freeze continues.** Chris authorized 23 local paths and confirmed that his account alone may hold Super Admin access. A read-only production check found one matching active, confirmed profile with the flag and agency role Admin. The patch is based on local SEC-02c commit `7220bfe505bce7461f6e9d84ae095792f31079be`.
+
+The wizard saves all provisioning rows together. It can recover a committed request after a lost response, retain its original invitation, and report provider acceptance or uncertainty. The first Admin completed SEC-02c signup and login in the correct tenant. Expired confirmation recovery was proved with two isolated mail configurations. [Verification matrix](verification-matrix.md#sec-02d-local-verification)
+
+## Release decisions still open
+
+1. Review the direct invitation writer, list, copy, revoke, delete, Realtime events and token exposure. Reconcile any account-creation seeders and grant-free writers against SEC-02c. Preserve the two retired endpoints and existing sign-in. The previously recorded unmatched historical acceptance has no established cause.
+2. Decide whether to build account-bound confirmation recovery. The sender must resolve the precise committed account, matching invitation/profile and tenant. Derive the recipient server-side, require current authority, handle unresolved deliveries, and rate-limit each actor and account. The first Admin requires separately scoped staff authority. A global Auth email hook also affects password reset and requires a distinct delivery decision.
+3. Before publication or a hosted rehearsal, reconcile both local migrations with `main`, verify live owners/privileges and full Edge dependency bundles, check hosting controls, and resolve the failed Supabase branch and full replay/recovery gates. Require a coordinated signup pause and drain so the old v79 writer cannot run against SEC-02c. Chris retains the separate publication, hosted release and resumption decisions.
+4. The SEC-02d pause revokes both new-agency save entrypoints and prevents new first-Admin mail claims. It retains receipts, committed rows and settlement of an already-claimed send. Confirmation and sign-in continue. Rehearse the separate SEC-02c admission pause before a hosted release.
+
+Closing reads found GitHub main at `ba649c6f3a0145e89dc244d2a0a737a05fe2b497` with zero open PRs and 416 hosted migrations through `20261206033345`. The production database lacks the proposed provisioning RPC. The default Supabase branch still reports `MIGRATIONS_FAILED`. No GitHub publication, hosted mutation or real delivery occurred in this batch.
+
+---
+
+# SEC-02c local checkpoint · December 12, 2026 UTC
+
+**Verified in isolation only. AgentFlow remains NOT READY. The feature freeze continues.** This entry supersedes the previous next action. Chris Garness authorized the 18-file local plan and isolated testing. Codex owns implementation and evidence. No authorization for publication, hosted changes, real onboarding, messages or corrections to historical data.
+
+[PR #559](https://github.com/cgarness/agentflow-life-insure/pull/559) merged December 11 at 22:43:07 UTC from `d713c4c72a7f38ee3ba1cadb5e0ff8fbca4bc0be` into `ba649c6f3a0145e89dc244d2a0a737a05fe2b497`. Both trees equal `81ef9da4b73d9a754a87b9a3607526beff1470e5`. The previous merge receipt records staged builds, four unchanged domain assignments and restoration of both Vercel switches. Its SHA-256 is `dd41549fc3dd9edb904604dd1737588b6ff09ce7b3e05c5a37a9a46b14a023fd`. These are historical readbacks. No settings were touched in SEC-02c.
+
+The [file plan](../../../implementation_plan.md) was recorded first on `local/sec02c-signup-reliability`. The approved plan digest was `863b2692b8551bc217b9a0852788e652fb4c8de3b509a9705ebd6d259b82f53a`. Main matched the merge at review, no open PRs were returned and the latest prior source migration was `20261206033345`. The local migration version is `20261212001623`. No new migration is recorded in production by this work. [Verification and limits](verification-matrix.md#sec-02c-local-verification)
+
+## Next decision
+
+Review supported provisioning and confirmation recovery before seeking publication. The [findings register](findings.md) tracks these as open. No live rollout is recommended yet.
+
+1. Verify actual invitation issuers, token access and direct Auth creators. The dashboard's own-agency Admin row is compatible. Sampled policies denied cross-agency invitation issuance even before this migration. Verify the intended new-agency workflow. Existing `invite-user` can issue a Super Admin label which this candidate refuses until platform authorization can be proved. Do not widen RLS or trust client claims.
+2. Disposition administrative account creation, the leaderboard demo script and historical tests. The only grant-free maintenance case is an unbound direct postgres session with role none or postgres. GoTrue, API and switched roles have no such exception. The historical hierarchy test updates a revoked invitation to Accepted to test a different invariant. Keep its pinned fixture separate and adapt that assertion before running it against the new schema.
+3. Define operator handling for unconfirmed users and unresolved receipts. An ordinary delete is blocked until a committed attempt resolves. A lost resolution response can suppress mail. No automatic resend exists. Correct the shared expired-link instruction to sign up again. Review the earlier invitation landing URL in browser history and raw lookup error logging separately. Only the signup route is replaced here. Investigate the one previously unmatched Accepted address out of 18 without assuming a cause or reopening the record.
+4. Before a hosted rehearsal, verify Auth UUID support and trigger order, grants, migration-owner trigger and lock rights, gateway JWT settings, SDK version, the full Edge bundle including both differing shared mail files, and the migration ledger. Keep public registration disabled. Resolve the failed branch record and recovery evidence before relying on a hosted environment.
+5. Require a coordinated pause and drain of signups. Confirm no old writer can serve during migration, compatible Edge and UI transition, readback and smoke tests. The pause script is a contingency to deny new admissions and retain resolution, confirmation and login. It cannot safely restore v79. Publication, merge, each hosted change and resumption need their own authorization and evidence.
+
+FND-01c, durable CI checks, application types, lint, Training, dialer and database replay and restoration remain open. Preserve existing product operation and the SEC-01 and SEC-02b refusals.
+
+---
+
 # SEC-02b production closeout · December 11, 2026 Pacific
 
 **Verified live. Source reconciliation awaits approval. AgentFlow remains NOT READY and the feature freeze continues.** This checkpoint supersedes the earlier local planning notes below.

@@ -1,11 +1,5 @@
-// send-invite-email — RESEND path for an existing pending team invitation.
-//
-// Contract: POST { "invitation_id": "<uuid>" } from an authenticated Org
-// Admin or authorized Team Leader. Recipient, role, and token come ONLY from invitations
-// row — never from the request body — and the email renders through the same
-// shared template as the initial send (invite-user), so the two paths cannot
-// diverge.
-
+// Ordinary resend uses the typed invite-user operation. The separate first-Admin
+// send requires its original provision request, current operator, revision and attempt.
 import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -14,7 +8,6 @@ import { resolveSiteUrl, SYSTEM_EMAIL_FROM } from "../_shared/systemEmail.ts";
 import { renderTeamInvitationEmail } from "../_shared/systemEmailTemplates.ts";
 import {
   authenticateRequest,
-  canManageOrganization,
   isOrgAdmin,
   SystemEmailAuthClient,
 } from "../_shared/systemEmailAuth.ts";
@@ -29,21 +22,21 @@ const corsHeaders = {
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
 
-interface InvitationRow {
-  id: string;
-  email: string | null;
-  first_name: string | null;
-  role: string | null;
-  organization_id: string | null;
-  status: string | null;
-  token: string | null;
-  invited_by: string | null;
-  upline_id: string | null;
-  expires_at: string | null;
+// Auth has already verified this exact bearer token. The database independently
+// matches its session, actor, home agency and revision against current rows.
+function senderContext(req: Request) {
+  try {
+    const token = req.headers.get("Authorization")!.split(" ")[1];
+    const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const home = claims.app_metadata?.organization_id ?? null;
+    return { session: claims.session_id ?? null, expires: claims.exp ?? null, home: claims.is_super_admin !== true || (claims.org_id && claims.org_id !== home) ? null : home };
+  } catch {
+    return { session: null, expires: null, home: null };
+  }
 }
 
 serve(withCommunicationsAgreement(async (req: Request) => {
@@ -97,106 +90,80 @@ serve(withCommunicationsAgreement(async (req: Request) => {
       });
     }
 
-    const { data: invitationData, error: invitationError } = await adminClient
-      .from("invitations")
-      .select("id, email, first_name, role, organization_id, status, token, invited_by, upline_id, expires_at")
-      .eq("id", invitationId)
-      .maybeSingle();
-
-    if (invitationError) {
-      console.error("Failed to load invitation:", invitationError);
-      return jsonResponse(500, {
-        success: false,
-        error: "Failed to load invitation",
-      });
-    }
-    if (!invitationData) {
-      return jsonResponse(404, { success: false, error: "Invitation not found" });
-    }
-    const invitation = invitationData as InvitationRow;
-
-    // Org scoping BEFORE any status detail: a caller outside the invitation's
-    // organization gets the same 404 as a missing row so this endpoint never
-    // reveals whether an invitation exists in another org.
-    const canResend = isTeamLeader
-      ? Boolean(auth.profile?.organization_id &&
-        auth.profile.organization_id === invitation.organization_id &&
-        invitation.invited_by === auth.user.id && invitation.upline_id === auth.user.id &&
-        invitation.role === "Agent")
-      : canManageOrganization(auth.profile, invitation.organization_id);
-    if (!canResend) {
-      return jsonResponse(404, { success: false, error: "Invitation not found" });
-    }
-
-    const expiresAt = Date.parse(invitation.expires_at ?? "");
-    if (invitation.status !== "Pending" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-      return jsonResponse(409, {
-        success: false,
-        error: "Invitation is no longer pending or has expired",
-      });
-    }
-
-    if (!invitation.email || !invitation.token) {
-      console.error("Invitation row missing email or token:", invitation.id);
-      return jsonResponse(500, {
-        success: false,
-        error: "Invitation is not sendable",
-      });
-    }
-
-    // Best-effort organization name for the email copy.
-    let organizationName: string | null = null;
-    if (invitation.organization_id) {
-      const { data: orgData, error: orgError } = await adminClient
-        .from("organizations")
-        .select("name")
-        .eq("id", invitation.organization_id)
-        .maybeSingle();
-      if (!orgError && orgData) {
-        organizationName = (orgData as { name: string | null }).name ?? null;
+    const input = body as Record<string, unknown>;
+    // Ordinary invitations share the issue handler's audited delivery operation.
+    // Forward only the caller bearer and an explicit operation. Older ID-only
+    // clients must refresh before they can initiate a new handoff.
+    if (input.request_id == null) {
+      if (typeof input.operation_id !== "string" || !Number.isSafeInteger(input.revision) ||
+          !Number.isSafeInteger(input.expected)) {
+        return jsonResponse(409, { success: false, error: "Refresh the invitation screen" });
       }
-    }
-
-    const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
-    if (!RESEND_API_KEY) {
-      console.error("RESEND_API_KEY is not set.");
-      return jsonResponse(500, {
-        success: false,
-        error: "Email service not configured",
+      const forwarded = await fetch(new URL("/functions/v1/invite-user", supabaseUrl), {
+        method: "POST", redirect: "error", headers: { "Content-Type": "application/json",
+          "Authorization": req.headers.get("Authorization")!, "apikey": Deno.env.get("SUPABASE_ANON_KEY")! },
+        body: JSON.stringify({ action: "resend", invitation_id: invitationId, operation_id: input.operation_id,
+          revision: input.revision, details: { expected: input.expected } }),
       });
+      const result = await forwarded.json();
+      if (!forwarded.ok || result.email_sent !== true || result.delivery !== "accepted") {
+        return jsonResponse(forwarded.ok ? 409 : forwarded.status, { success: false, error: "Check the current invitation status" });
+      }
+      return jsonResponse(200, { success: true, email_sent: true });
     }
-    const resend = new Resend(RESEND_API_KEY);
 
-    const inviteUrl = `${resolveSiteUrl()}/accept-invite?token=${
-      encodeURIComponent(invitation.token)
-    }`;
+    // Only the first-Admin receipt can authorize this path, including on a stale browser.
+    if (!auth.profile?.is_super_admin) return jsonResponse(403, { success: false, error: "Delivery authorization unavailable" });
+    const context = senderContext(req);
+    const { data: claim, error: claimError } = await adminClient.rpc("claim_first_agency_mail", {
+      p_invitation: invitationId, p_actor: auth.user.id, p_session: context.session, p_home: context.home, p_exp: context.expires,
+      p_revision: input.revision ?? null, p_request: input.request_id,
+      p_expected_attempt: input.expected_attempt ?? null, p_retry: input.retry === true,
+    });
+    if (claimError || claim?.mode !== "claimed" || typeof claim.lease !== "string" || !claim.lease) {
+      return jsonResponse(claimError?.code === "42501" ? 403 : 409, { success: false, error: "Check the current invitation status" });
+    }
+    type Delivery = "accepted" | "declined" | "unknown";
+    const finish = async (delivery: Delivery) => {
+      const result = await adminClient.rpc("finish_first_agency_mail", {
+        p_invitation: invitationId, p_lease: claim.lease, p_delivery: delivery,
+      });
+      if (result.error || result.data !== true) return jsonResponse(503, { success: false, error: "Check the current invitation status" });
+      if (delivery === "accepted") return jsonResponse(200, { success: true, email_sent: true });
+      return jsonResponse(502, { success: false, email_sent: false, error: delivery === "declined"
+        ? "Invitation email was declined" : "Invitation email acceptance could not be confirmed" });
+    };
+
+    const { data: invitation, error: readError } = await adminClient.from("invitations")
+      .select("email,first_name,role,organization_id,status,token,expires_at")
+      .eq("id", invitationId).maybeSingle();
+    if (readError || !invitation?.email || !invitation.token || invitation.role !== "Admin" ||
+        invitation.status !== "Pending" || !(Date.parse(invitation.expires_at ?? "") > Date.now())) {
+      return await finish("declined");
+    }
+    const { data: orgData } = await adminClient.from("organizations").select("name")
+      .eq("id", invitation.organization_id).maybeSingle();
+    const organizationName = orgData?.name ?? null;
+    const key = Deno.env.get("RESEND_API_KEY");
+    if (!key) return await finish("declined");
+    const inviteUrl = `${resolveSiteUrl()}/accept-invite?token=${encodeURIComponent(invitation.token)}`;
     const rendered = renderTeamInvitationEmail({
-      firstName: invitation.first_name ?? "",
-      role: invitation.role ?? "Agent",
-      organizationName,
-      inviteUrl,
+      firstName: invitation.first_name ?? "", role: invitation.role!, organizationName, inviteUrl,
     });
-
-    const { error: sendError } = await resend.emails.send({
-      from: SYSTEM_EMAIL_FROM,
-      to: [invitation.email],
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-    });
-
-    if (sendError) {
-      console.error("Resend error:", sendError);
-      return jsonResponse(502, {
-        success: false,
-        email_sent: false,
-        error: "Failed to send invitation email",
+    let outcome: Delivery = "unknown";
+    try {
+      const { data, error } = await new Resend(key).emails.send({
+        from: SYSTEM_EMAIL_FROM, to: [invitation.email], subject: rendered.subject, html: rendered.html, text: rendered.text,
       });
+      if (error === null && typeof data?.id === "string" && data.id.trim()) outcome = "accepted";
+      // Provider transport errors and malformed acknowledgments may follow an actual send.
+      if (data === null && error && ["validation_error", "missing_required_field", "invalid_api_key", "restricted_api_key",
+        "rate_limit_exceeded", "invalid_from_address", "missing_api_key"].includes("name" in error && typeof error.name === "string" ? error.name : "")) outcome = "declined";
+    } catch {
+      outcome = "unknown";
     }
-
-    return jsonResponse(200, { success: true, email_sent: true });
-  } catch (error) {
-    console.error("send-invite-email error:", error);
-    return jsonResponse(500, { success: false, error: "Internal server error" });
+    return await finish(outcome);
+  } catch {
+    return jsonResponse(503, { success: false, error: "Invitation email status unavailable" });
   }
 }));

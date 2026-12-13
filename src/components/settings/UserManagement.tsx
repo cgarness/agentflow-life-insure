@@ -3,8 +3,9 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { useInviteManagerCandidates, useUserManagementMembers } from "@/hooks/useUserManagementMembers";
-import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
+import { invitationSessionScope, usersSupabaseApi as usersApi } from "@/lib/supabase-users";
 import { logActivity } from "@/lib/activityLogger";
+import { sessionKey } from "@/hooks/useAutomationSession";
 import HierarchyTree from "./HierarchyTree";
 import UserManagementHeader from "./user-management/UserManagementHeader";
 import UserManagementTabs from "./user-management/UserManagementTabs";
@@ -17,7 +18,7 @@ import type { ConfirmDialogState, UserWithProfile } from "./user-management/user
 
 const UserManagement: React.FC = () => {
   const { toast } = useToast();
-  const { user: currentUser, profile: currentProfile } = useAuth();
+  const { user: currentUser, profile: currentProfile, realProfile, session, isRealProfilePending, isImpersonating, automationSessionRevision: revision } = useAuth();
 
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("All");
@@ -34,7 +35,14 @@ const UserManagement: React.FC = () => {
   const {
     members, loading, error, managerNames, reload, patchMember, removeMember, viewer, canAdminister, organizationId,
   } = useUserManagementMembers({ search, role: roleFilter, status: statusFilter });
-  const inviteManagers = useInviteManagerCandidates(organizationId, inviteOpen);
+  const managementScope = invitationSessionScope(currentUser?.id, organizationId, session?.access_token);
+  const permitted = Boolean(managementScope && !isRealProfilePending && !isImpersonating && revision != null && currentUser?.id &&
+    currentUser.id === realProfile?.id && organizationId && organizationId === realProfile.organization_id &&
+    realProfile.status === "Active" && (realProfile.is_super_admin || ["Admin","Team Leader"].includes(realProfile.role)));
+  const invitationScope = [sessionKey(session?.access_token), currentUser?.id, organizationId, realProfile?.role,
+    realProfile?.is_super_admin, revision, permitted].join(":");
+  const inviteManagers = useInviteManagerCandidates(organizationId, permitted && inviteOpen);
+  useEffect(() => { setInviteOpen(false); }, [invitationScope]);
 
   useEffect(() => {
     if (inviteManagers.error) toast({ title: "Managers unavailable", description: inviteManagers.error, variant: "destructive" });
@@ -72,7 +80,8 @@ const UserManagement: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <UserManagementHeader onInvite={() => setInviteOpen(true)} />
+      {permitted ? <UserManagementHeader onInvite={() => setInviteOpen(true)} />
+        : <h3 className="text-xl font-bold tracking-tight">Team Management</h3>}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <UserManagementTabs />
@@ -98,7 +107,9 @@ const UserManagement: React.FC = () => {
         </TabsContent>
 
         <TabsContent value="invites">
-          <PendingInvitesTable key={invitationVersion} organizationId={organizationId} active={activeTab === "invites"} />
+          {permitted && revision != null ? <PendingInvitesTable key={invitationScope + invitationVersion} revision={revision}
+            scope={managementScope} active={activeTab === "invites"} />
+            : <p className="text-sm text-muted-foreground">Invitation management is unavailable in this session.</p>}
         </TabsContent>
 
         <TabsContent value="hierarchy" className="space-y-4 mt-6 animate-in fade-in-50 duration-500">
@@ -122,12 +133,12 @@ const UserManagement: React.FC = () => {
         allUsers={members}
       />
 
-      <InviteUserModal
+      {permitted && <InviteUserModal key={invitationScope}
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
         onSuccess={() => { reload(); setInvitationVersion(v => v + 1); }}
         managers={inviteManagers.managers}
-      />
+      />}
 
       <UserManagementConfirmDialogs
         state={confirmDialog}

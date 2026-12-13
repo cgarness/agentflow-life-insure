@@ -1,6 +1,14 @@
-// Import-map replacement for Resend. Record the attempt before simulating a failure.
+// Offline Resend substitute. Record the attempt even when delivery is indeterminate.
 type Message = { from: string; to: string[]; subject: string; html: string; text: string };
-export type Delivery = "sent" | "rejected" | "threw";
+export type Delivery =
+  | "sent"
+  | "rejected"
+  | "threw"
+  | "missingId"
+  | "blankId"
+  | "missingError"
+  | "conflicting"
+  | "wrongType";
 export const attempts: Message[] = [];
 let result: Delivery = "sent";
 
@@ -14,12 +22,28 @@ export class Resend {
   }
 
   emails = {
-    send(message: Message) {
+    send(message: Message): Promise<{ data: { id?: unknown } | null; error?: { message: string } | null }> {
       attempts.push(message);
-      if (result === "threw") throw new Error("Synthetic delivery exception");
-      return Promise.resolve({
-        error: result === "rejected" ? { message: "Synthetic rejection" } : null,
-      });
+      const data = { id: "synthetic-provider-id" };
+      const error = { message: "synthetic-private-rejection" };
+      switch (result) {
+        case "sent":
+          return Promise.resolve({ data, error: null });
+        case "rejected":
+          return Promise.resolve({ data: null, error });
+        case "threw":
+          throw new Error("synthetic-private-exception");
+        case "missingId":
+          return Promise.resolve({ data: {}, error: null });
+        case "blankId":
+          return Promise.resolve({ data: { id: "  " }, error: null });
+        case "wrongType":
+          return Promise.resolve({ data: { id: 42 }, error: null });
+        case "missingError":
+          return Promise.resolve({ data });
+        case "conflicting":
+          return Promise.resolve({ data, error });
+      }
     },
   };
 }

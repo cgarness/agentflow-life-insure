@@ -1,39 +1,9 @@
-// =============================================================================
-// create-user — public signup endpoint (anonymously callable).
-//
-// TRUST MODEL — the request body is UNTRUSTED INPUT, never authority.
-//
-//   The caller is anonymous, so anything in the body is attacker-controlled.
-//   `organization_id`, `role`, `upline_id`, `licensed_states` and
-//   `commission_level` are therefore NEVER read from the body: they decide
-//   tenancy and privilege, and profiles.role / profiles.organization_id are
-//   projected into auth.users.raw_app_meta_data (set_claim) and into JWT claims
-//   (custom_access_token_hook), where get_user_role() and get_org_id() gate
-//   hundreds of RLS policies. Accepting a body-supplied role/org was a
-//   cross-tenant account-takeover primitive.
-//
-//   Invitation-only. After credential validation, reject non-invite signup
-//   before any Auth, provisioning, database or mail request (SEC-02a).
-//
-//   INVITE (signup_source === 'invite' or a non-empty trimmed token)
-//      Authority comes exclusively from the `invitations` row looked up by
-//      token with the service-role client. The invitation must be Pending,
-//      unexpired, and its email must equal the signup email after
-//      lower(trim()) normalization — exact equality, never `ilike` (an `ilike`
-//      match treats `%` / `_` in the address as wildcards). The invitation is
-//      claimed ATOMICALLY (UPDATE ... WHERE status='Pending' RETURNING id)
-//      BEFORE the account exists. This checks status only. Expiry and row
-//      changes after lookup and failed compensation need separate hardening.
-//      Only first_name/last_name may prefer the body value — names carry no
-//      authority.
-//
-//   Keep the historical self-service branch unreachable, including on recovery.
-//   Confirmation delivery can fail after creation. Check email_sent separately.
-// =============================================================================
+// Invitation-only. The database binds each attempt to a fresh Auth ID and
+// consumes the invitation in the Auth insert transaction. The browser supplies
+// names and credentials only. Never compensate by reopening an Accepted row.
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@3.2.0";
-import { buildOrganizationSlug } from "../_shared/organizationProvisioning.ts";
 import { renderConfirmationEmail } from "../_shared/systemEmailTemplates.ts";
 import { resolveSiteUrl, SYSTEM_EMAIL_FROM } from "../_shared/systemEmail.ts";
 
@@ -41,334 +11,149 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+const invalid = "This invitation link is not valid. Ask your admin to send a new one.";
+const uncertain = "We could not verify your signup. Check your email or contact your agency administrator.";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Structural type — only the admin call the compensating cleanup needs. */
-type AdminClient = {
-  auth: { admin: { deleteUser: (id: string) => Promise<{ error: { message: string } | null }> } };
-};
+function reply(result: Record<string, unknown>, status = 200) {
+  return new Response(JSON.stringify(result), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+const refuse = () => reply({ success: false, error: invalid }, 400);
+const unknown = () => reply({ success: false, outcome: "unknown", error: uncertain });
+const trimmed = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-/** Generic refusal — never tells an anonymous caller WHY an invitation failed. */
-const INVALID_INVITATION = "This invitation link is not valid. Ask your admin to send a new one.";
-/** Generic signup failure — the real cause is logged, never returned. */
-const SIGNUP_FAILED = "Could not complete signup. Please try again.";
+function adminClient() {
+  return createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+type Admin = ReturnType<typeof adminClient>;
+type Grant = { user_id: string; attempt_id: string };
 
-/** Exact-equality comparison key for emails. Never used with `ilike`. */
-function normalizeEmail(value: unknown): string {
-  return String(value ?? "").trim().toLowerCase();
+function validGrant(value: unknown): value is Grant {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 2) return false;
+  const { user_id, attempt_id } = value as Partial<Grant>;
+  return typeof user_id === "string" && uuid.test(user_id) && typeof attempt_id === "string" &&
+    uuid.test(attempt_id) && user_id.toLowerCase() !== attempt_id.toLowerCase();
 }
 
-function trimmedString(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-
-/**
- * Compensating cleanup for a failed self-serve signup (plan §9): the auth user
- * was created first precisely so this delete has no external side effects.
- */
-async function deleteAuthUserBestEffort(supabaseAdmin: AdminClient, userId: string): Promise<void> {
-  const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
-  if (error) {
-    console.error(
-      `create-user: compensating deleteUser failed for ${userId} — orphaned auth user requires manual cleanup:`,
-      error.message
-    );
+// Only the first resolution of a committed attempt can reach this step.
+// A provider acknowledgment means accepted for sending, not inbox delivery.
+async function sendConfirmation(
+  client: Admin,
+  id: string,
+  email: string,
+  password: string,
+  firstName: string,
+): Promise<boolean> {
+  try {
+    const key = Deno.env.get("RESEND_API_KEY");
+    if (!key?.trim()) return false;
+    const { data, error } = await client.auth.admin.generateLink({
+      type: "signup",
+      email,
+      password,
+      options: { redirectTo: resolveSiteUrl() + "/dashboard" },
+    });
+    if (error || data?.user?.id !== id || !data.properties?.action_link) return false;
+    const rendered = renderConfirmationEmail({
+      firstName: firstName || "there",
+      actionLink: data.properties.action_link,
+    });
+    const sent = await new Resend(key).emails.send({
+      from: SYSTEM_EMAIL_FROM,
+      to: [email],
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+    });
+    return sent?.error === null && trimmed(sent.data?.id).length > 0;
+  } catch {
+    // Never disclose provider errors or the confirmation link.
+    return false;
   }
 }
 
 serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return reply({ success: false, error: "Method not allowed." }, 405);
+
+  let body: Record<string, unknown>;
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse();
+    body = parsed;
+  } catch {
+    return refuse();
+  }
+  const email = trimmed(body.email).toLowerCase();
+  const password = body.password;
+  if (!email || typeof password !== "string" || !password) {
+    return reply({ success: false, error: "Email and password are required" });
+  }
+  const token = trimmed(body.invite_token);
+  if (body.signup_source !== "invite" && !token) {
+    return reply({
+      success: false,
+      error: "Self-service signup is temporarily disabled. Please use a valid invitation link.",
+    }, 403);
+  }
+  if (!uuid.test(token)) return refuse();
+
+  let client: Admin;
+  let grant: Grant;
+  try {
+    client = adminClient();
+    const { data, error } = await client.rpc("begin_invitation_signup", { p_token: token, p_email: email });
+    if (error) return refuse();
+    if (data?.busy === true && Object.keys(data).length === 1) {
+      return reply({ success: false, error: "This invitation is already in use." }, 409);
+    }
+    if (!validGrant(data)) return refuse();
+    grant = data;
+  } catch {
+    return refuse();
   }
 
-  const headers = { ...corsHeaders, "Content-Type": "application/json" };
-
+  const firstName = trimmed(body.first_name);
+  let returnedId: string | undefined;
   try {
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
-
-    const body = await req.json();
-    // NOTE: organization_id, role, upline_id, licensed_states and
-    // commission_level are deliberately NOT destructured — they are authority
-    // fields and are never read from an anonymous request body.
-    const {
+    const { data } = await client.auth.admin.createUser({
+      id: grant.user_id,
       email,
       password,
-      first_name,
-      last_name,
-      organization_name,
-      signup_source,
-      invite_token,
-    } = body;
-
-    if (!email || !password) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Email and password are required" }),
-        { status: 200, headers }
-      );
-    }
-
-    const inviteToken = trimmedString(invite_token);
-    const isInviteSignup = signup_source === "invite" || inviteToken.length > 0;
-    const bodyFirstName = trimmedString(first_name);
-    const bodyLastName = trimmedString(last_name);
-
-    let createdUserId: string;
-
-    if (!isInviteSignup) {
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: "Self-service signup is temporarily disabled. Please use a valid invitation link.",
-        }),
-        { status: 403, headers }
-      );
-    }
-
-    if (isInviteSignup) {
-      // ---------------------------------------------------------------------
-      // INVITE MODE — every authority field comes from the invitations row.
-      // ---------------------------------------------------------------------
-      if (!inviteToken) {
-        // The legacy "invite without a token" path is removed: it derived org
-        // and role from the request body, which an anonymous caller controls.
-        return new Response(
-          JSON.stringify({ success: false, error: INVALID_INVITATION }),
-          { status: 400, headers }
-        );
-      }
-
-      const { data: invitation, error: invitationError } = await supabaseAdmin
-        .from("invitations")
-        .select(
-          "id, email, first_name, last_name, role, organization_id, upline_id, licensed_states, commission_level, status, expires_at"
-        )
-        .eq("token", inviteToken)
-        .maybeSingle();
-
-      if (invitationError) {
-        console.error("create-user: invitation lookup failed:", invitationError.message);
-        return new Response(
-          JSON.stringify({ success: false, error: INVALID_INVITATION }),
-          { status: 400, headers }
-        );
-      }
-
-      if (!invitation) {
-        console.warn("create-user: signup refused — no invitation matches the supplied token");
-        return new Response(
-          JSON.stringify({ success: false, error: INVALID_INVITATION }),
-          { status: 400, headers }
-        );
-      }
-
-      const expiresAtMs = Date.parse(String(invitation.expires_at ?? ""));
-      const invitedEmail = normalizeEmail(invitation.email);
-      const signupEmail = normalizeEmail(email);
-
-      // Exact normalized equality — NEVER `ilike`, which would treat `%` and
-      // `_` in an attacker-supplied address as wildcards.
-      const emailMatches = invitedEmail.length > 0 && invitedEmail === signupEmail;
-      const isPending = invitation.status === "Pending";
-      const isUnexpired = Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
-
-      if (!isPending || !isUnexpired || !emailMatches) {
-        console.warn(
-          `create-user: invitation ${invitation.id} refused (pending=${isPending} unexpired=${isUnexpired} email_match=${emailMatches})`
-        );
-        return new Response(
-          JSON.stringify({ success: false, error: INVALID_INVITATION }),
-          { status: 400, headers }
-        );
-      }
-
-      // One-time use: claim the invitation BEFORE the account exists. The
-      // status predicate makes this atomic — a concurrent signup that already
-      // flipped the row to Accepted leaves us with zero updated rows.
-      const { data: claimedRows, error: claimError } = await supabaseAdmin
-        .from("invitations")
-        .update({ status: "Accepted", accepted_at: new Date().toISOString() })
-        .eq("id", invitation.id)
-        .eq("status", "Pending")
-        .select("id");
-
-      if (claimError) {
-        console.error("create-user: invitation claim failed:", claimError.message);
-        return new Response(
-          JSON.stringify({ success: false, error: INVALID_INVITATION }),
-          { status: 400, headers }
-        );
-      }
-
-      if (!claimedRows || claimedRows.length === 0) {
-        console.warn(`create-user: invitation ${invitation.id} was already consumed by another signup`);
-        return new Response(
-          JSON.stringify({ success: false, error: "This invitation has already been used." }),
-          { status: 409, headers }
-        );
-      }
-
-      const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: false,
-        user_metadata: {
-          // Names are not authority — prefer what the invitee typed.
-          first_name: bodyFirstName || trimmedString(invitation.first_name),
-          last_name: bodyLastName || trimmedString(invitation.last_name),
-          // Everything below is server-derived from the invitation row.
-          organization_id: invitation.organization_id,
-          role: invitation.role,
-          upline_id: invitation.upline_id ?? null,
-          licensed_states: invitation.licensed_states ?? [],
-          commission_level: invitation.commission_level ?? "0%",
-          needs_app_wizard: true,
-          signup_source: "invite",
-        },
-      });
-
-      if (createError || !created?.user) {
-        // Compensation (plan §9): release the claim so the invitation stays
-        // usable — no account was created.
-        const { error: releaseError } = await supabaseAdmin
-          .from("invitations")
-          .update({ status: "Pending", accepted_at: null })
-          .eq("id", invitation.id)
-          .eq("status", "Accepted");
-
-        if (releaseError) {
-          console.error(
-            `create-user: FAILED to release invitation ${invitation.id} after createUser error — it is stuck in Accepted and needs manual reset:`,
-            releaseError.message
-          );
-        }
-
-        return new Response(
-          JSON.stringify({ success: false, error: SIGNUP_FAILED }),
-          { status: 200, headers }
-        );
-      }
-
-      createdUserId = created.user.id;
-    } else {
-      // ---------------------------------------------------------------------
-      // Disabled self-service path. The invitation-only guard above must stay.
-      // Body-supplied organization_id / role / upline_id / licensed_states /
-      // commission_level are ignored entirely.
-      // ---------------------------------------------------------------------
-      const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: false,
-        user_metadata: {
-          first_name: bodyFirstName,
-          last_name: bodyLastName,
-          needs_app_wizard: true,
-          signup_source: "self_serve",
-          // No organization_id and no role: handle_new_user creates the profile
-          // with organization_id NULL and role 'Agent'; both are set below.
-        },
-      });
-
-      if (createError || !created?.user) {
-        return new Response(
-          JSON.stringify({ success: false, error: SIGNUP_FAILED }),
-          { status: 200, headers }
-        );
-      }
-
-      const newUserId = created.user.id;
-      const requestedOrgName = trimmedString(organization_name);
-      const orgName = requestedOrgName || (bodyFirstName ? `${bodyFirstName}'s Agency` : "New Agency");
-
-      // Atomic: org insert + disposition seed + founder attach happen inside a
-      // single SECURITY DEFINER transaction, so a failure rolls the whole thing
-      // back (including the pg_net row queued by the Twilio provisioning
-      // trigger). An Edge Function could NOT compensate this itself — 41 tables
-      // hold ON DELETE NO ACTION FKs to organizations, so a delete would fail.
-      const { data: newOrgId, error: provisionError } = await supabaseAdmin.rpc(
-        "provision_organization",
-        {
-          p_name: orgName,
-          p_slug: buildOrganizationSlug(orgName, crypto.randomUUID().slice(0, 8)),
-          p_owner_user_id: newUserId,
-        },
-      );
-
-      if (provisionError || !newOrgId) {
-        console.error(
-          "create-user: founder organization provisioning failed (transaction rolled back):",
-          provisionError?.message ?? "no organization id returned",
-        );
-        // Nothing was persisted on the DB side; only the auth user needs undoing.
-        await deleteAuthUserBestEffort(supabaseAdmin, newUserId);
-        return new Response(
-          JSON.stringify({ success: false, error: SIGNUP_FAILED }),
-          { status: 200, headers }
-        );
-      }
-
-      createdUserId = newUserId;
-    }
-
-    let emailSent = false;
-    const siteUrl = resolveSiteUrl();
-    const resendApiKey = Deno.env.get("RESEND_API_KEY");
-
-    const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
-      type: "signup",
-      email,
-      password,
-      options: {
-        redirectTo: `${siteUrl}/dashboard`,
+      email_confirm: false,
+      user_metadata: {
+        first_name: firstName,
+        last_name: trimmed(body.last_name),
+        needs_app_wizard: true,
+        signup_source: "invite",
       },
     });
-
-    if (linkError) {
-      console.error("create-user: generateLink failed:", linkError.message);
-    } else {
-      const actionLink = (linkData as { properties?: { action_link?: string } })?.properties?.action_link;
-      if (!actionLink) {
-        console.error("create-user: generateLink returned no action_link");
-      } else if (!resendApiKey) {
-        console.warn("RESEND_API_KEY not set — skipping confirmation email");
-      } else {
-        try {
-          const resend = new Resend(resendApiKey);
-          const displayName = (first_name && String(first_name).trim()) || "there";
-          const rendered = renderConfirmationEmail({ firstName: displayName, actionLink });
-          // Resend reports API-level failures via the returned { error }
-          // rather than throwing, so email_sent must reflect it.
-          const { error: sendError } = await resend.emails.send({
-            from: SYSTEM_EMAIL_FROM,
-            to: [email],
-            subject: rendered.subject,
-            html: rendered.html,
-            text: rendered.text,
-          });
-          if (sendError) {
-            console.error("create-user: failed to send confirmation email:", sendError);
-          } else {
-            emailSent = true;
-          }
-        } catch (emailErr) {
-          console.error("create-user: failed to send confirmation email:", emailErr);
-        }
-      }
-    }
-
-    return new Response(
-      JSON.stringify({ success: true, user_id: createdUserId, email_sent: emailSent }),
-      { status: 200, headers }
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { status: 200, headers }
-    );
+    returnedId = data?.user?.id;
+  } catch {
+    // A timeout might follow a successful commit. Resolve it exactly once.
   }
+
+  try {
+    const { data, error } = await client.rpc("resolve_invitation_signup", { p_attempt_id: grant.attempt_id });
+    if (error || (returnedId !== undefined && returnedId !== grant.user_id)) return unknown();
+    if (data === "invalid" && returnedId === undefined) return refuse();
+    if (data === "not_created" && returnedId === undefined) {
+      return reply({
+        success: false,
+        outcome: "not_created",
+        error: "Could not complete signup. Please try again.",
+      });
+    }
+    if (data !== "created") return unknown();
+  } catch {
+    return unknown();
+  }
+
+  const sent = await sendConfirmation(client, grant.user_id, email, password, firstName);
+  return reply({ success: true, user_id: grant.user_id, email_sent: sent });
 });

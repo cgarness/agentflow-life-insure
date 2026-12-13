@@ -1,3 +1,272 @@
+# AgentFlow invitation access review and local repair plan
+
+**SEC-02e · December 11, 2026 Pacific · Chris approved local implementation and isolated verification**
+
+## Implementation result
+
+The approved 24 paths are complete locally. The current migration is `20261212042848_invitation_management_access.sql`. The private verification packet contains the patch, runtime results and a replay against the approved base. The hosted release and account-confirmation recovery control await separate decisions. [Verification matrix](docs/plans/foundation-stabilization/verification-matrix.md#sec-02e-local-verification)
+
+## Approved permissions
+
+Give agency Admins control over ordinary invitations in their agency. Give a Team Leader control only over Agent invitations they personally issued for their own direct recruits. Keep Copy Link as an explicit action. Use Revoke to close an invitation and retain its history. Keep Chris as the sole Super Admin and keep the first agency Admin on the protected SEC-02d workflow.
+
+This is a new file plan on the verified SEC-02d candidate. Chris’s approval authorizes local implementation and isolated verification of the paths below. Publication, production changes and an administrator action to resend account confirmations each require a separate decision. **AgentFlow remains NOT READY under the feature freeze.**
+
+## What is in production
+
+| Action | What the review established |
+| --- | --- |
+| Issue a team invitation | The deployed form and issue handler limit Team Leaders to Agents with themselves as upline in their own agency. Agency Admins use the normal issue workflow for Agent, Team Leader and Admin. The hosted handler also permits the flagged Super Admin to issue a Super Admin invitation. The local SEC-02d candidate closes that last route. |
+| Issue directly from the browser | Production also grants eligible home-agency Admins a direct invitation insert. That route does not enforce the Edge role ceiling or establish the issuer and initial status on the server. The database checks the upline when supplied and constrains status values. The currently served New Agency wizard and an older hierarchy test rely on the direct writer. SEC-02d replaces the wizard locally. The review established permission to create a row. Whether a particular row could complete signup and acquire its requested privileges depends on the separate signup and profile controls. |
+| List and copy | The pending list requests every invitation column, including the raw link token, licensed states and commission level. The Team Leader read policy covers their entire agency and has no issuer, upline or invitation-status condition. The page applies a Pending filter and separately loads same-agency profile emails to suppress existing accounts. The Admin policy uses role claims, and the Team Leader policy reads the profile role without an Active-status condition. The browser receives a token before the user chooses Copy. The issue handler also returns a token for the normal email action. |
+| Resend | A Team Leader must be both issuer and upline of an Agent invitation in the same agency. An ordinary Admin is scoped to their agency. The live Super Admin flag permits an explicitly identified invitation in another agency. Resend checks Pending status and expiration and derives the recipient from the stored invitation. The create dialog’s Copy Invite Link button currently goes through the same email-sending path as Send Invitation. |
+| Revoke and delete | A Team Leader’s database permissions cover the entire agency for both actions. The update grant is limited to the status column, with a Pending-to-Revoked policy. The direct delete policy has no status condition. The UI only offers Delete for a Revoked row, while the list only loads Pending rows. The frontend treats a mutation with no database error as success even when zero rows changed. |
+| Table-wide permissions | The database role shared by signed-in users also has whole-table erasure, trigger, reference and maintenance privileges on invitations. The reviewed invitation workflows have no need for these grants. Row security does not constrain PostgreSQL’s whole-table erasure privilege. This is a verified database grant. The review did not establish an ordinary browser action that invokes it. [PostgreSQL 17 row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) |
+| Realtime | The app subscribes to invitation-row changes, but production has zero publications containing that table. The subscription therefore supplies no current production invitation-row feed. A browser list request is the verified source of raw links. Keep the table outside publications and refresh the authorized list after a change or when returning to it. [Supabase Postgres Changes](https://supabase.com/docs/guides/realtime/postgres-changes) |
+| Open a link | Anonymous users have no direct table read. Someone who already possesses the exact invitation token can use the public display lookup. For a usable link it returns fields the pages never display, including licensing data, commission level, internal identifiers and the token itself. For a matched expired or used link it masks personal and tenant fields, but still echoes the token and returns lifecycle information and an identifier. The landing page also places the link in a second browser-history entry. |
+| Older public lookup | The separate read-only Edge lookup checks for a live Pending invite and has a narrower response. Its retired acceptance action still returns 410 in the inspected code. The current browser pages use the database display lookup. Preserve the Edge compatibility contract during this batch, including its existing no-store response. |
+
+**Snapshot.** Production contained 27 invitation records. Zero were Pending and unexpired, three were still marked Pending after expiration, 18 were Accepted and six were Revoked. One active, confirmed account held platform Super Admin authority, matching Chris Garness. These are aggregate and configuration observations. They do not establish whether anyone used the broader permissions in the past. The review did not retrieve any stored invitation token, individual invitation row, recipient email or license number.
+
+## Recommended permission model
+
+| Actor or context | Create | List, copy, resend and revoke |
+| --- | --- | --- |
+| Agent | None | None |
+| Active Team Leader | Agent in their own agency, with the Team Leader as both issuer and direct upline | Only that same set of invitations. Transfers and role changes take effect at the next authorized operation. |
+| Active agency Admin | Agent, Team Leader or Admin in their own agency | Ordinary invitations in their own agency. An older record with a missing issuer can still be managed by an eligible Admin. |
+| Chris as Super Admin | Ordinary home-agency invitations and the protected first Admin when creating an agency | Home-agency management. Preserve his existing targeted cross-agency resend for ordinary invitations, with verified identity and a durable audit entry. For a first Admin, Chris has the dedicated SEC-02d receipt check and protected send. |
+| Signed out or holding an invite link | None | An exact link permits the minimal signup display. Account creation, tenant and role continue to be determined by the protected signup operation. |
+| View As, inactive, stale or revoked management session | None | Disable management controls and enforce the same decision on the server. |
+| Control Center role alone | None | No invitation authority from that role. Evaluate separately held agency permissions normally. |
+
+Lists contain only display fields and allowed actions. Return a usable link only to the authorized user who explicitly requests Copy for one live Pending invitation. Copy delivers to the clipboard. Send hands an email to the provider. Accepted and revoked invitations retain their history. Revoke returns the actual result of the attempted transition. Historical rows and existing links need no bulk update or rotation.
+
+## Implementation and verification
+
+1. **Enforce one management policy.** Derive the actor, agency, role and current session from trusted state for list, issue, copy, resend and revoke. Recheck the communications agreement and session revision where required, including View As. Set issuer, tenant, restricted role, generated token, initial status and expiry on the server. Preserve same-agency active-upline and team validation. Keep the SEC-02d first-Admin receipt inaccessible through ordinary management actions.
+2. **Replace direct access in the client.** Use a typed, token-free list with explicit fields. Filter visible, actionable invitations and suppress existing members on the server without loading a directory of agency emails. Remove the row subscription and the unreachable permanent-delete action. Fetch and discard a link for a single explicit copy. Avoid showing stale rows or completing late callbacks after an agency, session or role change. On an expired row, give an accurate status and applicable action. Confirm a revoke only after a scoped state transition.
+3. **Constrain database privileges.** Keep row security enabled. Once the approved client and service contracts are compatible, withdraw direct invitation reads and writes from client roles, including the separate status-column grant and the unnecessary table-wide privileges. Inspect effective and inherited privileges after the change. Allow only narrowly scoped operations and the existing supported backend writers. Keep tokens, copy results and recipient data out of general audit payloads. Record actor, agency, invitation identifier, action and outcome for authorized management actions.
+4. **Preserve the recruit’s signup flow.** Minimize the public database display result to the email and names used to prefill signup, the agency display name and role, plus the state needed for correct link messaging. Keep compatibility for existing links and older pages during transition. Mask unneeded values for active and inactive invitations. Replace the landing history entry when continuing to signup, and sanitize lookup errors. Preserve invite-only signup and the separate retired Edge contracts. The prior local proof of confirmation resend remains a separate product decision.
+5. **Keep email and retries honest.** Separate creation from delivery choice. An authorized Copy action sends zero emails, including on clipboard failure. A retry after an interrupted operation reuses its original request. Record a provider acknowledgment before saying the provider accepted an email, hold additional sends when the outcome is uncertain, and avoid duplicate invites on retries. Keep ordinary management independent of the first-Admin cooldown and receipt while preserving those existing guarantees. Derive the recipient and trusted site origin server-side.
+6. **Verify on isolated fixtures.** Use two agencies, more than one Team Leader in one agency, an ordinary Agent and Admin, the sole owner, a Control Center-only user, and an impersonated or stale session. Cover legacy missing issuers, peer and transferred recruits, supported roles, first-Admin protection, and accepted, revoked and expired rows. Verify actual returned fields, grants and mutation counts, displayed statuses, single-copy behavior, concurrent/retried submissions, zero unexpected mail, confirmation, login and tenant isolation. Exercise both public link pages and the older read-only contract. Check keyboard/focus, phone and desktop layouts, and both themes. Compare local database advisors, application TypeScript and lint with the SEC-02d baseline.
+7. **Prepare a coordinated release decision.** Rehearse the older frontend against the new access boundary and the new frontend against the planned transition. Coordinate stale browser sessions and the SEC-02c signup pause before any hosted change. A contingency pause must retain invitation history, outstanding signup links and account sign-in. Preserve the narrower access boundary on recovery. Require a separate decision before any hosted release.
+
+### Compatibility recorded during the review
+
+- The browser currently served still uses the old direct writer for New Agency. SEC-02d removes that production caller in the local stack. The existing W13 historical hierarchy test invokes the actual old helper. Preserve its original database assertions within the old fixture and separately prove the new supported issuer accepts an active same-agency upline on the candidate. The historical suite also contains a revoked-to-accepted fixture transition which the new signup contract intentionally prevents. Run the historical case against its original schema and verify the current lifecycle separately.
+- The manual leaderboard demo seeder creates confirmed Auth users directly. That account creation is incompatible with SEC-02c. It is a manual tool, with no call found from application code or a GitHub workflow. Exclude it from hosted onboarding and release rehearsals. If hosted demo creation is required, it needs a supported invitation-based replacement. Existing accounts and the platform registration notification read are separate from this path.
+- The hosted invitation table has no dependent ordinary public view in the inspected catalogs. The service-only organization maintenance routine and registration notification enrichment are privileged consumers. Preserve their intended behavior without giving browser roles equivalent access. An account-bound confirmation recovery action remains a separate design decision. The prior isolated test established a compatible resend method.
+
+## Proposed local file list
+
+The base is local SEC-02d commit `22076780142097fb53e44cc13ebaddd8ffc87781`, tree `623a1f4d20606bbf736e42735c576bfb111681d5`. The two SQL filenames share one new Supabase CLI-generated version newer than `20261212031911`.
+
+| # | Path | Change |
+| --- | --- | --- |
+| 1 | `implementation_plan.md` | Record the approved scope before implementation. |
+| 2 | `supabase/migrations/20261212042848_invitation_management_access.sql` | Scoped operations, minimal display response, audit and effective grants. |
+| 3 | `supabase/migrations/rollback/20261212042848_invitation_management_access.rollback.sql` | Safe pause retaining history, signup and login. |
+| 4 | `supabase/tests/invitation_management_access.sql` | Transactional permission, response-shape and lifecycle assertions. |
+| 5 | `src/integrations/supabase/types.ts` | Types for the affected database contracts. |
+| 6 | `src/lib/supabase-users.ts` | Typed invitation management and sanitized lookup. Remove the direct writer from the shipping client. |
+| 7 | `src/components/settings/UserManagement.tsx` | Bind the invitation tab to the current authority and refresh lifecycle. |
+| 8 | `src/components/settings/user-management/PendingInvitesTable.tsx` | Scoped list and row actions, with accurate outcomes. |
+| 9 | `src/components/settings/user-management/InviteUserModal.tsx` | Explicit send and copy flows with retry handling. |
+| 10 | `supabase/functions/invite-user/index.ts` | Authorized issuance and delivery choice. |
+| 11 | `supabase/functions/send-invite-email/index.ts` | Scoped, auditable resend and preserved first-Admin protection. |
+| 12 | `src/pages/AcceptInvitePage.tsx` | Minimal display, history transition and safe errors. |
+| 13 | `src/pages/SignupPage.tsx` | Consume the minimal display and retain signup outcomes. |
+| 14 | `src/components/settings/user-management/__tests__/PendingInvitesTable.test.tsx` | Row permissions, expiry, actual outcomes and stale UI state. |
+| 15 | `src/components/settings/user-management/__tests__/InviteUserModal.test.tsx` | Separate send and copy and protect interrupted submissions. |
+| 16 | `src/lib/__tests__/teamLeaderInvitations.test.ts` | Shared authorization and delivery regressions. |
+| 17 | `src/pages/__tests__/acceptInvitePage.test.tsx` | Link states, navigation and safe error handling. |
+| 18 | `src/pages/__tests__/signupPage.test.tsx` | Minimal prefill and current invitation-based signup. |
+| 19 | `src/test/integration/hierarchyFrontendCompat.integration.test.ts` | Isolate the historical direct writer in its fixture and preserve W13 coverage. |
+| 20 | `AGENT_RULES.md` | Record the verified invitation-management contract. |
+| 21 | `docs/plans/foundation-stabilization/findings.md` | Update each finding with its actual disposition. |
+| 22 | `docs/plans/foundation-stabilization/verification-matrix.md` | Capture test results, compatibility and limits. |
+| 23 | `docs/plans/foundation-stabilization/checkpoint.md` | Record recovery and outstanding release decisions. |
+| 24 | `WORK_LOG.md` | Prepend the verified outcome and context snapshot last. |
+
+Follow `AGENT_RULES.md` §8. Read `VISION.md`, the current work log, checkpoint and signed-in design standard, then recheck conflicts and list the paths before editing. Use a separate local checkout, surgical changes, tenant-bound access, Zod for forms, Tailwind for UI, and `.maybeSingle()` where zero rows are valid. Keep service credentials and synthetic data out of production paths. Verify the migration on a disposable database, run `npx tsc --noEmit`, the application-level type check, lint, build and focused suites, then package the exact patch and results. Record blockers and decisions. Chris retains publication and production approval.
+
+## Evidence and limits
+
+Production metadata and aggregate counts came from AGENTFLOW CRM. The applied ledger has 416 migrations through `20261206033345`. The default Supabase branch still reports `MIGRATIONS_FAILED`. Hosted handlers examined were invite-user v249, send-invite-email v253, accept-invite v69 and create-user v79. The first two authenticate in their code with gateway JWT verification disabled. The latter two retain gateway JWT verification. This review involved configuration and source inspection. No real invitation was issued, redeemed, copied, changed or emailed.
+
+Vercel resolved `www.fflagent.com` to a READY deployment of project `agentflow` at `6a6a4ea1`. Seven pertinent frontend files at that exact commit matched GitHub main byte-for-byte by Git blob ID, including both settings components, both public pages, the dashboard, User Management and the invitation data helper. GitHub main was `ba649c6f` with zero open PRs. The SEC-02c and SEC-02d candidates are local. The review produced this standalone plan and made no repository, Supabase or Vercel change. [Deployed frontend source](https://github.com/cgarness/agentflow-life-insure/tree/6a6a4ea1ea4d494c646ab47462a5f60247013c8f) · [Reviewed main](https://github.com/cgarness/agentflow-life-insure/tree/ba649c6f3a0145e89dc244d2a0a737a05fe2b497)
+
+---
+
+# AgentFlow · SEC-02d · New agency provisioning and confirmation recovery
+
+**SECURITY / BUGFIX · Approved for local work · December 11, 2026 Pacific**
+
+Chris Garness owns release decisions. Codex owns local implementation and evidence. **AgentFlow remains NOT READY and the freeze stays in effect.** This plan covers the existing New Agency wizard, invitation role compatibility, expired-link guidance and an isolated proof of confirmation recovery. A working resend action for an existing account depends on that proof and a subsequent design decision.
+
+## Chris’s decision
+
+Chris approved the 23 paths below for local implementation and tests on top of `7220bfe505bce7461f6e9d84ae095792f31079be`. The business decision is to invite Agent, Team Leader and Admin only. Chris Garness is the sole Super Admin. No other profile may receive the Super Admin role or flag, including through a later promotion. Bind the one verified existing owner to an immutable ID, keep agency and Control Center roles distinct and fail closed on conflicting authority. Never select the owner by name or email. New agency creation still requires the real active Super Admin flag. The first invited member receives agency Admin only.
+
+No GitHub publication, hosted migration, Supabase or Vercel change, public endpoint reopening, real agency, user, Twilio operation or email. No historical correction. Stop for a scope decision if implementation requires more repository paths or changes to the production delivery mechanism.
+
+## Evidence before editing
+
+- GitHub main remained at the [PR #559 merge](https://github.com/cgarness/agentflow-life-insure/commit/ba649c6f3a0145e89dc244d2a0a737a05fe2b497). No open PR was returned. The clean local SEC-02c tree is `868fe1fb2e151380c398ca3d4cd29ccf04c351f6`. Recheck main, open PRs, newest work log, local status and migration ordering at both boundaries.
+- The Super Admin dashboard performs an agency insert, a branding upsert, then a direct invitation insert. The live tables enforce RLS. Authenticated users have table INSERT grants but no INSERT policy on organizations. Branding and invitation policies require the actor's own organization. An organization-wide read privilege cannot authorize creation. The earlier isolated invitation probe denied a different agency before and after SEC-02c. No live write was attempted.
+- The wizard can claim an invitation was sent after the mail step fails. The resend client can accept an incomplete response. The database provisioning helper is service-only and already seeds six dispositions. The live organization insert also triggers initial setup, Twilio provisioning and an administrator notice. Preserve these writers and count their effects in a fenced fixture.
+- The live 02:09 UTC snapshot on December 12 showed 416 migrations through `20261206033345`, zero unexpired Pending invitations, 18 Accepted, zero non-deleted unconfirmed accounts with an email and one Accepted invitation lacking a matching same-agency Auth/profile email. The mismatch is historical evidence only. Do not infer cause or change it. The branch still reports MIGRATIONS_FAILED.
+- Current Edge readbacks showed create-organization v79, accept-invite v69, create-user v79, invite-user v249 and send-invite-email v253. The last two entrypoints match main byte for byte. Their shared bundles include differences. Review each entire bundle before any later release. Preserve each verify_jwt setting. The two retired writers remain closed.
+- The production invitation handler allows flagged staff to invite a Super Admin and a test explicitly expects this. The normal modal offers only Agent, Team Leader and Admin. SEC-02c refuses Super Admin signup because invitation data cannot prove platform authority. This plan aligns issue and resend with that restriction.
+- The current account-creation SDK requires a password to generate an initial signup link. Never persist, invent, collect or reset a password to issue a replacement. The supplied Auth confirmation template and shared renderer both direct people to register again. The existing invitation resend applies only to Pending invitations.
+
+## Approved local scope
+
+| Order | Repository path | Intended change |
+| --- | --- | --- |
+| 1 | `implementation_plan.md` | Prepend this approved plan first. Retain the earlier records. |
+| 2 | `supabase/migrations/20261212031911_first_agency_admin.sql` | One new CLI-generated migration with a protected transaction, private receipts, authorization, delivery controls and the role restriction. |
+| 3 | `supabase/migrations/rollback/20261212031911_first_agency_admin.rollback.sql` | Pause the new operation and preserve committed rows, receipts and role safeguards. |
+| 4 | `supabase/tests/first_agency_admin.sql` | Rollback-only checks against the disposable fixture. |
+| 5 | `src/integrations/supabase/types.ts` | Only the affected RPC signatures. |
+| 6 | `src/lib/supabase-users.ts` | Typed provisioning result, explicit invitation mail result and recovery of a specific request. Preserve the historical fixture helper in isolation. |
+| 7 | `src/pages/SuperAdminDashboard.tsx` | Replace the inline wizard. Preserve unrelated agency management. |
+| 8 | `src/components/super-admin/provisioning/AgencyProvisioningWizard.tsx` | Validate details before the single save. Show the real invitation outcome. |
+| 9 | `src/components/super-admin/provisioning/__tests__/AgencyProvisioningWizard.test.tsx` | Exercise states, focus, submission, access loss, duplicate clicks, retries and messaging. |
+| 10 | `src/lib/__tests__/agencyProvisioning.test.ts` | Check transport payloads, refusal, ambiguous responses and idempotency. |
+| 11 | `supabase/functions/send-invite-email/index.ts` | Validate send authorization for the new operation, supported roles and provider acknowledgment. Preserve unrelated callers. |
+| 12 | `supabase/functions/invite-user/index.ts` | Reject new Super Admin invitation requests. Preserve supported roles and Team Leader restrictions. |
+| 13 | `src/lib/__tests__/teamLeaderInvitations.test.ts` | Update the explicit role decision. Test current authorization, normal sends, unsupported roles, provider failures and legacy scope. |
+| 14 | `supabase/functions/_shared/systemEmailTemplates.ts` | Remove unsafe expired signup instructions in the shared confirmation text. |
+| 15 | `supabase/functions/_shared/systemEmailTemplates.test.ts` | Assert the same safe guidance in HTML and plain text. |
+| 16 | `supabase/templates/auth/confirm_signup.html` | Align fallback copy in source. Keep variables and branding unchanged. |
+| 17 | `src/lib/__tests__/systemEmailLogoAsset.test.ts` | Protect the hosted template variables, assets and expiry message. |
+| 18 | `docs/auth-email-templates.md` | Document the tested recovery path and separate hosted settings decision. |
+| 19 | `AGENT_RULES.md` | Record the new, locally verified contract and compatibility limits. |
+| 20 | `docs/plans/foundation-stabilization/findings.md` | Separate verified findings, rejected approaches and unresolved access risks. |
+| 21 | `docs/plans/foundation-stabilization/verification-matrix.md` | Record hashes, commands, counts, outcomes and limitations. |
+| 22 | `docs/plans/foundation-stabilization/checkpoint.md` | Record exact authority, next gated decision and recovery requirements. |
+| 23 | `WORK_LOG.md` | Prepend the status, file list, tests, external effects and next step last. |
+
+The migration filename placeholder is resolved once by the installed Supabase CLI with `supabase migration new first_agency_admin`. Use the same version in the pause filename. Preserve the prior SEC-02c commit. Keep runners, delivery adapters, temporary configuration and receipts outside the worktree. No dependency, workflow, unrelated grant, shared role helper or dialer edits.
+
+## A. One authorized save
+
+1. Read AGENTS.md, AGENT_RULES.md, VISION.md, the latest WORK_LOG.md, the checkpoint and the signed-in design standard. Prepend implementation_plan.md first. Use a separate local branch off the clean SEC-02c commit. Reuse the frozen toolchain in a disposable environment.
+2. Collect agency name, optional slug, first Admin name and email before saving. The first step only validates the form. Use Zod and existing dialog, input, button and status components with Tailwind. Keep the new component under 200 lines. Disable submission while pending. Handle stale sessions and View As transitions. Preserve values after a definite refusal. An uncertain commit must offer reconciliation using the original request ID.
+3. Provide a narrowly authorized authenticated RPC with a private implementation. Use fixed search paths, qualified identifiers, explicit grants and revokes, RLS on private storage and no direct client receipt access. Verify auth.uid(), current non-revoked session, current session revision outside View As, confirmed active staff profile with is_super_admin true, current home organization and communications agreement. Lock the relevant rows and revalidate. Neither a role string, a platform operations label, stale JWT nor editable metadata grants permission.
+4. Derive authority and the new agency ID on the server. Reject malformed or reserved inputs, duplicate slugs, incompatible existing identities and conflicting pending invitations without revealing another agency's membership. Serialize competing requests. A request UUID belongs to one operator and normalized payload. Same-key replay recovers committed IDs and never recreates or automatically remails. A changed payload under the same key fails. Recheck authorization even on replay. Preserve sufficient evidence after cleanup without storing a raw token.
+5. Use the current internal provision_organization helper with no owner attachment. Keep it inaccessible to browsers. Save the existing branding defaults and one Pending Admin invitation in the same database transaction. Derive the issuer from the operator and set no team, upline, license or platform privilege. Do not transfer the operator. Do not seed defaults twice. Return only the minimum identifiers and status. No caller-supplied agency ID, role, link, recipient override, provider body or service key.
+6. After commit, use the existing send-invite-email route, with the invitation ID as the only recipient selector. For first-admin invitations, check the stored provisioning receipt and fresh staff authority, including the current non-impersonating session. Bind and throttle an explicit retry separately. Serialize simultaneous sends. Recoverable, declined and uncertain delivery must never recreate an agency. Require an explicit provider acknowledgment with an ID. Keep messages and logs free of raw errors, credentials and tokens. A provider acknowledgment does not establish inbox delivery.
+7. Reject unsupported Super Admin invitations in new issue, direct insert and resend paths. Preserve the staff flag and existing supported resend scopes. Cover Team Leader own direct Agent restrictions, Admin own-agency rights and staff-operated cross-agency actions. Keep the historical hierarchy W13 fixture working. Record the remaining direct invitation writer, list, copy, revoke, delete, Realtime and token-exposure work as an independent release gate.
+
+## B. Confirmation recovery proof
+
+Change both pieces of expired-link advice to direct the agent to their agency administrator. Preserve hosted template variables, immutable logo and shared HTML/text rendering. Source edits do not change hosted templates.
+
+In an isolated Auth instance with public signup disabled and auto-confirmation off, test a previously created, unconfirmed invited account against the documented signup resend API and a local mail sink. Compare the ordinary Auth delivery path with a signed local email hook routed to a fake Edge sender if supported. Test reset-password compatibility separately. No live hook registration, provider setup or real messages. Record whether requests actually generate a message and whether confirmation links redeem once. Document any difference between supported local capabilities and hosted facts.
+
+The eventual recovery action must take an account identifier, never an arbitrary recipient. Require an authorized current own-agency Admin, or a separately scoped staff process for the first Admin. Bind to the exact committed account, matching invitation, profile and organization. Reject historical inference by email, stale identity, confirmed, deleted or changed accounts. Coordinate original delivery, unresolved receipts, cleanup and recovery. Bound attempts by actor and account, return generic responses, protect signed events against replay and preserve password, authority and single-use confirmation. Do not release a resend button, change the global Auth mail path, use a login shortcut or silently fall back to default SMTP in this package.
+
+Reference material for the proof includes [Auth resend](https://supabase.com/docs/reference/javascript/auth-resend), [link generation](https://supabase.com/docs/reference/javascript/auth-admin-generatelink) and [the Send Email Hook](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook).
+
+## Acceptance and stop conditions
+
+| Area | Required evidence |
+| --- | --- |
+| Isolation | Disposable PostgreSQL, GoTrue, PostgREST and Edge. Only loopback, synthetic accounts, fake mail and HTTP queues, cron and real workers disabled. No credentials, outbound provider contact or hosted test. Prove teardown. |
+| Permissions | Two agencies plus a new agency. Anonymous, Agent, Team Leader, Admin, stale staff, platform-only, inactive, missing agreement, revoked session and View As fail without writes. Verify live role downgrade during the workflow. Prove a current authorized staff session succeeds and no cross-agency client policy is widened. |
+| Atomicity | One agency, one branding row, existing default sets once, one Pending Admin invitation, unchanged operator and no early Auth user. Verify exact trigger effects in local queues. Force failures at every write, double submission, simultaneous operators, stale claims, slug conflicts and a lost response. Prove no partial agency, orphan, duplicate defaults, automatic retry or extra send. |
+| Delivery | Capture provider acceptance, rejection, malformed success, missing configuration and dropped responses. Confirm the first Admin through SEC-02c, sign in, verify tenant scope and no platform privilege. Verify cooldown and duplicate controls. Keep both 410 refusals and non-invite 403. |
+| Recovery | Rehearse the pause on populated data. Stop new provisioning while retaining existing users, agencies, receipt reconciliation, login and confirmation. Preserve SEC-02c. Never roll back to the pre-claim writer. |
+| Regression | Fenced Deno checks and mail tests, relevant Vitest suites, `npx tsc --noEmit`, `npx tsc -p tsconfig.app.json --noEmit`, `npm run lint`, `npm run build`, Git path and whitespace checks and patch replay. Compare with 73 known application diagnostics in 45 files and 10 lint errors plus 147 warnings. Test desktop and 375 px light and dark, keyboard and error states. Report skips and all gaps. |
+
+## After the batch
+
+Record results in the matrix, checkpoint and work log. Deliver an exact local patch, receipts, remaining risks and a separate decision for any compatible recovery sender. Stop before publication. Resolve broad invitation rights and legacy test and seeder compatibility before opening the release path. Require a coordinated signup pause, verified hosting controls, readbacks, approved recovery and separate authorization for all hosted actions. The failed branch, full replay and recovery, and other foundation cases remain open.
+
+## Local completion
+
+The local batch is complete under Chris’s sole-Super-Admin decision. The verification matrix records the atomic save, concurrency, provider and recovery outcomes, UI checks, pre-existing diagnostics and release gates. The companion package contains the exact 23-path patch, replay evidence and isolated verification receipts. [Verification matrix](docs/plans/foundation-stabilization/verification-matrix.md#sec-02d-local-verification) · [Checkpoint](docs/plans/foundation-stabilization/checkpoint.md)
+
+---
+
+# AgentFlow · SEC-02c · Signup reliability
+
+**SECURITY · BUGFIX · Implemented and verified locally only · December 12, 2026 UTC**
+
+Chris Garness owns release decisions. Codex owns the local implementation and evidence. AgentFlow remains **NOT READY**. New features stay paused. No remote publication, live migration, deployment, promotion, real signup, real message or correction of existing records is authorized by this plan.
+
+[Local results](docs/plans/foundation-stabilization/verification-matrix.md#sec-02c-local-verification) · [Decision and remaining work](docs/plans/foundation-stabilization/checkpoint.md). The old writer failed against the new migration in rehearsal. Keep the two versions apart until a coordinated transition has been approved.
+
+## What an invited agent should experience
+
+- A valid invitation creates one unconfirmed account in the correct agency. The invited agent still has to verify their email before signing in.
+- If account creation fails before commit, the same valid invitation remains usable. Revoked, expired, replaced and previously used invitations stay closed.
+- If the server cannot establish whether creation committed, the screen gives safe guidance. It never guesses that another signup attempt is safe.
+- If confirmation cannot be verified, the agent sees a clear warning, guidance to check inbox and spam, and a next step with the agency administrator. The page distinguishes a provider accepting a message from a message reaching the inbox. It does not offer a resend button that cannot work.
+
+## Evidence and scope
+
+[PR #559](https://github.com/cgarness/agentflow-life-insure/pull/559) merged at [ba649c6f](https://github.com/cgarness/agentflow-life-insure/commit/ba649c6f3a0145e89dc244d2a0a737a05fe2b497). The checkout tree matches the merged tree. Refresh main, the rules, work log, open PRs and migration ordering at both ends of this package. Preserve the historical work log and record the #559 closeout.
+
+The two earlier isolated rehearsals reproduced both failures. The handler first writes Accepted, then calls Auth. A failed compensating write can leave the invitation consumed without a new account. The handler reports a mail failure independently from creation. The website ignores that delivery result. Direct navigation to the confirmation page also claims a message was sent. The existing resend action only handles Pending invitations.
+
+A read-only production check found create-user v79, JWT verification enabled, 416 migrations through 20261206033345 and an existing AFTER INSERT profile trigger on auth.users. One of 18 Accepted invitations had no matching Auth or profile email. It was older than seven days. Deletion, address changes and historical data can produce that result. It is not proof of this defect. No unexpired Pending invitations were observed. Keep historical review separate and never reopen by email alone.
+
+## Approved local file list
+
+| Order | Path | Responsibility |
+| --- | --- | --- |
+| 1 | `implementation_plan.md` | Prepend the approved scope and release boundaries. |
+| 2 | `supabase/migrations/20261212001623_invitation_signup_atomic.sql` | Generated locally with Supabase CLI 2.84.5. Add the private attempt and guarded Auth transaction. |
+| 3 | `supabase/migrations/rollback/20261212001623_invitation_signup_atomic.rollback.sql` | Pause new admissions safely, retain committed identities and recovery evidence. |
+| 4 | `supabase/tests/invitation_signup_atomic.sql` | Exercise database privileges, transactions, stale grants and failure behavior. |
+| 5 | `supabase/functions/create-user/index.ts` | Request a server grant, reconcile Auth outcomes and separate confirmation from creation. |
+| 6 | `scripts/tests/security/create-user-invitation-only.ts` | Preserve existing refusal coverage and extend transport and outcome tests. |
+| 7 | `scripts/tests/security/support/create-user-mail.ts` | Simulate provider acceptance, rejection, malformed response and exception offline. |
+| 8 | `src/contexts/AuthContext.tsx` | Return a typed, sanitized creation and delivery result. |
+| 9 | `src/pages/SignupPage.tsx` | Handle failures and uncertain responses, replace sensitive history entry. |
+| 10 | `src/pages/ConfirmationPage.tsx` | Show accurate instructions using existing accessible auth components. |
+| 11 | `src/contexts/__tests__/signupPayload.test.tsx` | Preserve the exact identity-only request and verify result mapping. |
+| 12 | `src/pages/__tests__/signupPage.test.tsx` | Exercise submission, duplicate prevention, navigation and failure states. |
+| 13 | `src/pages/__tests__/confirmationPage.test.tsx` | Exercise accepted, refused, unknown, direct and malformed states. |
+| 14 | `AGENT_RULES.md` | Record verified invariants and recovery constraints. |
+| 15–17 | `docs/plans/foundation-stabilization/{findings,verification-matrix,checkpoint}.md` | Record exact outcomes, evidence limits and remaining gates. |
+| 18 | `WORK_LOG.md` | Add the new entry first, preserving history. |
+
+Use a clean local worktree. Keep temporary runner changes, fixture data and evidence outside the checkout. No dependency, workflow, hosting or dialer edits.
+
+## Transaction and recovery contract
+
+1. **Keep signup invitation-only.** Preserve OPTIONS, the credential check and the 403 for missing invitation intent before any downstream request. Retain the legacy 410 and standalone organization refusal. Never trust browser role, agency, upline, commission, license, issuer or privilege fields. Keep public registration disabled.
+2. **Bind the attempt.** A narrowly scoped service-only database operation validates the token, normalized email and current invitation. Create a short-lived single-use attempt linked to that invitation, organization and intended Auth identity. Keep proof out of URLs, browser payloads, logs and public claims. Apply RLS, explicit revokes and grants, fixed search paths and qualified names. Bound stale state and test expiry and reuse. A pending attempt alone never constitutes acceptance.
+3. **Commit together.** Before insertion validate the proof and lock the invitation. Recheck status, database-clock expiry, token and the agency and authority snapshot under that lock. Derive authorization from the trusted row. Make acceptance contingent on the actual insert and profile success within the same transaction. A rolled-back, conflicted or skipped insert leaves no Accepted invitation, account, profile or notification. Do not edit Supabase Auth tables directly from Edge.
+4. **Resolve uncertainty once.** Lock the same attempt to resolve a missing Auth response. Only a proven matching committed user may progress to confirmation. Fence an uncommitted attempt against late arrival. Never blindly re-open Accepted, delete an account, send twice or automatically create a second user. If the result cannot be established, preserve the evidence and fail safely.
+5. **Report email separately.** Contain link generation, configuration, template and mail errors after commit. Require an explicit provider acknowledgment before reporting acceptance. A failed or ambiguous send keeps the account unconfirmed and the invitation consumed. Expose no raw errors or tokens. Only email and delivery state belong in the confirmation handoff. Preserve Zod checks, the existing auth components and Tailwind styling.
+
+## Evidence required before review
+
+| Check | Passing evidence |
+| --- | --- |
+| Local isolation | Fresh disposable database, local Auth, PostgREST and Edge worker, two synthetic agencies, private network namespace with loopback only, synthetic secrets and captured mail. No real cron, provider or HTTP worker. Reject unsafe targets and prove teardown. |
+| Authority and compatibility | Exercise ordinary and privileged roles, altered inputs, current direct upline, foreign agency, untrusted or missing proof, expired proof, malformed source and permission denial. Preserve existing sign-in, confirmation, JWT and tenant access. Test the dashboard Admin invitation path explicitly. |
+| Pre-commit failures | Force refusal, duplicate email, profile failure, lost or delayed request, interrupted attempt and cleanup failure. Demonstrate valid retry and zero duplicate users or notifications. |
+| Concurrent and changed requests | One winner at most. Exercise simultaneous claims, revocation, expiry while waiting, token rotation and changed email, issuer, role, agency, upline, licenses or commission. Test stale completion and a lost response after commit. |
+| Mail and browser | Success, failure, unknown and malformed outcomes, link creation failure, no key, rejected and thrown sends, safe direct visits, keyboard-visible instructions and no false delivery claim. Confirm locally, reject replay and sign in with the correct agency. |
+| Regression | Run offline Deno checks, invitation and retirement suites, focused Vitest coverage, root and application TypeScript, lint, build and Git checks. Compare application diagnostics against the 73 in 45 files, and lint against 10 errors and 147 warnings. Report actual counts. |
+| Recovery | Rehearse the pause procedure on a populated fixture. Retain users, invitations, proof and confirmation access. Verify new signups fail closed and already-created users can sign in. |
+
+## Release gates outside this batch
+
+- The previous v79 writer can claim an invitation before it contacts Auth. Do not put it against a new guard without a verified transition plan. Rehearse a temporary signup pause, compatible migration and Edge activation, then read back every source file and setting before resuming. Never fall back to the pre-claim writer to recover.
+- The dashboard can create an Admin invitation without an issuer. The demo seed script also creates users directly, and 44 SQL test files insert Auth users. Verify compatibility and explicitly disposition unsupported flows. Do not create a client-controlled exception or treat an issuer ID as proof of permission.
+- Confirmation recovery for existing accounts needs a separate, rate-limited, account-bound design. A Pending invitation resend cannot repair an Accepted signup. Do not reset passwords, reopen invitations, expose account existence or mail caller-specified recipients.
+- Existing issuer and token privileges, any historical mismatch, the two differing live mail modules, the failed Supabase branch record, full migration replay and restore proof remain independent gates. No feature unlock is implied.
+
+---
+
 # SECURITY · SEC-02b production retirement · December 11, 2026 Pacific
 
 Chris Garness accepted the potential interruption to unknown direct acceptance clients. He then approved one production deployment of the tested accept-invite handler and its two non-writing checks, advisor reads and 30 minutes of observation. The scope is AGENTFLOW CRM, project `jncvvsvckxhqgqvkppmj`, function ID `fab1e39d-c20a-4ec6-996d-c8c5edab7bef`. The feature freeze continues.

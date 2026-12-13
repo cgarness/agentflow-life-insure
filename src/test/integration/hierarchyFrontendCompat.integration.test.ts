@@ -37,6 +37,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({}) }));
 vi.mock("@/hooks/useOrganization", () => ({ useOrganization: () => ({ organizationId: null }) }));
 
+import { supabase } from "@/integrations/supabase/client";
 import { usersSupabaseApi } from "@/lib/supabase-users";
 import { loadInviteManagerCandidates, loadUplineCandidates, managerNamesById } from "@/lib/hierarchy/uplineCandidates";
 import { loadHierarchyTreeData } from "@/lib/hierarchy/hierarchyTreeData";
@@ -497,9 +498,19 @@ const WRITES: Case[] = [
     run: async (ctx) => {
       await signInAs(ctx, "R");
       const base = { firstName: "Synthetic", lastName: "Invitee", role: "Agent" as const, licensedStates: [], commissionLevel: "0%" };
-      const deleted = await attempt(() => usersSupabaseApi.createInvitation({ ...base, email: "deleted-upline@synthetic.invalid", uplineId: ctx.id.T2 }, orgA(ctx)));
-      const foreign = await attempt(() => usersSupabaseApi.createInvitation({ ...base, email: "foreign-upline@synthetic.invalid", uplineId: ctx.id.BA }, orgA(ctx)));
-      const valid = await attempt(() => usersSupabaseApi.createInvitation({ ...base, email: "valid-upline@synthetic.invalid", uplineId: ctx.id.T }, orgA(ctx)));
+      // These frozen pre-SEC-02e schemas exercise the historical browser contract.
+      // Current production code has no direct writer. The new issuer has separate native coverage.
+      const legacyInsert = async (email: string, upline_id: string) => {
+        const { error } = await supabase.from("invitations").insert({
+          email, first_name: base.firstName, last_name: base.lastName, role: base.role,
+          licensed_states: base.licensedStates, commission_level: base.commissionLevel,
+          upline_id, organization_id: orgA(ctx),
+        }).select("id, token").single();
+        if (error) throw error;
+      };
+      const deleted = await attempt(() => legacyInsert("deleted-upline@synthetic.invalid", ctx.id.T2));
+      const foreign = await attempt(() => legacyInsert("foreign-upline@synthetic.invalid", ctx.id.BA));
+      const valid = await attempt(() => legacyInsert("valid-upline@synthetic.invalid", ctx.id.T));
       return `deleted: ${deleted} | foreign: ${foreign} | active: ${valid}`;
     },
     expect: (f) => (f.m2 ? `deleted: error 23514 ${INVITE} | foreign: error 23514 ${INVITE} | active: ok` : "deleted: ok | foreign: ok | active: ok"),

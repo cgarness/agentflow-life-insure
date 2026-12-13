@@ -1,3 +1,92 @@
+## December 11, 2026 Pacific — SECURITY · SEC-02e invitation access complete locally
+
+Chris approved the 24-path local plan on SEC-02d. The candidate routes ordinary invitation management through one verified server operation. Agency Admins manage their own agency. Team Leaders manage only Agent invitations they issued to their direct recruits. Chris retains the sole Super Admin identity and a specific cross-agency resend. The first Admin of a new agency continues through the protected provisioning request.
+
+Copy Link is independent of email. A list returns display and action fields. An explicit Copy retrieves one link. Revoke records the transition and retains history. Mail receipts distinguish a provider acceptance, a definite refusal and an unresolved handoff. A retry reuses the original operation, including when the earlier result was held. The signup pages consume the smaller public display, and the invitation landing page replaces its history entry when advancing.
+
+**Verification.** Both loopback-only stacks passed, with 92 named checks using local SMTP and 94 using the signed mail hook. Four concurrent Copy requests produced one invitation and zero handoffs. Four initial sends produced one handoff. Three competing resends also produced one handoff. The historical W13 case passed on seven schema states. The existing invitation SQL block passed in S2 and S3. Four Chromium layouts passed keyboard, focus and overflow checks. The 28 scoped Vitest files passed 489 cases and Deno passed 192 signup, retirement and template cases. Root TypeScript and the production build passed. Application TypeScript retained 72 diagnostics, and lint retained 10 errors and 138 warnings. Neither comparison added a diagnostic. Local advisors added one informational unused-index finding and no warning. [Verification matrix](docs/plans/foundation-stabilization/verification-matrix.md#sec-02e-local-verification)
+
+**Files touched**
+
+- `implementation_plan.md`
+- `supabase/migrations/20261212042848_invitation_management_access.sql`
+- `supabase/migrations/rollback/20261212042848_invitation_management_access.rollback.sql`
+- `supabase/tests/invitation_management_access.sql`
+- `src/integrations/supabase/types.ts`
+- `src/lib/supabase-users.ts`
+- `src/components/settings/UserManagement.tsx`
+- `src/components/settings/user-management/PendingInvitesTable.tsx`
+- `src/components/settings/user-management/InviteUserModal.tsx`
+- `supabase/functions/invite-user/index.ts`
+- `supabase/functions/send-invite-email/index.ts`
+- `src/pages/AcceptInvitePage.tsx`
+- `src/pages/SignupPage.tsx`
+- `src/components/settings/user-management/__tests__/PendingInvitesTable.test.tsx`
+- `src/components/settings/user-management/__tests__/InviteUserModal.test.tsx`
+- `src/lib/__tests__/teamLeaderInvitations.test.ts`
+- `src/pages/__tests__/acceptInvitePage.test.tsx`
+- `src/pages/__tests__/signupPage.test.tsx`
+- `src/test/integration/hierarchyFrontendCompat.integration.test.ts`
+- `AGENT_RULES.md`
+- `docs/plans/foundation-stabilization/findings.md`
+- `docs/plans/foundation-stabilization/verification-matrix.md`
+- `docs/plans/foundation-stabilization/checkpoint.md`
+- `WORK_LOG.md`
+
+**Context snapshot.** Migration `20261212042848`, its containment pause, the two Edge handlers and the frontend were exercised locally. The pause preserved outstanding signup links, sign-in, receipts and settlement. Closing production reads found only Chris’s active, confirmed Super Admin account. Hosted migration history, GitHub main and the primary Vercel deployment remained at the reviewed versions. Publication, full-schema rehearsal, hosted release and the design of an administrator-facing confirmation recovery action remain separate decisions. AgentFlow remains NOT READY under the feature freeze. [Checkpoint](docs/plans/foundation-stabilization/checkpoint.md)
+
+---
+
+## December 11, 2026 Pacific — SECURITY / BUGFIX · SEC-02d complete locally
+
+Chris approved the 23-path local repair and confirmed his account is the only Super Admin. A read-only production check found exactly that account. The database candidate binds the role and flag to its verified UUID. A new agency receives one Pending agency Admin invitation.
+
+The New Agency wizard collects both steps before saving. A single transaction creates the agency, verifies its seeded defaults, saves branding, and records the invitation and request receipt. An interrupted save reconciles against its original key. Delivery records an explicit provider acknowledgment. A definite failure can be retried under a cooldown. An unknown outcome holds additional sends. New Super Admin invitations are refused in the issue, database and resend paths. Both expired-confirmation templates direct the recipient to their agency administrator.
+
+Two loopback-only stacks exercised real PostgreSQL, Auth, PostgREST and Edge with synthetic accounts and delivery. Four concurrent creates yielded one agency, three simultaneous sends yielded one handoff, and the first Admin confirmed and signed in within the correct tenant. The populated pause preserved existing accounts and receipt lookup. Both signup-resend configurations delivered a one-use replacement after expiry. The scoped Vitest suites passed 494 cases. Deno passed 73 signup, 56 retirement and 63 mail cases. Root TypeScript and build passed. Application TypeScript and lint matched their inherited findings. Local database advisors matched before and after. [Verification matrix](docs/plans/foundation-stabilization/verification-matrix.md#sec-02d-local-verification)
+
+**Files touched**
+
+- `implementation_plan.md`
+- `supabase/migrations/20261212031911_first_agency_admin.sql`
+- `supabase/migrations/rollback/20261212031911_first_agency_admin.rollback.sql`
+- `supabase/tests/first_agency_admin.sql`
+- `src/integrations/supabase/types.ts`
+- `src/lib/supabase-users.ts`
+- `src/pages/SuperAdminDashboard.tsx`
+- `src/components/super-admin/provisioning/AgencyProvisioningWizard.tsx`
+- `src/components/super-admin/provisioning/__tests__/AgencyProvisioningWizard.test.tsx`
+- `src/lib/__tests__/agencyProvisioning.test.ts`
+- `supabase/functions/send-invite-email/index.ts`
+- `supabase/functions/invite-user/index.ts`
+- `src/lib/__tests__/teamLeaderInvitations.test.ts`
+- `supabase/functions/_shared/systemEmailTemplates.ts`
+- `supabase/functions/_shared/systemEmailTemplates.test.ts`
+- `supabase/templates/auth/confirm_signup.html`
+- `src/lib/__tests__/systemEmailLogoAsset.test.ts`
+- `docs/auth-email-templates.md`
+- `AGENT_RULES.md`
+- `docs/plans/foundation-stabilization/findings.md`
+- `docs/plans/foundation-stabilization/verification-matrix.md`
+- `docs/plans/foundation-stabilization/checkpoint.md`
+- `WORK_LOG.md`
+
+**Release status.** Local migration `20261212031911` and its pause ran only on disposable fixtures after SEC-02c. Both stacks shut down. GitHub main remained at `ba649c6f` with zero open PRs. Production still has 416 migrations through `20261206033345`. No hosted migration, deployment, settings write, new agency, account or message occurred. AgentFlow remains NOT READY and the feature freeze continues. Further invitation-access hardening, account-bound recovery design, hosted compatibility and release authorization are tracked in the [checkpoint](docs/plans/foundation-stabilization/checkpoint.md).
+
+---
+
+## December 11, 2026 Pacific (December 12 UTC) — SECURITY · BUGFIX · SEC-02c verified locally
+
+Chris approved the [18-file plan](implementation_plan.md#approved-local-file-list) and isolated testing. The previous [PR #559](https://github.com/cgarness/agentflow-life-insure/pull/559) merged at `ba649c6f` with both builds staged, the four domains unchanged and both settings restored. That merge completed SEC-02b source reconciliation.
+
+Codex recorded the plan first, then added migration `20261212001623`, its contingency pause and rollback-only SQL tests. The local `create-user` handler and two security harness files now exercise a short-lived attempt with a database-verified outcome. Auth insert, profile and invitation acceptance commit together. The server resolves interrupted writes before authorizing a retry. AuthContext, SignupPage, ConfirmationPage and their three tests distinguish provider acceptance, unconfirmed delivery and an uncertain signup. Updated the rules, findings, verification matrix, checkpoint and this log.
+
+[Local evidence](docs/plans/foundation-stabilization/verification-matrix.md#sec-02c-local-verification) covers the populated upgrade, two agencies, one concurrent winner, stale and interrupted requests, mail failure, preservation of confirmation and sign-in during the pause, and four complete teardowns. Deno passed 73 signup, 56 retirement and 62 email tests. All 32 negative controls were detected. Vitest passed 487 tests in 25 files. Root TypeScript and build passed. The existing 73 application diagnostics in 45 files and 10 lint errors with 147 warnings remain.
+
+**No publication or hosted action.** No migration outside disposable databases, Edge deployment, Vercel change, live signup, delivery or historical correction. Old v79 cannot serve during this transition. [Next review](docs/plans/foundation-stabilization/checkpoint.md) covers new-agency Admin issuance, Super Admin invitations, grant-free account creators, recovery for already-created users and hosted compatibility. AgentFlow remains NOT READY and the freeze continues.
+
+---
+
 ## December 11, 2026 Pacific — SECURITY · SEC-02b verified in production
 
 Chris accepted the risk to unknown direct clients and approved one targeted deployment, two non-writing checks, advisor reads and a 30-minute observation. At 12:42:52 p.m. Pacific Supabase activated `accept-invite` v69 from local commit `524649ab`. The verified 2,718-byte handler preserves JWT verification, OPTIONS and lookup. Direct acceptance returns a generic non-cacheable 410. The earlier isolated rehearsal passed 162 refusal checks and two-agency signup, email confirmation and login on both stacks.

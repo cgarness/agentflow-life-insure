@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { User as SupabaseUser, Session } from "@supabase/supabase-js";
+import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { flushPhonePresenceOnLogout } from "@/lib/phonePresenceClient";
 import { PROFILE_FETCH_FALLBACK_SELECT } from "@/lib/profile-fetch-columns";
@@ -48,6 +49,30 @@ export interface Profile {
   created_at: string;
   updated_at: string;
 }
+// Only the local outcome crosses into the UI. The account ID, provider response
+// and raw function errors never enter router state.
+type SignupOutcome =
+  | "accepted"
+  | "unconfirmed"
+  | "unknown"
+  | "invitation-required"
+  | "invalid-invitation"
+  | "retryable";
+
+const createdAccount = z.object({
+  success: z.literal(true),
+  user_id: z.string().uuid(),
+  email_sent: z.unknown(),
+}).strict();
+
+// Older handlers used the same error text even when cleanup failed. Only an
+// explicit acknowledgement that nothing committed makes a retry safe.
+const retryableSignup = z.object({
+  success: z.literal(false),
+  outcome: z.literal("not_created"),
+  error: z.literal("Could not complete signup. Please try again."),
+}).strict();
+
 interface AuthContextType {
   user: SupabaseUser | null;
   profile: Profile | null; // This will return impersonated profile if active
@@ -62,7 +87,7 @@ interface AuthContextType {
   impersonatedUser: Profile | null;
   isImpersonating: boolean;
   login: (email: string, password: string) => Promise<SupabaseUser>;
-  signup: (email: string, password: string, firstName: string, lastName: string, inviteToken?: string | null) => Promise<void>;
+  signup: (email: string, password: string, firstName: string, lastName: string, inviteToken?: string | null) => Promise<SignupOutcome>;
   logout: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   updateProfile: (data: Partial<Profile>) => Promise<void>;
@@ -547,32 +572,33 @@ export const AuthProvider: React.FC<{
     return data.user;
   }, []);
 
-  /**
-   * Account creation — the browser supplies identity only, never authority.
-   *
-   * `organization_id`, `role`, `upline_id`, `commission_level` and `licensed_states`
-   * are deliberately NOT sent: every one of them is derived server-side inside
-   * `create-user`, either from the invitation row addressed by `inviteToken`
-   * (invite mode) or by minting a founder organization with the service role
-   * (self-serve mode). Anything this client sent would be an attacker-chosen claim,
-   * so the fields are absent rather than merely ignored. The `create-organization`
-   * pre-call and the browser-side `role = "Admin"` hard-code were removed for the
-   * same reason — org creation is now internal to `create-user`, which also owns the
-   * compensating cleanup that prevents orphaned orgs and auth users.
-   */
-  const signup = useCallback(async (email: string, password: string, firstName: string, lastName: string, inviteToken?: string | null) => {
-    const { data: createData, error: createError } = await supabase.functions.invoke("create-user", {
-      body: {
-        email,
-        password,
-        first_name: firstName,
-        last_name: lastName,
-        signup_source: inviteToken ? "invite" : "self_serve",
-        invite_token: inviteToken || null,
-      },
-    });
-    if (createError) throw createError;
-    if (!createData?.success) throw new Error(createData?.error || "Signup failed");
+  // The server derives agency and permissions from a valid invitation. The
+  // historical self_serve request shape is preserved for the 403 refusal.
+  const signup = useCallback<AuthContextType["signup"]>(async (email, password, firstName, lastName, inviteToken) => {
+    try {
+      const { data, error } = await supabase.functions.invoke<unknown>("create-user", {
+        body: {
+          email,
+          password,
+          first_name: firstName,
+          last_name: lastName,
+          signup_source: inviteToken ? "invite" : "self_serve",
+          invite_token: inviteToken || null,
+        },
+      });
+      if (error) {
+        if (error.context?.status === 403) return "invitation-required";
+        if (error.context?.status === 400) return "invalid-invitation";
+        // A competing signup (409) or a lost response could mean a committed account.
+        return "unknown";
+      }
+      if (retryableSignup.safeParse(data).success) return "retryable";
+      const account = createdAccount.safeParse(data);
+      if (!account.success) return "unknown";
+      return account.data.email_sent === true ? "accepted" : "unconfirmed";
+    } catch {
+      return "unknown";
+    }
   }, []);
 
   /**

@@ -2,9 +2,9 @@
  * `/signup` — account creation.
  *
  * Locks the contract the page owes the auth layer: the exact five positional
- * `signup(...)` arguments, the `/confirmation` hand-off carrying the email in
+ * `signup(...)` arguments, the `/confirmation` hand-off carrying email and outcome in
  * router state, the four-rule password policy (and its live checklist), the
- * invitation prefill via `?token=`, and `mapAuthError` surfacing failures in the
+ * invitation prefill via `?token=`, and sanitized signup failures in the
  * announced alert region. `signup` and the invitation lookup are mocked — no
  * Supabase call is made and no credential is logged.
  * Uses `fireEvent` (no `user-event` dependency in this repo).
@@ -18,8 +18,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
-import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { Link, MemoryRouter, Routes, Route } from "react-router-dom";
 
 const state = vi.hoisted(() => ({
   signup: vi.fn(),
@@ -35,10 +35,6 @@ vi.mock("@/lib/supabase-users", () => ({
   usersSupabaseApi: { getInvitationByToken: state.getInvitationByToken },
 }));
 
-vi.mock("@/utils/auth-errors", () => ({
-  mapAuthError: (e: any) => "MAPPED: " + (e?.message ?? String(e)),
-}));
-
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual<typeof import("react-router-dom")>("react-router-dom");
   return { ...actual, useNavigate: () => state.navigate };
@@ -46,9 +42,10 @@ vi.mock("react-router-dom", async () => {
 
 import SignupPage from "@/pages/SignupPage";
 
-const renderSignup = (entry = "/signup") =>
+const renderSignup = (entry = "/signup", nextInvite?: string) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
+      {nextInvite && <Link to={nextInvite}>Open another invitation</Link>}
       <Routes>
         <Route path="/signup" element={<SignupPage />} />
       </Routes>
@@ -80,12 +77,10 @@ const INVITATION = {
   first_name: "Ada",
   last_name: "Lovelace",
   email: "ada@org.com",
-  organization_id: "org-1",
+  status: "Pending",
+  expires_at: "2099-01-01T00:00:00Z",
   org_name: "Family First",
-  upline_id: "up-1",
   role: "Team Leader",
-  licensed_states: ["CA"],
-  commission_level: "75%",
 };
 
 /** The li wrapping a checklist label, so met/not-met can be read from the sr-only text. */
@@ -113,7 +108,7 @@ describe("SignupPage (/signup)", () => {
     });
 
     it("calls signup with the exact five positional arguments, in order", async () => {
-      state.signup.mockResolvedValueOnce(undefined);
+      state.signup.mockResolvedValueOnce("invitation-required");
       renderSignup();
 
       fillForm();
@@ -139,8 +134,8 @@ describe("SignupPage (/signup)", () => {
       ]);
     });
 
-    it("hands off to /confirmation carrying the email in router state", async () => {
-      state.signup.mockResolvedValueOnce(undefined);
+    it.each(["accepted", "unconfirmed", "unknown"])("hands off only email and %s status", async (delivery) => {
+      state.signup.mockResolvedValueOnce(delivery);
       renderSignup();
 
       fillForm({ email: "grace@agency.com" });
@@ -149,7 +144,9 @@ describe("SignupPage (/signup)", () => {
       fireEvent.click(submitButton());
 
       await waitFor(() =>
-        expect(state.navigate).toHaveBeenCalledWith("/confirmation", { state: { email: "grace@agency.com" } }),
+        expect(state.navigate).toHaveBeenCalledWith("/confirmation", {
+          replace: true, state: { email: "grace@agency.com", delivery },
+        }),
       );
       expect(state.navigate).toHaveBeenCalledTimes(1);
     });
@@ -280,7 +277,7 @@ describe("SignupPage (/signup)", () => {
     });
 
     it("forwards the token only — never the invitation's org, upline, role, states or level", async () => {
-      state.signup.mockResolvedValueOnce(undefined);
+      state.signup.mockResolvedValueOnce("accepted");
       await renderInvited();
 
       fireEvent.change(passwordField(), { target: { value: STRONG_PASSWORD } });
@@ -302,20 +299,53 @@ describe("SignupPage (/signup)", () => {
       expect(forwarded.some((a: unknown) => Array.isArray(a))).toBe(false);
 
       await waitFor(() =>
-        expect(state.navigate).toHaveBeenCalledWith("/confirmation", { state: { email: "ada@org.com" } }),
+        expect(state.navigate).toHaveBeenCalledWith("/confirmation", {
+          replace: true, state: { email: "ada@org.com", delivery: "accepted" },
+        }),
       );
     });
 
     it("announces an unusable invitation link instead of failing silently", async () => {
       state.getInvitationByToken.mockRejectedValueOnce(new Error("expired"));
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       renderSignup("/signup?token=dead");
 
       await waitFor(() =>
         expect(screen.getByRole("alert")).toHaveTextContent(/invitation link may be invalid or expired/i),
       );
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Create Your Account");
-      errorSpy.mockRestore();
+    });
+
+    it("discards agency, credentials and stale signup responses on a new invitation", async () => {
+      let resolveSignup: (result: string) => void;
+      state.getInvitationByToken.mockResolvedValueOnce(INVITATION);
+      state.signup.mockImplementationOnce(() => new Promise<string>((resolve) => { resolveSignup = resolve; }));
+      renderSignup("/signup?token=first", "/signup?token=second");
+      await screen.findByText("Join Family First");
+      fireEvent.change(passwordField(), { target: { value: STRONG_PASSWORD } });
+      fireEvent.submit(signupForm());
+      expect(state.signup).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByText("Open another invitation"));
+      await waitFor(() => expect(state.getInvitationByToken).toHaveBeenLastCalledWith("second"));
+      expect(screen.queryByText("Join Family First")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Team Leader/)).not.toBeInTheDocument();
+      for (const field of [firstNameField(), lastNameField(), emailField(), passwordField()]) {
+        expect(field).toHaveValue("");
+        expect(field).toBeEnabled();
+      }
+      await act(async () => { resolveSignup("accepted"); });
+      expect(state.navigate).not.toHaveBeenCalled();
+    });
+
+    it("ignores a delayed lookup from an earlier invitation", async () => {
+      let resolveLookup: (value: typeof INVITATION) => void;
+      state.getInvitationByToken.mockImplementationOnce(() => new Promise((resolve) => { resolveLookup = resolve; }));
+      renderSignup("/signup?token=previous", "/signup?token=current");
+      fireEvent.click(screen.getByText("Open another invitation"));
+      await waitFor(() => expect(state.getInvitationByToken).toHaveBeenLastCalledWith("current"));
+      await act(async () => { resolveLookup(INVITATION); });
+      expect(emailField()).toHaveValue("");
+      expect(screen.queryByText("Join Family First")).not.toBeInTheDocument();
     });
   });
 
@@ -347,8 +377,8 @@ describe("SignupPage (/signup)", () => {
       expect(state.getInvitationByToken).not.toHaveBeenCalled();
     });
 
-    it("submits as a plain self-serve signup, carrying no forged authority", async () => {
-      state.signup.mockResolvedValueOnce(undefined);
+    it("preserves the non-invite request shape without forwarding forged authority", async () => {
+      state.signup.mockResolvedValueOnce("invitation-required");
       renderSignup(`/signup?invite=${encodeURIComponent(LEGACY_BLOB)}`);
 
       fillForm();
@@ -366,8 +396,12 @@ describe("SignupPage (/signup)", () => {
   });
 
   describe("failure and in-flight handling", () => {
-    it("renders the mapped auth error in the alert region and does not navigate", async () => {
-      state.signup.mockRejectedValueOnce(new Error("User already registered"));
+    it.each([
+      ["retryable", /couldn’t create your account/i],
+      ["invitation-required", /open your agency invitation link/i],
+      ["invalid-invitation", /check the email on your invitation/i],
+    ] as const)("announces %s locally and leaves the form editable", async (outcome, message) => {
+      state.signup.mockResolvedValueOnce(outcome);
       renderSignup();
 
       // The live region is mounted up front, but silent.
@@ -376,10 +410,50 @@ describe("SignupPage (/signup)", () => {
       fillForm();
       fireEvent.click(submitButton());
 
-      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("MAPPED: User already registered"));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(message));
       expect(state.navigate).not.toHaveBeenCalled();
-      // The form recovers so the user can retry.
       expect(submitButton()).toBeEnabled();
+    });
+
+    it("allows an explicit second attempt after a definitive failure", async () => {
+      state.signup.mockResolvedValueOnce("retryable").mockResolvedValueOnce("unconfirmed");
+      renderSignup("/signup?token=original");
+      fillForm();
+      fireEvent.click(submitButton());
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/please try again/i));
+      expect(screen.getByRole("alert")).toHaveTextContent(/contact your agency administrator/i);
+      expect(state.signup).toHaveBeenCalledTimes(1);
+      fireEvent.click(submitButton());
+      await waitFor(() => expect(state.navigate).toHaveBeenCalledWith("/confirmation", {
+        replace: true, state: { email: "grace@agency.com", delivery: "unconfirmed" },
+      }));
+      expect(state.signup).toHaveBeenCalledTimes(2);
+      expect(state.signup.mock.calls[1][4]).toBe("original");
+    });
+
+    it("uses safe guidance when a request throws and never reopens signup", async () => {
+      state.signup.mockRejectedValueOnce(new Error("private exception"));
+      renderSignup("/signup?token=secret");
+      fillForm();
+      fireEvent.submit(signupForm());
+      await waitFor(() => expect(state.navigate).toHaveBeenCalledWith("/confirmation", {
+        replace: true, state: { email: "grace@agency.com", delivery: "unknown" },
+      }));
+      expect(screen.queryByText(/private exception/)).not.toBeInTheDocument();
+      fireEvent.submit(signupForm());
+      expect(state.signup).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks a synchronous reentrant submit before the disabled state renders", async () => {
+      state.signup.mockImplementationOnce(async () => {
+        fireEvent.submit(signupForm());
+        return "accepted";
+      });
+      renderSignup();
+      fillForm();
+      fireEvent.submit(signupForm());
+      await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
+      expect(state.signup).toHaveBeenCalledTimes(1);
     });
 
     it("does not submit twice while a signup is in flight", async () => {
@@ -398,7 +472,7 @@ describe("SignupPage (/signup)", () => {
       fireEvent.submit(signupForm());
       expect(state.signup).toHaveBeenCalledTimes(1);
 
-      release(undefined);
+      release("accepted");
       await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
       expect(state.signup).toHaveBeenCalledTimes(1);
     });

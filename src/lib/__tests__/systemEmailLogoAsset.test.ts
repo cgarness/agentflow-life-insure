@@ -107,6 +107,12 @@ describe("system email logo — hosted Supabase Auth (GoTrue) templates", () => 
   });
 });
 
+it("directs an expired signup link to the agency administrator", () => {
+  const html = readFileSync(path.join(REPO_ROOT, "supabase/templates/auth/confirm_signup.html"), "utf8");
+  expect(html).toContain("contact your agency administrator");
+  expect(html).not.toMatch(/sign up again|forgot password/i);
+});
+
 describe("system email logo — the asset itself", () => {
   it("is byte-identical to the approved platform wordmark", () => {
     // Parity guard: if the wordmark is ever corrected again and the email copy is not

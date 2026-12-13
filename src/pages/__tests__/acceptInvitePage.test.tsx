@@ -129,7 +129,7 @@ describe("AcceptInvitePage (/accept-invite)", () => {
       renderInvite();
 
       expect(await screen.findByText("Invitation expired")).toBeInTheDocument();
-      expect(screen.getByText(/expired after 7 days/i)).toBeInTheDocument();
+      expect(screen.getByText(/agency administrator for a new invitation/i)).toBeInTheDocument();
     });
 
     it("reports an expired invitation when the status itself is Expired", async () => {
@@ -176,7 +176,7 @@ describe("AcceptInvitePage (/accept-invite)", () => {
       expect(screen.queryByText("Verifying your invitation…")).not.toBeInTheDocument();
     });
 
-    it("falls back to the nested organizations.name, then to AgentFlow", async () => {
+    it("uses the product name when the minimal display omits an agency name", async () => {
       state.getInvitationByToken.mockResolvedValueOnce({
         status: "Pending",
         expires_at: FUTURE,
@@ -186,7 +186,7 @@ describe("AcceptInvitePage (/accept-invite)", () => {
       });
       renderInvite();
 
-      await waitFor(() => expect(heading()).toHaveTextContent("You're invited to Legacy Mutual"));
+      await waitFor(() => expect(heading()).toHaveTextContent("You're invited to AgentFlow"));
     });
 
     it("forwards to /signup with the exact token on accept", async () => {
@@ -199,7 +199,7 @@ describe("AcceptInvitePage (/accept-invite)", () => {
       fireEvent.click(accept);
 
       expect(state.navigate).toHaveBeenCalledTimes(1);
-      expect(state.navigate).toHaveBeenCalledWith(`/signup?token=${TOKEN}`);
+      expect(state.navigate).toHaveBeenCalledWith(`/signup?token=${TOKEN}`, { replace: true });
     });
 
     it("does not carry over the retired trust badges", async () => {
