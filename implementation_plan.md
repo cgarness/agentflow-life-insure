@@ -1,3 +1,22 @@
+# DOCS · Work completion and production synchronization · December 13, 2026 Pacific
+
+Chris approved the written rule. Keep one active implementation across AgentFlow threads and tools. This documentation change leaves the feature freeze in place. Automated enforcement belongs to a separate, later release-controls plan.
+
+## Scope and order
+
+1. Inspect the latest rules, vision, work log, active work, pull requests, base commit and service readbacks. Compare changed paths to what each service runs. Keep the separate Twilio release record and existing deployment holds intact.
+2. Prepend this plan to `implementation_plan.md`. Put the authoritative start, resume and finish checks in `AGENT_RULES.md` §8. Link them from `AGENTS.md`, which `CLAUDE.md` already imports. Prepend the verified documentation record to `WORK_LOG.md`. These are the only repository files in scope.
+3. Check the Markdown links and retained history, run `git diff --check` and `npx tsc --noEmit`, and compare the exact four-path diff against the current base before publication. Recheck for competing work before integration.
+4. Confirm the rule is present on the target branch and that application files, backend files and serving domains remain unchanged. Report the actual merge and hosting state separately from the pre-merge work log. If the base changes, stop and review the new diff.
+
+## Acceptance and recovery
+
+An unfinished release prevents a second implementation. An unrelated planning session may continue. Stale branches need fresh review and checks. A backend-only release with equivalent serving frontend files is valid when supported by evidence. Missing evidence keeps the release open. Only Chris can approve a scoped exception.
+
+No CI, database, provider, credential, application or hosting changes. No work is discarded. To undo this policy, review a documentation-only revert that preserves later entries and align any project instruction copy with Chris's approval.
+
+---
+
 # BUGFIX · Twilio provisioning · December 13, 2026 Pacific
 
 **Chris approved a local review branch and isolated tests only. AgentFlow remains NOT READY under the feature freeze.** Base `9c736e8dc6423e8afcaaa53a1ea27c04802f6031` on `fix/twilio-provisioning-guard`. No publication, merge, remote writes, credential correction, provider creation or production retry in this batch.

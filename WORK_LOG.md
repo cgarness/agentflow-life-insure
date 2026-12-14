@@ -1,3 +1,13 @@
+## December 13, 2026 Pacific — DOCS · One active implementation and verified releases
+
+Chris approved a written workflow rule for every AgentFlow coding agent. Codex prepared this documentation change on `docs/workflow-completion-20261213` from `3fe8e2f1`. See [§8.1](AGENT_RULES.md#81-mandatory-work-completion-and-production-synchronization) for the checks before editing, resuming, merging and closing work. Preserve unfinished work, report unexplained differences and require Chris’s explicit approval for exceptions. Read-only planning can continue.
+
+**Preflight.** PR #560 was merged. No open PRs were visible at kickoff. The primary site’s release commit differed from main, but the intervening change had no website source or build input changes. The deployed provisioning handlers matched their repository entry points. Existing secondary hosting and database follow-up remain separate. The feature freeze continues.
+
+**Files.** `AGENT_RULES.md`, `AGENTS.md`, `implementation_plan.md` and `WORK_LOG.md`. The existing Claude entry point imports `AGENTS.md`.
+
+**Verification and handoff.** Local documentation scope, links, retained history, whitespace and root `npx tsc --noEmit` checked. The root TypeScript project has an empty file list. This entry precedes integration. Confirm final PR, main and runtime readbacks in the release handoff. No application, migration, deployment configuration or automation changes. Automated enforcement is deferred.
+
 ## December 13, 2026 Pacific — BUGFIX · Twilio provisioning verified locally
 
 **Local review only. AgentFlow remains NOT READY. The feature freeze continues.** Chris approved a 12-file implementation and isolated verification from `9c736e8d`. The trigger sent a bracket-wrapped service credential and worker v46 returned 401 before Twilio. The 24 pending token failures were downstream 503 responses. Chris remains the sole Super Admin. No credential was exported or changed.

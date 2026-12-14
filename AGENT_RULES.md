@@ -1,5 +1,5 @@
 # AgentFlow | AI System Instructions & Protocols (v5.0.0)
-**Owner:** Chris Garness | **Last Updated:** December 13, 2026 Pacific (Twilio provisioning candidate)
+**Owner:** Chris Garness | **Last Updated:** December 13, 2026 Pacific (work completion and production synchronization)
 
 ---
 
@@ -706,6 +706,30 @@ Private receipt keys identify operations and survive client deletion. A changed 
 5. **`npx tsc --noEmit`** before handoff.
 6. **Update `WORK_LOG.md`** — append entry (newest first).
 7. **Context snapshot** — decisions, migrations, deploys, blockers.
+
+### 8.1 Mandatory work completion and production synchronization
+
+**One active implementation across all AgentFlow chats, agents and tools.** Finish the active change before starting another. Read-only investigation, planning and work needed to finish or recover the same change may continue. A new thread or a different tool does not reset the rule. Existing freezes and approval requirements still apply.
+
+**Before editing, and again when resuming or handing off**
+
+1. Read the latest plan and work log. Check the working tree, relevant local and remote branches, open and draft PRs, failed or pending checks, releases and available handoffs from other threads. Inspect the last merge for remaining deployment or verification work. An empty PR list alone proves nothing. Distinguish retained historical branches and queued ideas from unfinished work.
+2. Identify the active task, responsible person or agent, branch, base commit and next step in the shared plan, PR or handoff. Reuse the existing work. If ownership or status is unclear, resolve it with Chris before starting another implementation. Never close, overwrite, reset, delete or merge someone’s work just to clear this check.
+3. Fetch current `main`. Compare it with the approved release and the live state of each affected service. For Vercel, check the actual production domains, project, deployment ID and source commit. For Supabase, verify applied migrations, live function bundles and relevant settings. Record only non-secret evidence. Distinguish staged builds from serving releases. Explain intentional differences with the reviewed diff or release record, including documentation-only commits, backend-only changes or an approved hold on a secondary site.
+4. Stop new implementation for unfinished work, unexplained drift, missing required evidence or failed release steps. Report the exact blocker, impact and next safe action. Never redeploy, replay a migration or discard work merely to make versions match. Only Chris may explicitly pause or supersede work or allow an exception, including an urgent fix. Record the reason, scope, owner and return plan. Recheck the paused work against the new baseline before resuming.
+
+**Before merge or release**
+
+Recheck active work, the PR base and head, and the target environment. If the base or candidate moved, reconcile with current `main` and the approved live baseline, inspect the entire resulting diff, and repeat affected checks and review on the exact candidate. Renew approvals if the approved scope or target changed. Do not ship a stale branch or unrelated changes.
+
+**Before calling work complete**
+
+Record the evidence in the newest work-log entry and final handoff. Track unfinished steps explicitly, for example *awaiting review*, *merged, deployment pending* or *deployed, verification pending*. A pre-merge log records only results already observed. Link later evidence in the final handoff or release record without requiring another release just to record a merge.
+
+- Required changes are integrated into `main`, related PRs are resolved, and required checks passed on the reviewed result.
+- All applicable approved migrations, functions, configuration and website changes are live on their intended targets. Readbacks match the release. Record why an unaffected service needs no deployment.
+- The changed user flow and relevant regression checks passed in the intended environment. No unexpected changes, outstanding release actions or unexplained failures remain for this task. For documentation-only work, verify the published text and unchanged runtime scope.
+- The closeout identifies the task, owner, PR and commit, affected targets, verification, any approved exceptions and next action. An exception permits only its stated scope and does not turn incomplete work into a pass.
 
 ---
 
