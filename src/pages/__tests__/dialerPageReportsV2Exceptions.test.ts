@@ -7,7 +7,7 @@ import { join } from "node:path";
  * Reports V2 telephony boundary (D3 §4 and §7, D4 §4, A-§7).
  * - TwilioContext is pinned to the reviewed Full Contact View and Power Dialer local-presence provider.
  *   The provider exposes organization- and campaign-scoped caller selection. Admission still checks the selected caller before call-row creation and the single-leg Voice.js connection.
- *   Reports PKG-C and PKG-D do not modify it. Native admission and SDK lifecycle tests cover its behavior.
+ *   The display-only answered-call ID is explicitly pinned below. Reports PKG-C and PKG-D do not modify it. Native admission and SDK lifecycle tests cover its behavior.
  * - DialerPage carries exactly the approved PKG-C clause A-§7(a): `sourceCallId={currentCallId}` on the existing
  *   ConvertLeadModal mount, and nothing else from Reports V2. A clause check, not a whole-file hash, so unrelated main
  *   changes (such as the one-line hasDraft change) do not trip it.
@@ -20,8 +20,16 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const TWILIO_CONTEXT_REVIEWED = "50619d86624cd138b55c946b8b9e633317bb7764a4af93fa32f3d5fa14d2d58a";
 
 describe("Reports V2 telephony boundary", () => {
-  it("TwilioContext.tsx matches the reviewed local-presence provider", () => {
-    expect(sha256(read("src/contexts/TwilioContext.tsx"))).toBe(TWILIO_CONTEXT_REVIEWED);
+  it("only exposes the confirmed active leg in addition to the reviewed local-presence provider", () => {
+    const source = read("src/contexts/TwilioContext.tsx");
+    const field = "  inboundClaimedCallRowId: string | null;\n";
+    const value = `        inboundClaimedCallRowId: callState === "active" && lastCallDirection === "inbound"
+          && inboundClaimedCallRowId === extractAfCallRowId(currentCall?.customParameters)
+          ? inboundClaimedCallRowId : null,
+`;
+    expect(source).toContain("  identifiedContact: IdentifiedContact | null;\n" + field);
+    expect(source).toContain("        identifiedContact,\n" + value);
+    expect(sha256(source.replace(field, "").replace(value, ""))).toBe(TWILIO_CONTEXT_REVIEWED);
   });
 
   it("DialerPage carries exactly clause (a): sourceCallId={currentCallId} on the ConvertLeadModal mount", () => {

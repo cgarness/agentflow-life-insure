@@ -7,7 +7,8 @@ import {
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useTwilio, MakeCallOptions } from "@/contexts/TwilioContext";
-import { useNavigate } from "react-router-dom";
+import { ViewFullContactButton } from "@/components/dialer/ViewFullContactButton";
+import { useAnsweredCallContact } from "@/hooks/useAnsweredCallContact";
 import { isConvertedDisposition } from "@/lib/report-utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOrganization } from "@/hooks/useOrganization";
@@ -84,7 +85,6 @@ type CallIntent = {
 };
 
 const FloatingDialer: React.FC = () => {
-  const navigate = useNavigate();
   const { user, profile, realProfile, isImpersonating } = useAuth();
   const { organizationId } = useOrganization();
   const dispositionConfig = useFloatingDialerDispositions(organizationId, user?.id ?? null);
@@ -134,6 +134,7 @@ const FloatingDialer: React.FC = () => {
     incomingCallerName,
     crmContactName,
     identifiedContact,
+    inboundClaimedCallRowId,
     lastCallDirection,
     makeCall: twilioMakeCall,
     hangUp: twilioHangUp,
@@ -639,6 +640,7 @@ const FloatingDialer: React.FC = () => {
   const handleHangUp = useCallback(() => {
     twilioHangUp();
     setOnCall(false);
+    setMinimized(false);
     setShowDisposition(true);
     setDispSelection(null);
   }, [twilioHangUp]);
@@ -753,7 +755,17 @@ const FloatingDialer: React.FC = () => {
   const inboundLines = useInboundCallerDisplayLines({ onCall });
   const pendingConversion = conversionCallRef.current;
 
-  const displayedContact = callScopeMatches ? callContact : null;
+  const inbound = lastCallDirection === "inbound";
+  const answeredContact = useAnsweredCallContact(
+    inbound && twilioCallState === "active" && lookupAllowed ? inboundClaimedCallRowId : null,
+    organizationId ?? null, user?.id ?? null,
+  );
+  const displayedContact = inbound ? answeredContact : callScopeMatches ? callContact : null;
+  const activeIdentity = answeredContact ? {
+    name: [answeredContact.first_name, answeredContact.last_name].filter(Boolean).join(" "),
+    type: answeredContact.type,
+    number: inboundLines.displayPhone,
+  } : identifiedContact;
   const callDisplayName =
     displayedContact
       ? `${displayedContact.first_name} ${displayedContact.last_name}`
@@ -874,15 +886,17 @@ const FloatingDialer: React.FC = () => {
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
             >
-              <div className="flex items-center gap-2">
-                {onCall && <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />}
-                <span className="text-sm font-semibold text-foreground">
-                  {onCall ? (displayedContact ? `${displayedContact.first_name} ${displayedContact.last_name}` : dialedNumber) : 'Dialer'}
+              <div className="flex min-w-0 items-center gap-2">
+                {onCall && <div className="h-2 w-2 shrink-0 rounded-full bg-green-500 animate-pulse" />}
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {onCall ? (displayedContact ? `${displayedContact.first_name} ${displayedContact.last_name}`
+                    : inbound ? inboundLines.displayName : dialedNumber) : 'Dialer'}
                 </span>
                 {onCall && <span className="text-xs text-muted-foreground font-mono">{formatTime(callSeconds)}</span>}
               </div>
               <div className="flex items-center gap-1">
                 <button
+                  aria-label="Expand dialer"
                   onClick={() => setMinimized(false)}
                   className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                 >
@@ -1096,7 +1110,7 @@ const FloatingDialer: React.FC = () => {
                       onCall={onCall}
                     />
                     <InboundCallIdentity
-                      identifiedContact={identifiedContact}
+                      identifiedContact={activeIdentity}
                       fallbackName={
                         lastCallDirection === "inbound"
                           ? inboundLines.displayName
@@ -1109,8 +1123,8 @@ const FloatingDialer: React.FC = () => {
                       }
                       nameClassName="text-lg"
                     />
-                    {displayedContact && (
-                      <button onClick={() => { navigate(`/contacts?contact=${displayedContact.id}`); setOpen(false); }} className="text-sm text-teal-500 hover:text-teal-600 hover:underline">View Full Contact &rarr;</button>
+                    {lookupAllowed && displayedContact && (
+                      <ViewFullContactButton contact={displayedContact} onOpen={() => setMinimized(true)} />
                     )}
                     {lastUsedCallerId.current && <p className="text-xs text-muted-foreground">Calling from: {lastUsedCallerId.current}</p>}
                     <p className="text-3xl font-mono text-foreground">{formatTime(twilioCallDuration || callSeconds)}</p>
@@ -1257,17 +1271,18 @@ const FloatingDialer: React.FC = () => {
                           {searchLoading && <div className="flex justify-center py-3"><Loader2 className="w-4 h-4 animate-spin" /></div>}
                           {!searchLoading && searchResults.length === 0 && <p className="text-sm text-center py-3">No contacts</p>}
                           {!searchLoading && searchResults.map((c, index) => (
-                            <button key={`${c.type}-${c.id}`}
-                              type="button"
-                              autoFocus={chooseToCall && index === 0}
-                              onClick={() => chooseToCall ? void startCall(dialedNumber, c) : handleSelectContact(c)}
-                              className="w-full px-3 py-2 text-left hover:bg-accent flex items-center justify-between">
-                              <div className="min-w-0">
-                                <p className="font-bold text-sm truncate">{c.first_name} {c.last_name}</p>
-                                <p className="text-xs font-medium text-primary">{c.phone}</p>
-                              </div>
-                              {c.type && <Badge variant="neutral" className="capitalize">{c.type}</Badge>}
-                            </button>
+                            <div key={`${c.type}-${c.id}`} className="flex items-center gap-1 px-1.5">
+                              <button
+                                type="button"
+                                autoFocus={chooseToCall && index === 0}
+                                onClick={() => chooseToCall ? void startCall(dialedNumber, c) : handleSelectContact(c)}
+                                className="min-w-0 flex-1 rounded-md p-1.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+                                <p className="truncate text-sm font-semibold">{c.first_name} {c.last_name}</p>
+                                <p className="text-xs text-muted-foreground">{c.phone}</p>
+                                {c.type && <Badge variant="neutral" className="capitalize">{c.type}</Badge>}
+                              </button>
+                              <ViewFullContactButton contact={c} disabled={starting} onOpen={() => setOpen(false)} />
+                            </div>
                           ))}
                         </div>
                       )}
@@ -1288,6 +1303,7 @@ const FloatingDialer: React.FC = () => {
                         <div className="min-w-0">
                           <p className="font-semibold text-xs leading-tight truncate">{selectedContact.first_name} {selectedContact.last_name}</p>
                           <p className="text-[11px] font-medium text-primary truncate">{selectedContact.phone}</p>
+                          <ViewFullContactButton contact={selectedContact} disabled={starting} onOpen={() => setOpen(false)} />
                         </div>
                         <button
                           type="button"

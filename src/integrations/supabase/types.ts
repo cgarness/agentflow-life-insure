@@ -6864,6 +6864,10 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      get_answered_call_contact: {
+        Args: { p_call_row_id: string; p_organization_id: string; p_expected_agent: string }
+        Returns: Json
+      }
       get_inbound_call_identity: {
         Args: { p_call_row_id: string }
         Returns: Json

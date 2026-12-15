@@ -1,3 +1,21 @@
+# BUGFIX · Answered calls and Quick Call contact access · December 15, 2026 Pacific
+
+Chris approved both contact access fixes. Codex owns fix/answered-contact-quick-call from facf639147bfebae64dd8c54ad2417935ed204f5. No other feature work. The feature freeze, the separate secondary hosting hold and approval gates remain in force.
+
+## Preflight
+
+PR #562 merged, all eight workflows passed on the reviewed head and the original checkout is clean. No open or draft PRs. Main matches all three primary aliases at dpl_J25tammXvf14Y85Rryf32BqD2kC1. The held secondary is dpl_AZJBP5RyxqPhDo28ua7u4hLvP2JF at d47ecc8e. The live database has the inbound identity and Quick Call migrations. The provisioner guard recorded as 20261213181833 matches 20261213174637 byte for byte. Do not replay it. The claim v63 bundle matches, and inbound v73 has the pre-a420059 SMS consent helper from its November deployment. All other inbound bundle files match. Neither handler changes.
+
+## Work and boundaries
+
+1. Stage this plan in implementation_plan.md. Record the display-only exception to inbound ambiguity in AGENT_RULES.md. Preserve the canonical inbound identity, Twilio claim, call data, routing and reporting. No merge or reassignment of leads.
+2. Add supabase/migrations/20261215234500_answered_call_contact.sql and supabase/migrations/rollback/20261215234500_answered_call_contact.rollback.sql plus src/integrations/supabase/types.ts. Use the exact authenticated inbound identity and existing visible contacts search inside an invoker-only read. Require a confirmed same-organization answer by this user. Honor existing linked identity, otherwise require exactly one assigned record across leads, clients and recruits. Never accept a phone from the browser or disclose other matches. No RLS, grants on existing objects, DML, webhooks or provider changes.
+3. Expose the existing confirmed row ID in src/contexts/TwilioContext.tsx. Use src/hooks/useAnsweredCallContact.ts and src/components/dialer/ViewFullContactButton.tsx in src/components/layout/FloatingDialer.tsx. Scope results to the active call, agent and organization. Show the actual record's typed route in search rows, the selected card and a matched active call. Prevent stale, cross-account and View As lookups. Keep dialing and disposition state independent.
+4. Add scripts/sticky-numbers/answered-call-contact-tests.mjs and src/components/layout/__tests__/floatingDialerContacts.test.tsx. Exercise the provider in src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx. In src/pages/__tests__/dialerPageReportsV2Exceptions.test.ts verify the reviewed four-line context addition and preserve the original hash check on the remainder. Run a disposable native PostgreSQL fixture with the existing migration scaffold and synthetic contacts, check forward and rollback, run focused Vitest with call creation, state, disposition, logging and zero-write guards, check responsive light/dark layouts and keyboard navigation, run targeted lint, npx tsc --noEmit, compare app type errors, build and git diff --check. Update WORK_LOG.md newest first with evidence.
+5. Verify scope, current main and release controls before publishing. No production mutation, merge, deployment, live test calls or unrelated changes without separate approval. For release apply only the approved additive migration, verify functions, access and advisors, then release the approved frontend on the primary site. Check the live UI. Roll back the frontend first and remove only the added function if separately authorized.
+
+---
+
 # BUGFIX · Restore Phone System clicks · December 15, 2026 Pacific
 
 Chris approved the UI repair, tests and PR. Codex owns `fix/phone-directory-clicks` from main `4ca50ba53e2d360d1cd8984c4d06ed0d8df5fdd1`. The feature freeze remains in place. The checkout was clean, no open PRs were found, and the previous documentation PR #561 is merged. Both main builds are ready. The primary domains serve dpl_FqwMwQvAs8PTBNq3TbcPa5CAqTBU at 9c736e8d. The intervening changes are confined to documentation, backend and backend tests. The secondary site remains held at d47ecc8e. All three revisions have identical number directory source.
