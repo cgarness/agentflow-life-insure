@@ -106,7 +106,10 @@ export function NumberDirectory({ numbers, agents, setupRows, registeredLegacyId
               const detailsId = `${regionPrefix}-${number.id}`;
               return (
                 <Fragment key={number.id}>
-                  <tr role="row" className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 p-3 transition-colors hover:bg-muted/40 focus-within:bg-muted/40 aria-expanded:bg-muted/30 md:table-row" aria-expanded={expanded}>
+                  {/* Native button activations bubble here too. A stretched button can cover the viewport in WebKit. */}
+                  <tr role="row" aria-expanded={expanded}
+                    onClick={() => setExpandedId(current => current === number.id ? null : number.id)}
+                    className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 p-3 transition-colors hover:bg-muted/40 focus-within:bg-muted/40 aria-expanded:bg-muted/30 md:table-row">
                     <td role="cell" className={`${cell} col-span-2 col-start-1 row-start-1`}>
                       <span className="block break-words font-medium text-foreground">{name}</span>
                       {number.friendly_name?.trim() && <span className="block text-xs tabular-nums text-muted-foreground">{phone}</span>}
@@ -124,8 +127,7 @@ export function NumberDirectory({ numbers, agents, setupRows, registeredLegacyId
                     </td>
                     <td role="cell" className="col-start-3 row-span-2 row-start-1 px-1 md:w-12 md:px-2">
                       <button type="button" aria-label={`Details for ${name}`} aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
-                        onClick={() => setExpandedId(expanded ? null : number.id)}
-                        className="flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        className="flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <ChevronDown size={17} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
                       </button>
                     </td>
