@@ -1,3 +1,15 @@
+## December 15, 2026 Pacific — BUGFIX · Phone System clicks verified locally
+
+**Awaiting review and release.** Codex on `fix/phone-directory-clicks`, based on `4ca50ba5`. In WebKit 18.4 and 26.0 the last number's Details button could capture clicks across the whole viewport when the directory used table rows at 768 px and wider. The summary row now handles a single click, including keyboard activation of its native disclosure button. The details panel stays in a separate row.
+
+**Files.** `src/components/settings/phone/NumberDirectory.tsx`, `scripts/tests/phone-number-purchases/browser/check.mjs`, `implementation_plan.md` and `WORK_LOG.md`.
+
+**Verification.** The new Chromium test failed on the original stretched button and passed with the change. The isolated directory passed pointer, keyboard, filter, dialog, navigation and detail checks at 375, 767, 768, 820, 1024 and 1440 px in WebKit 18.4, WebKit 26.0 and Chromium 149. No external requests. The full Chromium purchase fixture, both themes, 119 focused tests, targeted lint, root `npx tsc --noEmit`, production build and whitespace checks passed. The app TypeScript check retained the same 72 diagnostics as the base. The WebKit checks used Playwright on Linux. Native Safari verification is pending.
+
+**Handoff.** No migrations, production deploys, provider requests or live settings changes. Both Vercel preview tracking switches and Supabase automatic branching and production deployment were off before publication. Check CI and the exact diff, obtain approval before merge and primary promotion, then verify the serving deployment and Phone System. Keep the secondary release hold.
+
+---
+
 ## December 13, 2026 Pacific — DOCS · One active implementation and verified releases
 
 Chris approved a written workflow rule for every AgentFlow coding agent. Codex prepared this documentation change on `docs/workflow-completion-20261213` from `3fe8e2f1`. See [§8.1](AGENT_RULES.md#81-mandatory-work-completion-and-production-synchronization) for the checks before editing, resuming, merging and closing work. Preserve unfinished work, report unexplained differences and require Chris’s explicit approval for exceptions. Read-only planning can continue.

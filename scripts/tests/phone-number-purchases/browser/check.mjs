@@ -115,12 +115,23 @@ try {
     const search = page.getByRole('searchbox', { name: 'Search numbers' });
     const sections = page.getByRole('navigation', { name: 'Phone System sections' });
     const mobileSections = page.getByRole('combobox', { name: 'Phone System section', exact: true });
+    // Exercise the populated table. A stretched Details button intercepted unrelated clicks in WebKit.
+    await tampa.waitFor();
+    await search.click();
+    assert.ok(await search.evaluate(input => input === document.activeElement), 'Search receives the click');
+    await buy.click();
+    await page.getByRole('dialog', { name: 'Purchase number' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
     if (width < 1024) {
       await mobileSections.selectOption('state-licenses');
       assert.equal(new URL(page.url()).searchParams.get('section'), 'state-licenses');
       await mobileSections.selectOption('phone-numbers');
       assert.equal(await sections.isVisible(), false);
     } else {
+      await sections.getByRole('link', { name: 'Call routing' }).click();
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'inbound-routing');
+      await sections.getByRole('link', { name: 'Numbers' }).click();
       const tools = page.getByRole('button', { name: 'Number tools', exact: true });
       await tools.focus();
       await page.keyboard.press('Enter');
@@ -169,6 +180,19 @@ try {
     assert.equal(await needsAttention.getAttribute('aria-pressed'), 'true');
     await needsAttention.click();
     const details = denver.getByRole('button', { name: 'Details for Denver, CO' });
+    // A real text click must reach the cell, even on engines that contain overlays within the row.
+    await denver.getByText('Denver, CO', { exact: true }).click({ timeout: 5000 });
+    const panel = page.getByRole('region', { name: 'Number details for Denver, CO' });
+    await panel.getByRole('button', { name: 'Rename' }).click();
+    await panel.getByRole('textbox', { name: 'Number name' }).waitFor();
+    await panel.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await details.getAttribute('aria-expanded'), 'true');
+    const otherDetails = phoenix.getByRole('button', { name: 'Details for Phoenix, AZ' });
+    await otherDetails.click();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false');
+    assert.equal(await otherDetails.getAttribute('aria-expanded'), 'true');
+    await otherDetails.click();
+    assert.equal(await otherDetails.getAttribute('aria-expanded'), 'false');
     await details.focus();
     await page.keyboard.press('Enter');
     await page.getByRole('region', { name: 'Number details for Denver, CO' }).waitFor();

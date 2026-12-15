@@ -1,3 +1,20 @@
+# BUGFIX · Restore Phone System clicks · December 15, 2026 Pacific
+
+Chris approved the UI repair, tests and PR. Codex owns `fix/phone-directory-clicks` from main `4ca50ba53e2d360d1cd8984c4d06ed0d8df5fdd1`. The feature freeze remains in place. The checkout was clean, no open PRs were found, and the previous documentation PR #561 is merged. Both main builds are ready. The primary domains serve dpl_FqwMwQvAs8PTBNq3TbcPa5CAqTBU at 9c736e8d. The intervening changes are confined to documentation, backend and backend tests. The secondary site remains held at d47ecc8e. All three revisions have identical number directory source.
+
+## Diagnosis
+
+In the existing local browser fixture, a click in Search expanded the last synthetic number instead on WebKit 18.4 and 26.0 at 768, 820, 1024 and 1440 pixels. The last Details button's absolute pseudo-element filled a 1440 by 900 viewport for a row only 1104 pixels wide. At 375 and 767 pixels the grid kept it within the row. Chromium and WebKit 26.5 had normal pointer targeting. Search, filtering, Number tools navigation and details worked in the signed-in production Chrome session.
+
+## Scope and verification
+
+1. Prepend this plan to implementation_plan.md. In src/components/settings/phone/NumberDirectory.tsx remove the stretched hit target. Make each summary row activate only its own disclosure. Keep the native button for keyboard and assistive technology, focus styles, current table semantics and a single toggle per activation. Keep the separate details region independent.
+2. In scripts/tests/phone-number-purchases/browser/check.mjs cover actual pointer clicks in the populated directory, including search, row text, chevrons, controls within details and navigation. Guard against reintroducing the viewport-sized pseudo-element even on Chromium. Keep the existing keyboard, role, theme and responsive checks.
+3. Verify the affected WebKit engines and Chromium in the loopback fixture at desktop, tablet, breakpoint and phone widths. Exercise search, filters, navigation, dialog open and close, row switching, keyboard and detail controls. Run focused Vitest, the browser checker, lint, npx tsc --noEmit, application TypeScript baseline comparison, Vite build and git diff --check. Record actual evidence and remaining release steps newest first in WORK_LOG.md.
+4. Recheck the working tree, main, other active work and release controls before any approved publication. Keep this repair separate from the secondary hold and other follow-up work. No Supabase, Twilio, call, messaging, permissions, settings or data changes. Merge and primary release require separate approval. After release verify primary aliases and repeat non-mutating checks. Preserve the prior primary deployment for rollback with approval.
+
+---
+
 # DOCS · Work completion and production synchronization · December 13, 2026 Pacific
 
 Chris approved the written rule. Keep one active implementation across AgentFlow threads and tools. This documentation change leaves the feature freeze in place. Automated enforcement belongs to a separate, later release-controls plan.
