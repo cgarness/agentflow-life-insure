@@ -54,13 +54,17 @@ class OutboundCall extends Events {
   mute = vi.fn();
 }
 let sdkCall: OutboundCall;
+let incoming: (call: unknown) => void;
 vi.mock("@twilio/voice-sdk", () => ({
   Call: { Codec: { Opus: "opus", PCMU: "pcmu" } },
   Device: class {
     static State = { Registered: "registered" };
     state = "unregistered";
     private events = new Map<string, () => void>();
-    on(event: string, fn: () => void) { this.events.set(event, fn); }
+    on(event: string, fn: () => void) {
+      if (event === "incoming") incoming = fn;
+      this.events.set(event, fn);
+    }
     async register() {
       this.state = "registered";
       this.events.get("registered")?.();
@@ -367,4 +371,41 @@ it.each(["old", "new"])("calls only the new destination when the %s lookup respo
     expect(h.connect).toHaveBeenCalledTimes(1);
     expect(rpcCalls("authorize_contact_call")).toHaveLength(1);
   }
+});
+
+it("shows the answering agent's contact only after the provider observes the exact claim", async () => {
+  const rowId = "99999999-9999-4999-8999-999999999999";
+  const leg = Object.assign(new Events(), {
+    direction: "INCOMING", parameters: { CallSid: sid, From: to, To: from },
+    customParameters: new Map([["af_call_row_id", rowId]]),
+    accept: () => leg.emit("accept"), disconnect: () => leg.emit("disconnect"),
+    status: () => "open", getRemoteStream: () => null, getLocalStream: () => null, mute: vi.fn(),
+  });
+  let confirmed = false;
+  const prior = h.rpc.getMockImplementation()!;
+  h.rpc.mockImplementation(async (name, args) => {
+    if (name === "get_inbound_call_identity") return reply({
+      calls_row_id: rowId, agent_id: confirmed ? agent : null, status: confirmed ? "connected" : "ringing",
+      contact_id: null, contact_type: null, contact_name: null, contact_phone: to, caller_id_used: from,
+    });
+    if (name === "get_answered_call_contact") return reply(lead);
+    return prior(name, args);
+  });
+  await open();
+  act(() => incoming(leg));
+  fireEvent.click(await screen.findByRole("button", { name: "Answer" }));
+  await waitFor(() => expect(screen.getByTestId("voice-state")).toHaveTextContent("active"));
+  expect(rpcCalls("get_answered_call_contact")).toHaveLength(0);
+  confirmed = true;
+  await screen.findByRole("button", { name: /View Full Contact for lead Dana Lake/ }, { timeout: 2500 });
+  expect(rpcCalls("get_answered_call_contact")).toEqual([{
+    p_call_row_id: rowId, p_organization_id: org, p_expected_agent: agent,
+  }]);
+  expect(rpcCalls("quick_call_visible_phone_matches")).toHaveLength(0);
+  expect(h.connect).not.toHaveBeenCalled();
+  act(() => leg.emit("disconnect"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /View Full Contact/ })).toBeNull());
+  // Let the provider finish its deferred reset before the test environment closes.
+  await waitFor(() => expect(screen.getByTestId("voice-state")).toHaveTextContent("ready idle"));
+  expect(calls).toHaveLength(0);
 });

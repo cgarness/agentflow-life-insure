@@ -1,3 +1,41 @@
+## December 15, 2026 Pacific — TEST · Wait for inbound call cleanup in PR #563
+
+**Verified locally, CI pending.** Chris approved this test-only follow-up to `674f4707`. Codex added a final assertion to `src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx` and updated `WORK_LOG.md`. The new test waits for the provider's existing deferred disconnect reset to reach ready and idle before the test environment closes.
+
+The first hosted comparison reported one unhandled `window is not defined` error without a source location. The repository's delayed teardown procedure isolated one extra reset callback in the new test. Running that test alone under delayed teardown went from one error to zero. The full manual Quick Call fixture under the same stress still recorded 44 pre-existing duration timer errors, equal to main. No application timer or test gate changed. Normal focused run passed 496 tests across 33 files, along with targeted lint, root TypeScript and whitespace checks.
+
+No runtime, migration, deployment, permissions or production changes. Recheck the updated PR. Merge and the release described below still need separate approval.
+
+---
+
+## December 15, 2026 Pacific — BUGFIX · Full contact access from Quick Call and answered calls
+
+**Verified locally, pending review and release.** Chris approved both access fixes. Codex owns `fix/answered-contact-quick-call` from `facf6391`. Quick Call now separates View Full Contact from the action that selects or dials a result, including the multiple-match chooser. The selected card can open the same typed route. During an answered call the dialer can minimize while the contact is open.
+
+For an unlinked inbound call the new reader checks this exact server-confirmed answer and the agent's own records across all three contact types. One owned match must also pass existing visibility and phone checks. A stored contact link cannot be replaced. The browser displays the result only for the current call, actor and agency. Ring display, shared history, ownership, voice transport, routing, dispositions and reporting keep their current sources. This does not merge duplicate information or fill missing fields.
+
+**Files**
+- `AGENT_RULES.md`
+- `implementation_plan.md`
+- `scripts/sticky-numbers/answered-call-contact-tests.mjs`
+- `src/components/dialer/ViewFullContactButton.tsx`
+- `src/components/layout/FloatingDialer.tsx`
+- `src/components/layout/__tests__/floatingDialerContacts.test.tsx`
+- `src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx`
+- `src/contexts/TwilioContext.tsx`
+- `src/hooks/useAnsweredCallContact.ts`
+- `src/integrations/supabase/types.ts`
+- `src/pages/__tests__/dialerPageReportsV2Exceptions.test.ts`
+- `supabase/migrations/20261215234500_answered_call_contact.sql`
+- `supabase/migrations/rollback/20261215234500_answered_call_contact.rollback.sql`
+- `WORK_LOG.md`
+
+**Evidence.** Isolated PostgreSQL 17.6 with the repository Quick Call scaffold passed 24 role-scoped checks including four matches, real ingestion, routed wave and claim SQL, ambiguous ownership, invalid IDs, cross-tenant denial, permission changes, no change to shared call data, grants, rollback and reapplication. A read-only check of the eligibility conditions on the two reported callbacks matched the agent's own record both times. Local Chromium 149 and WebKit 26.0 passed pointer and keyboard checks at 375 and 1440 px in both themes with synthetic data. All 496 focused tests passed in 33 files, including the voice provider with a simulated SDK, outbound call creation, outcome persistence and log checks. Root `npx tsc --noEmit`, Vite build and whitespace checks passed. The application typecheck has the same 72 diagnostics as the base and targeted lint has the same seven provider warnings. No new diagnostics.
+
+**Release handoff.** Both Vercel projects have preview tracking and automatic production domain assignment off. Supabase automatic branching and Git production deploys are off. Preserve these settings and the secondary site hold. No live mutation, migration, deployment, provider call or test message in this step. After CI and explicit authorization, apply only `20261215234500_answered_call_contact.sql` (SHA-256 `75c212050ed0d08f658888b3c9caa9badc2e6e0765b0895a7c3dae582a1527e1`). Verify grants, readback, authorized lookups and advisors. Merge the reviewed tree, check staged builds, promote only the primary and verify live. Live call acceptance remains untested. Rollback requires approval, frontend first.
+
+---
+
 ## December 15, 2026 Pacific — BUGFIX · Phone System clicks verified locally
 
 **Awaiting review and release.** Codex on `fix/phone-directory-clicks`, based on `4ca50ba5`. In WebKit 18.4 and 26.0 the last number's Details button could capture clicks across the whole viewport when the directory used table rows at 768 px and wider. The summary row now handles a single click, including keyboard activation of its native disclosure button. The details panel stays in a separate row.

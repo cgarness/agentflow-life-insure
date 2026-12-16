@@ -187,6 +187,7 @@ export interface TwilioContextValue {
   crmContactName: string;
   /** Lead/client name + number from `calls` row (webhook contact match + Realtime). */
   identifiedContact: IdentifiedContact | null;
+  inboundClaimedCallRowId: string | null;
   lastCallDirection: "inbound" | "outbound";
   makeCall: (destinationNumber: string, callerNumber?: string, opts?: MakeCallOptions) => Promise<string | undefined>;
   hangUp: () => void;
@@ -2625,6 +2626,9 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         incomingCallerName,
         crmContactName,
         identifiedContact,
+        inboundClaimedCallRowId: callState === "active" && lastCallDirection === "inbound"
+          && inboundClaimedCallRowId === extractAfCallRowId(currentCall?.customParameters)
+          ? inboundClaimedCallRowId : null,
         lastCallDirection,
         availableNumbers,
         selectedCallerNumber,
