@@ -1,3 +1,13 @@
+## December 15, 2026 Pacific — TEST · Wait for inbound call cleanup in PR #563
+
+**Verified locally, CI pending.** Chris approved this test-only follow-up to `674f4707`. Codex added a final assertion to `src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx` and updated `WORK_LOG.md`. The new test waits for the provider's existing deferred disconnect reset to reach ready and idle before the test environment closes.
+
+The first hosted comparison reported one unhandled `window is not defined` error without a source location. The repository's delayed teardown procedure isolated one extra reset callback in the new test. Running that test alone under delayed teardown went from one error to zero. The full manual Quick Call fixture under the same stress still recorded 44 pre-existing duration timer errors, equal to main. No application timer or test gate changed. Normal focused run passed 496 tests across 33 files, along with targeted lint, root TypeScript and whitespace checks.
+
+No runtime, migration, deployment, permissions or production changes. Recheck the updated PR. Merge and the release described below still need separate approval.
+
+---
+
 ## December 15, 2026 Pacific — BUGFIX · Full contact access from Quick Call and answered calls
 
 **Verified locally, pending review and release.** Chris approved both access fixes. Codex owns `fix/answered-contact-quick-call` from `facf6391`. Quick Call now separates View Full Contact from the action that selects or dials a result, including the multiple-match chooser. The selected card can open the same typed route. During an answered call the dialer can minimize while the contact is open.

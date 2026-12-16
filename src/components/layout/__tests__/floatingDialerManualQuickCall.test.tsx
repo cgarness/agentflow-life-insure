@@ -405,5 +405,7 @@ it("shows the answering agent's contact only after the provider observes the exa
   expect(h.connect).not.toHaveBeenCalled();
   act(() => leg.emit("disconnect"));
   await waitFor(() => expect(screen.queryByRole("button", { name: /View Full Contact/ })).toBeNull());
+  // Let the provider finish its deferred reset before the test environment closes.
+  await waitFor(() => expect(screen.getByTestId("voice-state")).toHaveTextContent("ready idle"));
   expect(calls).toHaveLength(0);
 });
