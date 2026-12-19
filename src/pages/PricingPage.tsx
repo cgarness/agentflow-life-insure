@@ -64,7 +64,7 @@ const PLANS = [
     desc: "For solo agents and small teams getting started",
     monthly: 149,
     annual: 119,
-    cta: "Get Started",
+    cta: "Sign in",
     ctaStyle: "outline" as const,
     features: [
       "Up to 3 agent seats",
@@ -80,7 +80,7 @@ const PLANS = [
     desc: "For growing teams that need the full toolkit",
     monthly: 299,
     annual: 239,
-    cta: "Start Free Trial",
+    cta: "Sign in",
     ctaStyle: "primary" as const,
     popular: true,
     features: [
@@ -101,7 +101,7 @@ const PLANS = [
     name: "Enterprise",
     desc: "For large agencies, IMOs, and call centers",
     custom: true,
-    cta: "Contact Sales",
+    cta: "Agency access",
     ctaStyle: "outline" as const,
     features: [
       "Everything in Professional, plus:",
@@ -217,8 +217,8 @@ const FAQS = [
     a: "Correct. All plans include unlimited calling with no per-minute fees. Your monthly price covers everything — dialer, recording, voicemail drop, and all call features.",
   },
   {
-    q: "What happens when my 14-day trial ends?",
-    a: "If you don't choose a plan, your account switches to a read-only mode. All your data is preserved for 30 days so you can pick up right where you left off.",
+    q: "How do I get access?",
+    a: "AgentFlow is available by invitation. Ask your agency administrator for an invitation link.",
   },
   {
     q: "Can I switch plans later?",
@@ -234,7 +234,7 @@ const FAQS = [
   },
   {
     q: "Do you offer discounts for large teams?",
-    a: "Yes. Teams with 10+ agents are eligible for volume discounts. Contact our sales team for a custom quote.",
+    a: "Yes. Teams with 10+ agents are eligible for volume discounts. Ask your agency administrator about your plan.",
   },
   {
     q: "What payment methods do you accept?",
@@ -412,7 +412,7 @@ const PricingPage: React.FC = () => {
               </ul>
 
               <Link
-                to={plan.cta === "Contact Sales" ? "/contact" : "/login"}
+                to={plan.name === "Enterprise" ? "/contact" : "/login"}
                 className={`block w-full h-12 rounded-xl text-center font-semibold flex items-center justify-center transition-all duration-200 ${
                   plan.ctaStyle === "primary"
                     ? "bg-primary text-primary-foreground hover:scale-105 shadow-[0_0_20px_hsl(var(--primary)/0.3)]"
@@ -602,23 +602,23 @@ const PricingPage: React.FC = () => {
             variants={fadeUp}
             className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-foreground via-primary to-foreground bg-clip-text text-transparent"
           >
-            Start Closing More Policies Today
+            Already have an account?
           </motion.h2>
           <motion.p variants={fadeUp} className="mt-4 text-lg text-muted-foreground">
-            14-day free trial. No credit card required. Full access to Professional features.
+            New agents need an invitation from their agency administrator.
           </motion.p>
           <motion.div variants={fadeUp} className="mt-8">
             <Link
               to="/login"
               className="inline-flex h-14 px-10 rounded-xl bg-primary text-primary-foreground text-lg font-semibold items-center hover:scale-105 shadow-[0_0_30px_hsl(var(--primary)/0.35)] transition-all duration-200"
             >
-              Start Your Free Trial
+              Sign in
             </Link>
           </motion.div>
           <motion.p variants={fadeUp} className="mt-5 text-sm text-muted-foreground">
-            Questions?{" "}
+            Need an invitation?{" "}
             <Link to="/contact" className="text-primary hover:underline">
-              Talk to our team →
+              How to join an agency →
             </Link>
           </motion.p>
         </motion.div>

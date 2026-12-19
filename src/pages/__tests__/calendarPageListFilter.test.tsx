@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
-import { render, screen, cleanup, within } from "@testing-library/react";
+import { render, screen, cleanup, within, fireEvent, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { CalendarAppointment } from "@/contexts/CalendarContext";
 
@@ -121,7 +121,7 @@ const baseCalendarState = () => ({
   todayCount: FIXTURE.length,
 });
 
-const renderView = (view: "List" | "Day") =>
+const renderView = (view: "List" | "Day" | "Month" | "Week") =>
   render(
     <MemoryRouter initialEntries={[`/calendar?view=${view}`]}>
       <CalendarPage />
@@ -197,5 +197,34 @@ describe("Calendar List tab callback filtering", () => {
 
     expect(shared).toHaveLength(FIXTURE.length);
     shared.forEach((el, i) => expect(el).toBe(refs[i]));
+  });
+});
+
+describe("Calendar dates and local time labels", () => {
+  afterEach(() => vi.useRealTimers());
+  it.each([[2027, 0, 31], [2026, 7, 30], [2024, 1, 29]])("opens %i month %i day %i from the month grid", async (year, month, day) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(year, month, 12, 12));
+    h.calendarState.appointments = [appt({ date: new Date(year, month, day), title: "Last week appointment" })];
+    await act(async () => { renderView("Month"); });
+    const label = new Date(year, month, day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    expect(screen.getByText("10 Last week appointment")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Day" })); });
+    expect(screen.getByRole("button", { name: "Previous day" })).toBeVisible();
+    expect(screen.getAllByText("Last week appointment")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    expect(screen.queryByText("Last week appointment")).toBeNull();
+  });
+  it("labels noon, afternoon and navigation without changing appointments", async () => {
+    await act(async () => { renderView("Week"); });
+    for (const label of ["7:00 AM", "12:00 PM", "1:00 PM", "8:00 PM"]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
+    expect(screen.queryByText("13:00 AM")).toBeNull();
+    expect(screen.getByRole("button", { name: "Previous week" })).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Month" })); });
+    expect(screen.getByRole("button", { name: "Next month" })).toBeVisible();
+    expect(h.calendarState.updateAppointment).not.toHaveBeenCalled();
   });
 });

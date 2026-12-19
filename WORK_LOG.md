@@ -1,3 +1,38 @@
+## December 19, 2026 Pacific — BUGFIX · Production audit repairs
+
+**Local verification complete. Awaiting publication and CI.** Codex owns `fix/production-audit-20261219` from `cc07a9ae`. Chris approved this single repair package and a §8.1 exception while earlier verification remains open. Live calls monitoring is deferred at his request. Keep the feature freeze and secondary hold. No merge, deployment, hosted write, message, test agency or real call in this step.
+
+**Changes.** Campaign bulk actions use only currently visible membership IDs and check the campaign, organization, status filter and affected count. A scope change discards stale selections. Campaign removal verifies the returned campaign ID and the confirmed status with one tenant-scoped delete. Existing membership cascade handles cleanup atomically. The settings flow retains its existing non-draft access. Calendar now includes every week, uses local AM/PM labels and shares the chosen date across views and Agenda. The public contact route gives invitation instructions instead of collecting an unsent inquiry. Updated pricing-page actions without changing prices. Shared marketing navigation is outside the original file list.
+
+**Source reconciliation only.** The live voicemail callback v61 matches the two restored runtime files at `02b8ba5c`. The new agent mailbox query already used by inbound v73 is recognized. Live ClearPath v26 matches the three handler-local files at `a6c3a9e2`. Preserve both live deployments as-is. Its two historical SMS helper versions remain separate. Do not deploy the repository bundle over them. The restored tests use the existing cleanup dependency type for the historical worker fixture. No changes to outbound voice, call ownership, permissions, shared dependencies, migrations or hosting configuration.
+
+**Files**
+- `WORK_LOG.md`
+- `implementation_plan.md`
+- `src/lib/__tests__/voicemailCallbackContract.test.ts`
+- `src/lib/__tests__/voicemailOwnershipRecovery.test.ts`
+- `src/lib/__tests__/voicemailRecordingPipeline.test.ts`
+- `src/pages/CalendarPage.tsx`
+- `src/pages/CampaignDetail.tsx`
+- `src/pages/ContactPage.tsx`
+- `src/pages/PricingPage.tsx`
+- `src/pages/__tests__/calendarPageListFilter.test.tsx`
+- `src/pages/__tests__/campaignDetailLeadFilterEmpty.test.tsx`
+- `src/pages/__tests__/contactPage.test.tsx`
+- `supabase/functions/clearpath-lead-alert/handler.test.ts`
+- `supabase/functions/clearpath-lead-alert/handler.ts`
+- `supabase/functions/clearpath-lead-alert/index.ts`
+- `supabase/functions/clearpath-lead-alert/message.test.ts`
+- `supabase/functions/clearpath-lead-alert/message.ts`
+- `supabase/functions/twilio-recording-status/idempotency.ts`
+- `supabase/functions/twilio-recording-status/index.ts`
+
+**Evidence.** The callback tests exposed 45 failures against the old reader. The corrected package passed 429 Vitest tests in 22 files including simulated provider, caller scope, contact access, disposition and call record checks, and two isolated Deno alert tests. A standalone synthetic PostgreSQL 17.6 fixture verified zero-row, blocked and successful cascades without touching contacts. The live FK was checked read-only. Chromium 143 isolated fixtures passed keyboard, selection, date, invitation and layout checks at 375, 820 and 1440 px in both themes. The root `npx tsc --noEmit`, Vite production build with synthetic configuration and diff checks passed. Scoped frontend lint has one existing Calendar hook warning. The application typecheck retains 71 of 72 baseline diagnostics with none added. The direct esm.sh check was unavailable. A separate Deno comparison with the locked Supabase JS 2.98.0 npm package showed the same two existing recording handler narrowing diagnostics on main and candidate. No runtime changes for type cleanup. No full-suite or live provider test.
+
+**Deployment checks and return plan.** Main and all three primary aliases agree. Both Vercel projects have preview tracking and automatic production assignment off. Supabase automatic branching and production Git deploy are off. The latest visible main workflow log (August 21) reports missing local versions for remote history. November 14 is a branch metadata timestamp. All 150 post-baseline SQL files have matching entries in the 422-row history. No retry or metadata repair. After CI and explicit release approval, verify the primary UI and unchanged backends. Revisit Sheets maintenance v5 recovery compatibility, confirmation preview guidance, database history and restore proof, native Safari, fresh callback audio and the next legitimate agency setup against the updated baseline. Live calls stays deferred until Chris resumes it.
+
+---
+
 ## December 15, 2026 Pacific — TEST · Wait for inbound call cleanup in PR #563
 
 **Verified locally, CI pending.** Chris approved this test-only follow-up to `674f4707`. Codex added a final assertion to `src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx` and updated `WORK_LOG.md`. The new test waits for the provider's existing deferred disconnect reset to reach ready and idle before the test environment closes.
