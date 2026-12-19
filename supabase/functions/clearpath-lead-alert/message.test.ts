@@ -13,3 +13,9 @@ Deno.test('owner alert: labeled lines, omitted blanks, no footer, bounded comple
  assert(!validDetails({...details,phone:123}));assert(!validDetails([]));
  assert(message('test','test').includes('TEST:'));
 });
+
+Deno.test('lead fields fold ASCII controls and whitespace but preserve other Unicode characters', () => {
+  const controls = String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i), 127);
+  const name = '  A' + controls + ' \t\u00a0B\u0085C 😃  ';
+  assert(message('test', 'lead', { name }) === 'NEW VET LEAD\n- Name: A B\u0085C 😃');
+});

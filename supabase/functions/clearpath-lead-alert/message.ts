@@ -15,7 +15,8 @@ export function message(id:string,kind:'lead'|'test',details?:Details){
   const labels:Record<keyof typeof fieldLimits,string>={name:'Name',phone:'Phone',email:'Email',affiliation:'Military connection',age:'Age range',zip:'ZIP',coverage:'Coverage requested',goal:'Coverage goal',bestTime:'Best time to call',callback:'Callback requested',verified:'Phone verified',source:'Ad source',submitted:'Submitted'};
   const lines=['NEW VET LEAD'];
   for(const key of Object.keys(fieldLimits) as (keyof Details)[]){
-    const value=details[key]?.replace(/[\s\u0000-\u001f\u007f]+/g,' ').trim();
+    // Fold whitespace and ASCII controls only. Preserve non-ASCII controls as in v26.
+  const value=details[key]?.replace(/(?:\s|(?=\p{ASCII})\p{Cc})+/gu,' ').trim();
     if(value)lines.push(`- ${labels[key]}: ${value}`);
   }
   return lines.join('\n');

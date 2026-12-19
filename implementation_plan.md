@@ -16,6 +16,10 @@ The current primary aliases resolve to dpl_8Qta8kYpaZR2Vo2oxmTzhbVh5sk5 at main.
 4. In src/pages/ContactPage.tsx and src/pages/PricingPage.tsx remove the unconnected public sales submission and misleading success promise. Until an intake destination is verified, clearly state invitation-only availability. Do not invent a sales inbox or change prices. Add src/pages/__tests__/contactPage.test.tsx. If a confirmed destination is supplied, make a clearly labeled email link with no false delivery receipt.
 5. Update implementation_plan.md and WORK_LOG.md. Verify targeted tests before/after, relevant regression suites, isolated Chromium checks on mobile and desktop in both themes, scoped lint, npx tsc --noEmit, app diagnostics against the base, Vite build and git diff --check. No mock data on production paths. Retain all unrelated changes.
 
+## Same-package CI follow-up
+
+The comparison for draft #564 at 4b4025ba failed on the recovered ClearPath control-character literal. Keep the approved alert message and test paths. Express the same ASCII control and whitespace rule without embedding control characters, compare every Unicode code point with the recovered implementation, and lint every changed TypeScript file. Update WORK_LOG.md. Leave the live handler untouched. The separate inherited invitation fixture failure requires an extension to the approved file list.
+
 ## Scope controls and return
 
 Keep one active implementation. Recheck main, PRs, release controls, Vercel aliases and Supabase state before publishing. Use a draft PR after verifying isolation, never push to main. A merge, any website promotion, Supabase change, test call, SMS, email or production data action needs its own explicit authorization. No redeployment to clear a mismatch. Return to the outstanding backend, database, recovery and platform acceptance checks after this package. Reassess the deferred monitoring issue only when Chris resumes it.

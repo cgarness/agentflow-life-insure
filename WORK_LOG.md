@@ -1,3 +1,15 @@
+## December 19, 2026 Pacific — BUGFIX · Complete ClearPath lint coverage for draft #564
+
+**Local checks passed. Hosted checks pending.** The GitHub comparison at 4b4025ba reached its lint/build gate. Running its full changed-file lint command reproduced one error in the recovered alert message regex. The initial local lint scope included only frontend files. Codex replaced the expression with an equivalent whitespace and ASCII control match. No lint exception. The alert formatter is now source-equivalent in behavior rather than byte-identical to the deployed file. Preserve v26 as served.
+
+**Files.** `supabase/functions/clearpath-lead-alert/message.ts`, `supabase/functions/clearpath-lead-alert/message.test.ts`, `implementation_plan.md`, `WORK_LOG.md`.
+
+**Verification.** Compared the output of the old and new formatters across all 1,114,112 Unicode code points in synthetic names. Identical output. All three Deno tests passed, including adjacent control characters, Unicode space and text preservation. Full changed TypeScript lint passed with the inherited Calendar dependency warning. Root `npx tsc --noEmit` and diff checks passed. No app code changes in this follow-up.
+
+**Handoff.** The separate User Management test failed identically on main and draft #564. The Admin fixture lacks active status, matching session claims and session revision. Keep the production permission guard intact. No merge, deployment, live data, provider or monitoring change. The secondary hold continues.
+
+---
+
 ## December 19, 2026 Pacific — BUGFIX · Production audit repairs
 
 **Local verification complete. Awaiting publication and CI.** Codex owns `fix/production-audit-20261219` from `cc07a9ae`. Chris approved this single repair package and a §8.1 exception while earlier verification remains open. Live calls monitoring is deferred at his request. Keep the feature freeze and secondary hold. No merge, deployment, hosted write, message, test agency or real call in this step.
