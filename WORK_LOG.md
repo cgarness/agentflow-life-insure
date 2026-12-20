@@ -1,3 +1,15 @@
+## December 19, 2026 Pacific — TEST · Restore invitation manager coverage on draft #564
+
+**Local verification passed. Hosted checks pending.** Chris approved a test-only correction on `fix/production-audit-20261219` at `ed5c43d6`. Codex reproduced the failure in the original test. Its Admin fixture omitted the active status, session claims and revision required by User Management. The fixture now uses its existing synthetic profile and a matching synthetic session. The positive test still verifies the full manager list and its agency and status filters. A new case removes the session and checks that the Admin sees no invite button and no manager lookup occurs. Production session validation and permissions are unchanged.
+
+**Files** · `src/components/settings/user-management/__tests__/userManagementScope.test.tsx`, `implementation_plan.md`, `WORK_LOG.md`.
+
+**Evidence** · The original file had one failure in 22 tests. All 23 now pass. The wider hierarchy frontend selection passed all 800 tests in 60 files using synthetic data. The root `npx tsc --noEmit` and whitespace checks passed. Changed TypeScript lint retained one Calendar warning. The app typecheck still reports 71 existing diagnostics, none in the modified test.
+
+**Handoff** · Verified disabled preview tracking and automatic production domain assignment in both Vercel projects and disabled automatic branching and Git production deployment in Supabase. The primary site remains at `cc07a9ae` and the secondary stays at `d47ecc8e`. Verify the published tree and all GitHub checks before release review. No merge, release, migration, production data change, invitation, real call or message. Live calls monitoring stays deferred.
+
+---
+
 ## December 19, 2026 Pacific — BUGFIX · Complete ClearPath lint coverage for draft #564
 
 **Local checks passed. Hosted checks pending.** The GitHub comparison at 4b4025ba reached its lint/build gate. Running its full changed-file lint command reproduced one error in the recovered alert message regex. The initial local lint scope included only frontend files. Codex replaced the expression with an equivalent whitespace and ASCII control match. No lint exception. The alert formatter is now source-equivalent in behavior rather than byte-identical to the deployed file. Preserve v26 as served.

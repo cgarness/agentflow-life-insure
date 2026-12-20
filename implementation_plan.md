@@ -1,3 +1,13 @@
+# TEST · Invitation manager access in draft #564 · December 19, 2026 Pacific
+
+Chris approved the test-only follow-up on the existing audit branch. Codex owns `fix/production-audit-20261219` at `ed5c43d6` on `cc07a9ae`. The earlier scoped exception and production holds remain in place. Only draft #564 is open. All seven other workflows passed. The same invitation case failed on the base and was reproduced locally at this head. Primary domains still serve `cc07a9ae`. The secondary remains held at `d47ecc8e`. No production work is required for this test.
+
+1. Record the scope in `implementation_plan.md`. In `src/components/settings/user-management/__tests__/userManagementScope.test.tsx`, give the synthetic Admin an active profile, matching organization and user claims, a synthetic session ID and a revision. Exercise the real permission predicate. Preserve the original manager list and organization checks. Add a negative case that removes only the session. Neither case sends an invitation.
+2. Run the focused file and hierarchy workflow frontend tests, changed-file lint, root TypeScript, app diagnostics comparison and whitespace checks. Update `WORK_LOG.md` newest first. Recheck the branch and release isolation before a fast-forward update of the draft. Verify all hosted results on that exact tree.
+3. Preserve all runtime files, the shared marketing header, Live calls monitoring, authentication, migrations, functions, credentials, deployment settings and domains. Do not merge, change draft status, release or contact anyone. Return to the original release review after CI.
+
+---
+
 # AgentFlow audit remediation · December 19, 2026 Pacific
 
 **Owner** Codex for Chris Garness · **Base** cc07a9aea8d315c5388de395d62e6f9e322f47df · **Branch** fix/production-audit-20261219
