@@ -354,7 +354,7 @@ const SortableLeadRow: React.FC<{
         </td>
       )}
       <td className="py-3 px-3">
-        <input type="checkbox" checked={selectedLeadIds.has(l.id)} onChange={() => onToggleSelect(l.id)} className="rounded accent-[hsl(var(--primary))]" />
+        <input type="checkbox" aria-label={`Select ${l.first_name} ${l.last_name}`} checked={selectedLeadIds.has(l.id)} onChange={() => onToggleSelect(l.id)} className="rounded accent-[hsl(var(--primary))]" />
       </td>
       <td className="py-3 px-1">
         <TooltipProvider>
@@ -421,6 +421,14 @@ const SortableLeadRow: React.FC<{
 // ---- MAIN COMPONENT ----
 const CampaignDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const { user, profile } = useAuth();
+  const { organizationId } = useOrganization();
+  // Never carry a confirmation or fetched rows across campaign or viewer changes.
+  return <CampaignWorkspace key={JSON.stringify([organizationId, user?.id, profile?.role, id])} />;
+};
+
+const CampaignWorkspace: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const { user, profile } = useAuth();
@@ -438,12 +446,19 @@ const CampaignDetail: React.FC = () => {
   const [addLeadsOpen, setAddLeadsOpen] = useState(false);
   const [statsDateFrom, setStatsDateFrom] = useState<Date | undefined>(undefined);
   const [statsDateTo, setStatsDateTo] = useState<Date | undefined>(undefined);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [savingAction, setSavingAction] = useState(false);
+  const actionPending = React.useRef(false);
+  const mounted = React.useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [removeLeadId, setRemoveLeadId] = useState<string | null>(null);
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
 
   // Bulk selection
-  const [selectedLeadIds, setSelectedLeadIds] = useState<Set<string>>(new Set());
+  const [selection, setSelection] = useState<Set<string>>(new Set());
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
   const [bulkRemoveConfirm, setBulkRemoveConfirm] = useState(false);
 
@@ -589,6 +604,21 @@ const CampaignDetail: React.FC = () => {
     return leadFilter !== "All" ? visibleLeads.filter(l => l.status === leadFilter) : visibleLeads;
   }, [leads, leadFilter, profile?.role, user?.id, teamScopeIds]);
 
+  const selectedLeadIds = useMemo(() => new Set(
+    filteredLeads.filter(row => selection.has(row.id)).map(row => row.id)
+  ), [filteredLeads, selection]);
+  const clearSelection = useCallback(() => {
+    setSelection(new Set());
+    setBulkRemoveConfirm(false);
+    setBulkAssignOpen(false);
+  }, []);
+
+  // If a refresh or a narrower team scope changes the target set, require a fresh selection.
+  const selectionChanged = selectedLeadIds.size !== selection.size;
+  useEffect(() => {
+    if (selectionChanged) clearSelection();
+  }, [selectionChanged, clearSelection]);
+
   // Status actions
   const updateStatus = async (newStatus: string) => {
     if (!id) return;
@@ -599,11 +629,28 @@ const CampaignDetail: React.FC = () => {
   };
 
   const handleDelete = async () => {
-    if (!id) return;
-    await supabase.from("campaign_leads").delete().eq("campaign_id", id);
-    await supabase.from("campaigns").delete().eq("id", id);
-    toast.success("Campaign deleted.", { duration: 3000, position: "bottom-right" });
-    navigate("/campaigns");
+    if (actionPending.current || !id || !organizationId || !user ||
+        campaign?.id !== id || !deleteConfirm || deleteConfirm !== campaign.status) return;
+    actionPending.current = true;
+    setSavingAction(true);
+    try {
+      // The membership FK cascades in the same transaction. Never remove members first.
+      const { data, error } = await supabase.from("campaigns").delete()
+        .eq("id", id).eq("organization_id", organizationId).eq("status", deleteConfirm)
+        .select("id").maybeSingle();
+      if (!mounted.current) return;
+      if (error || data?.id !== id) {
+        toast.error("Campaign deletion was not confirmed. Refresh before trying again.");
+        return;
+      }
+      toast.success("Campaign deleted.", { duration: 3000, position: "bottom-right" });
+      navigate("/campaigns");
+    } catch {
+      if (mounted.current) toast.error("Campaign deletion was not confirmed. Refresh before trying again.");
+    } finally {
+      actionPending.current = false;
+      if (mounted.current) setSavingAction(false);
+    }
   };
 
   const handleRemoveLead = async () => {
@@ -618,32 +665,42 @@ const CampaignDetail: React.FC = () => {
     }
   };
 
-  // Bulk remove
-  const handleBulkRemove = async () => {
+  const applyBulkAction = async (action: { type: "remove" } | { type: "assign"; agentId: string }) => {
+    if (actionPending.current || !id || !organizationId || !user || campaign?.id !== id ||
+        tab !== "Leads" || selectionChanged || !selectedLeadIds.size) return;
+    const target = action.type === "assign" ? agents.find(a => a.id === action.agentId) : null;
+    if (action.type === "assign" && !target?.id) return;
     const ids = Array.from(selectedLeadIds);
-    if (ids.length === 0) return;
-    const { error } = await supabase.from("campaign_leads").delete().in("id", ids);
-    if (error) { toast.error("Failed to remove leads", { duration: 3000, position: "bottom-right" }); return; }
-    toast.success(`${ids.length} leads removed from campaign`, { duration: 3000, position: "bottom-right" });
-    setSelectedLeadIds(new Set());
-    setBulkRemoveConfirm(false);
-    fetchLeads();
-    if (id) {
-      fetchCampaign();
+    actionPending.current = true;
+    setSavingAction(true);
+    try {
+      const memberships = supabase.from("campaign_leads");
+      const write = action.type === "assign"
+        ? memberships.update({ claimed_by: action.agentId }, { count: "exact" })
+        : memberships.delete({ count: "exact" });
+      const scoped = write.eq("organization_id", organizationId).eq("campaign_id", id).in("id", ids);
+      // A membership can leave the selected status between the last read and the write.
+      const { error, count } = await (leadFilter === "All" ? scoped : scoped.eq("status", leadFilter));
+      if (!mounted.current) return;
+      if (error || count == null) {
+        toast.error("The update was not confirmed. Check the refreshed list before retrying.");
+      } else if (count !== ids.length) {
+        toast.error(`Only ${count} of ${ids.length} memberships changed. Review the refreshed list.`);
+      } else {
+        const result = target ? `assigned to ${getAgentDisplayName(target)}` : "removed from campaign";
+        toast.success(`${count} ${count === 1 ? "lead" : "leads"} ${result}`, { duration: 3000, position: "bottom-right" });
+      }
+    } catch {
+      if (mounted.current) toast.error("The update was not confirmed. Check the refreshed list before retrying.");
+    } finally {
+      actionPending.current = false;
+      if (mounted.current) {
+        setSavingAction(false);
+        clearSelection();
+        void fetchLeads();
+        if (action.type === "remove") void fetchCampaign();
+      }
     }
-  };
-
-  // Bulk assign agent
-  const handleBulkAssign = async (agentId: string) => {
-    const ids = Array.from(selectedLeadIds);
-    if (ids.length === 0) return;
-    const { error } = await supabase.from("campaign_leads").update({ claimed_by: agentId } as any).in("id", ids);
-    if (error) { toast.error("Failed to assign agent", { duration: 3000, position: "bottom-right" }); return; }
-    const agent = agents.find(a => a.id === agentId);
-    toast.success(`${ids.length} leads assigned to ${agent ? getAgentDisplayName(agent) : "agent"}`, { duration: 3000, position: "bottom-right" });
-    setSelectedLeadIds(new Set());
-    setBulkAssignOpen(false);
-    fetchLeads(true);
   };
 
   // Quick call — auth-guarded AND campaign-scope guarded.
@@ -703,7 +760,9 @@ const CampaignDetail: React.FC = () => {
 
   // Toggle selection
   const toggleLeadSelection = (id: string) => {
-    setSelectedLeadIds(prev => {
+    setBulkAssignOpen(false);
+    setBulkRemoveConfirm(false);
+    setSelection(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
@@ -711,10 +770,12 @@ const CampaignDetail: React.FC = () => {
   };
 
   const toggleSelectAll = () => {
+    setBulkAssignOpen(false);
+    setBulkRemoveConfirm(false);
     if (selectedLeadIds.size === filteredLeads.length) {
-      setSelectedLeadIds(new Set());
+      clearSelection();
     } else {
-      setSelectedLeadIds(new Set(filteredLeads.map(l => l.id)));
+      setSelection(new Set(filteredLeads.map(l => l.id)));
     }
   };
   // Drag and drop reorder (admin only)
@@ -817,7 +878,7 @@ const CampaignDetail: React.FC = () => {
           {campaign.status === "Draft" && (
             <>
               <button onClick={() => updateStatus("Active")} className="px-3 py-2 rounded-lg bg-success/10 text-success text-sm font-medium hover:bg-success/20 transition-colors">Activate</button>
-              <PermissionGate feature="Delete Campaigns"><button onClick={() => setDeleteConfirm(true)} className="px-3 py-2 rounded-lg border border-destructive text-destructive text-sm font-medium hover:bg-destructive/10 transition-colors">Delete</button></PermissionGate>
+              <PermissionGate feature="Delete Campaigns"><button disabled={savingAction} onClick={() => setDeleteConfirm(campaign.status)} className="px-3 py-2 rounded-lg border border-destructive text-destructive text-sm font-medium hover:bg-destructive/10 transition-colors">Delete</button></PermissionGate>
             </>
           )}
           {campaign.status === "Active" && (
@@ -841,7 +902,7 @@ const CampaignDetail: React.FC = () => {
       {/* Tabs */}
       <div className="flex border-b border-border">
         {["Leads", "Stats", "Settings", "Import History"].map(t => (
-          <button key={t} onClick={() => setTab(t)} className={`px-4 py-2.5 text-sm font-medium transition-colors ${tab === t ? "text-primary border-b-2 border-primary" : "text-muted-foreground hover:text-foreground"}`}>{t}</button>
+          <button key={t} onClick={() => { if (t !== tab) clearSelection(); setTab(t); }} className={`px-4 py-2.5 text-sm font-medium transition-colors ${tab === t ? "text-primary border-b-2 border-primary" : "text-muted-foreground hover:text-foreground"}`}>{t}</button>
         ))}
       </div>
 
@@ -859,14 +920,14 @@ const CampaignDetail: React.FC = () => {
               </button>
             </PermissionGate>
             <span className="text-xs px-2 py-1 rounded-full bg-muted text-muted-foreground">{leads.length} leads</span>
-            <select value={leadFilter} onChange={e => setLeadFilter(e.target.value)} className="h-8 px-2 rounded-lg bg-muted text-sm text-foreground border border-border">
+            <select aria-label="Lead status" value={leadFilter} onChange={e => { clearSelection(); setLeadFilter(e.target.value); }} className="h-8 px-2 rounded-lg bg-muted text-sm text-foreground border border-border">
               <option value="All">All</option>
               {["Queued", "Locked", "Claimed", "Called", "Skipped", "Completed", "Failed"].map(s => <option key={s}>{s}</option>)}
             </select>
           </div>
 
           {/* Bulk action bar */}
-          {selectedLeadIds.size > 0 && (
+          {!selectionChanged && selectedLeadIds.size > 0 && (
             <div className="flex items-center gap-3 flex-wrap bg-accent/50 border border-border rounded-lg px-4 py-2.5">
               <span className="text-sm font-medium text-foreground">{selectedLeadIds.size} selected</span>
               <TooltipProvider>
@@ -890,23 +951,23 @@ const CampaignDetail: React.FC = () => {
                 </UITooltip>
               </TooltipProvider>
               <div className="relative">
-                <button onClick={() => setBulkAssignOpen(!bulkAssignOpen)} className="px-3 py-1.5 rounded-lg border border-border text-foreground text-sm font-medium flex items-center gap-2 hover:bg-accent transition-colors">
+                <button disabled={savingAction} onClick={() => setBulkAssignOpen(!bulkAssignOpen)} className="px-3 py-1.5 rounded-lg border border-border text-foreground text-sm font-medium flex items-center gap-2 hover:bg-accent transition-colors">
                   <UserPlus className="w-4 h-4" /> Assign Agent
                 </button>
                 {bulkAssignOpen && (
                   <div className="absolute z-10 mt-1 bg-card border rounded-lg shadow-lg max-h-48 overflow-y-auto w-48">
                     {agents.map(a => (
-                      <button key={a.id} onClick={() => handleBulkAssign(a.id)} className="w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors text-foreground">
+                      <button key={a.id} disabled={savingAction} onClick={() => applyBulkAction({ type: "assign", agentId: a.id })} className="w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors text-foreground">
                         {getAgentDisplayName(a)}
                       </button>
                     ))}
                   </div>
                 )}
               </div>
-              <button onClick={() => setBulkRemoveConfirm(true)} className="px-3 py-1.5 rounded-lg border border-destructive text-destructive text-sm font-medium flex items-center gap-2 hover:bg-destructive/10 transition-colors">
+              <button disabled={savingAction} onClick={() => setBulkRemoveConfirm(true)} className="px-3 py-1.5 rounded-lg border border-destructive text-destructive text-sm font-medium flex items-center gap-2 hover:bg-destructive/10 transition-colors">
                 <Trash2 className="w-4 h-4" /> Remove Selected
               </button>
-              <button onClick={() => setSelectedLeadIds(new Set())} className="text-xs text-muted-foreground hover:text-foreground ml-auto">Deselect All</button>
+              <button onClick={clearSelection} className="text-xs text-muted-foreground hover:text-foreground ml-auto">Deselect All</button>
             </div>
           )}
 
@@ -939,7 +1000,7 @@ const CampaignDetail: React.FC = () => {
                   <thead><tr className="border-b bg-accent/50 text-muted-foreground">
                     {isAdmin && leadFilter === "All" && <th className="w-10 py-3 px-1"></th>}
                     <th className="w-10 py-3 px-3">
-                      <input type="checkbox" checked={selectedLeadIds.size === filteredLeads.length && filteredLeads.length > 0} onChange={toggleSelectAll} className="rounded accent-[hsl(var(--primary))]" />
+                      <input type="checkbox" aria-label="Select all visible leads" checked={selectedLeadIds.size === filteredLeads.length && filteredLeads.length > 0} onChange={toggleSelectAll} className="rounded accent-[hsl(var(--primary))]" />
                     </th>
                     <th className="w-10 py-3 px-1"></th>
                     <th className="text-left py-3 px-3 font-medium">Name</th>
@@ -1270,7 +1331,7 @@ const CampaignDetail: React.FC = () => {
               <h4 className="text-sm font-semibold text-foreground mb-1">Danger Zone</h4>
               <p className="text-xs text-muted-foreground mb-3">Permanently delete this campaign and all its data. This cannot be undone.</p>
               <button
-                onClick={() => setDeleteConfirm(true)}
+                disabled={savingAction} onClick={() => setDeleteConfirm(campaign.status)}
                 className="h-9 px-4 rounded-lg border border-destructive text-destructive text-sm font-medium hover:bg-destructive/10 transition-colors flex items-center gap-2"
               >
                 <Trash2 className="w-4 h-4" />
@@ -1388,7 +1449,7 @@ const CampaignDetail: React.FC = () => {
       {/* Modals */}
       <AddLeadsModal open={addLeadsOpen} onClose={() => setAddLeadsOpen(false)} campaignId={id!} existingLeadIds={existingLeadIds} onAdded={() => { fetchLeads(); fetchCampaign(); }} />
       <ConfirmDialog
-        open={deleteConfirm}
+        open={!!deleteConfirm && campaign.status === deleteConfirm}
         title="Delete Campaign"
         message={
           campaign.leads_contacted > 0
@@ -1397,10 +1458,10 @@ const CampaignDetail: React.FC = () => {
         }
         confirmLabel="Delete Campaign"
         onConfirm={handleDelete}
-        onClose={() => setDeleteConfirm(false)}
+        onClose={() => setDeleteConfirm(null)}
       />
       <ConfirmDialog open={!!removeLeadId} title="Remove Lead?" message="Remove this lead from the campaign? The lead itself won't be deleted." confirmLabel="Remove" onConfirm={handleRemoveLead} onClose={() => setRemoveLeadId(null)} />
-      <ConfirmDialog open={bulkRemoveConfirm} title="Remove Selected Leads?" message={`Remove ${selectedLeadIds.size} leads from this campaign?`} confirmLabel="Remove" onConfirm={handleBulkRemove} onClose={() => setBulkRemoveConfirm(false)} />
+      <ConfirmDialog open={bulkRemoveConfirm && !selectionChanged && selectedLeadIds.size > 0} title="Remove Selected Leads?" message={`Remove ${selectedLeadIds.size} leads from this campaign?`} confirmLabel="Remove" onConfirm={() => applyBulkAction({ type: "remove" })} onClose={() => setBulkRemoveConfirm(false)} />
     </div>
   );
 };

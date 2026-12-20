@@ -1,3 +1,62 @@
+## December 19, 2026 Pacific — TEST · Restore invitation manager coverage on draft #564
+
+**Local verification passed. Hosted checks pending.** Chris approved a test-only correction on `fix/production-audit-20261219` at `ed5c43d6`. Codex reproduced the failure in the original test. Its Admin fixture omitted the active status, session claims and revision required by User Management. The fixture now uses its existing synthetic profile and a matching synthetic session. The positive test still verifies the full manager list and its agency and status filters. A new case removes the session and checks that the Admin sees no invite button and no manager lookup occurs. Production session validation and permissions are unchanged.
+
+**Files** · `src/components/settings/user-management/__tests__/userManagementScope.test.tsx`, `implementation_plan.md`, `WORK_LOG.md`.
+
+**Evidence** · The original file had one failure in 22 tests. All 23 now pass. The wider hierarchy frontend selection passed all 800 tests in 60 files using synthetic data. The root `npx tsc --noEmit` and whitespace checks passed. Changed TypeScript lint retained one Calendar warning. The app typecheck still reports 71 existing diagnostics, none in the modified test.
+
+**Handoff** · Verified disabled preview tracking and automatic production domain assignment in both Vercel projects and disabled automatic branching and Git production deployment in Supabase. The primary site remains at `cc07a9ae` and the secondary stays at `d47ecc8e`. Verify the published tree and all GitHub checks before release review. No merge, release, migration, production data change, invitation, real call or message. Live calls monitoring stays deferred.
+
+---
+
+## December 19, 2026 Pacific — BUGFIX · Complete ClearPath lint coverage for draft #564
+
+**Local checks passed. Hosted checks pending.** The GitHub comparison at 4b4025ba reached its lint/build gate. Running its full changed-file lint command reproduced one error in the recovered alert message regex. The initial local lint scope included only frontend files. Codex replaced the expression with an equivalent whitespace and ASCII control match. No lint exception. The alert formatter is now source-equivalent in behavior rather than byte-identical to the deployed file. Preserve v26 as served.
+
+**Files.** `supabase/functions/clearpath-lead-alert/message.ts`, `supabase/functions/clearpath-lead-alert/message.test.ts`, `implementation_plan.md`, `WORK_LOG.md`.
+
+**Verification.** Compared the output of the old and new formatters across all 1,114,112 Unicode code points in synthetic names. Identical output. All three Deno tests passed, including adjacent control characters, Unicode space and text preservation. Full changed TypeScript lint passed with the inherited Calendar dependency warning. Root `npx tsc --noEmit` and diff checks passed. No app code changes in this follow-up.
+
+**Handoff.** The separate User Management test failed identically on main and draft #564. The Admin fixture lacks active status, matching session claims and session revision. Keep the production permission guard intact. No merge, deployment, live data, provider or monitoring change. The secondary hold continues.
+
+---
+
+## December 19, 2026 Pacific — BUGFIX · Production audit repairs
+
+**Local verification complete. Awaiting publication and CI.** Codex owns `fix/production-audit-20261219` from `cc07a9ae`. Chris approved this single repair package and a §8.1 exception while earlier verification remains open. Live calls monitoring is deferred at his request. Keep the feature freeze and secondary hold. No merge, deployment, hosted write, message, test agency or real call in this step.
+
+**Changes.** Campaign bulk actions use only currently visible membership IDs and check the campaign, organization, status filter and affected count. A scope change discards stale selections. Campaign removal verifies the returned campaign ID and the confirmed status with one tenant-scoped delete. Existing membership cascade handles cleanup atomically. The settings flow retains its existing non-draft access. Calendar now includes every week, uses local AM/PM labels and shares the chosen date across views and Agenda. The public contact route gives invitation instructions instead of collecting an unsent inquiry. Updated pricing-page actions without changing prices. Shared marketing navigation is outside the original file list.
+
+**Source reconciliation only.** The live voicemail callback v61 matches the two restored runtime files at `02b8ba5c`. The new agent mailbox query already used by inbound v73 is recognized. Live ClearPath v26 matches the three handler-local files at `a6c3a9e2`. Preserve both live deployments as-is. Its two historical SMS helper versions remain separate. Do not deploy the repository bundle over them. The restored tests use the existing cleanup dependency type for the historical worker fixture. No changes to outbound voice, call ownership, permissions, shared dependencies, migrations or hosting configuration.
+
+**Files**
+- `WORK_LOG.md`
+- `implementation_plan.md`
+- `src/lib/__tests__/voicemailCallbackContract.test.ts`
+- `src/lib/__tests__/voicemailOwnershipRecovery.test.ts`
+- `src/lib/__tests__/voicemailRecordingPipeline.test.ts`
+- `src/pages/CalendarPage.tsx`
+- `src/pages/CampaignDetail.tsx`
+- `src/pages/ContactPage.tsx`
+- `src/pages/PricingPage.tsx`
+- `src/pages/__tests__/calendarPageListFilter.test.tsx`
+- `src/pages/__tests__/campaignDetailLeadFilterEmpty.test.tsx`
+- `src/pages/__tests__/contactPage.test.tsx`
+- `supabase/functions/clearpath-lead-alert/handler.test.ts`
+- `supabase/functions/clearpath-lead-alert/handler.ts`
+- `supabase/functions/clearpath-lead-alert/index.ts`
+- `supabase/functions/clearpath-lead-alert/message.test.ts`
+- `supabase/functions/clearpath-lead-alert/message.ts`
+- `supabase/functions/twilio-recording-status/idempotency.ts`
+- `supabase/functions/twilio-recording-status/index.ts`
+
+**Evidence.** The callback tests exposed 45 failures against the old reader. The corrected package passed 429 Vitest tests in 22 files including simulated provider, caller scope, contact access, disposition and call record checks, and two isolated Deno alert tests. A standalone synthetic PostgreSQL 17.6 fixture verified zero-row, blocked and successful cascades without touching contacts. The live FK was checked read-only. Chromium 143 isolated fixtures passed keyboard, selection, date, invitation and layout checks at 375, 820 and 1440 px in both themes. The root `npx tsc --noEmit`, Vite production build with synthetic configuration and diff checks passed. Scoped frontend lint has one existing Calendar hook warning. The application typecheck retains 71 of 72 baseline diagnostics with none added. The direct esm.sh check was unavailable. A separate Deno comparison with the locked Supabase JS 2.98.0 npm package showed the same two existing recording handler narrowing diagnostics on main and candidate. No runtime changes for type cleanup. No full-suite or live provider test.
+
+**Deployment checks and return plan.** Main and all three primary aliases agree. Both Vercel projects have preview tracking and automatic production assignment off. Supabase automatic branching and production Git deploy are off. The latest visible main workflow log (August 21) reports missing local versions for remote history. November 14 is a branch metadata timestamp. All 150 post-baseline SQL files have matching entries in the 422-row history. No retry or metadata repair. After CI and explicit release approval, verify the primary UI and unchanged backends. Revisit Sheets maintenance v5 recovery compatibility, confirmation preview guidance, database history and restore proof, native Safari, fresh callback audio and the next legitimate agency setup against the updated baseline. Live calls stays deferred until Chris resumes it.
+
+---
+
 ## December 15, 2026 Pacific — TEST · Wait for inbound call cleanup in PR #563
 
 **Verified locally, CI pending.** Chris approved this test-only follow-up to `674f4707`. Codex added a final assertion to `src/components/layout/__tests__/floatingDialerManualQuickCall.test.tsx` and updated `WORK_LOG.md`. The new test waits for the provider's existing deferred disconnect reset to reach ready and idle before the test environment closes.

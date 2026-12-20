@@ -5,12 +5,13 @@
  * Pins: with a status filter other than "All" and no match, the tab says "No leads match this
  * filter." and none of the role empty texts; with "All" the role texts are unchanged (the
  * Agent one without the old "Join the Dialer" nudge). Supabase is mocked the way
- * campaignDetailImportRetry.test.tsx does; no query changes.
+ * campaignDetailImportRetry.test.tsx does, with write filters and acknowledgements recorded.
  */
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { toast } from "sonner";
 import CampaignDetail from "@/pages/CampaignDetail";
 
 const CAMP_ID = "c0000000-0000-4000-8000-00000000000c";
@@ -20,6 +21,8 @@ const ORG_ID = "0f000000-0000-4000-8000-00000000000f";
 const { state } = vi.hoisted(() => ({
   state: {
     role: "Admin",
+    writes: [] as { table: string; method: string; filters: Record<string, unknown> }[],
+    reply: { data: null, count: 0, error: null } as { data: unknown; count: number; error: unknown },
     tableData: {} as Record<string, unknown>,
   },
 }));
@@ -28,20 +31,29 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
       let single = false;
+      let method = "";
+      const filters: Record<string, unknown> = {};
       const b: Record<string, unknown> = {};
       for (const m of [
         "select", "insert", "update", "delete", "upsert", "eq", "neq", "in", "is", "not", "gte", "gt",
         "lte", "lt", "like", "ilike", "contains", "order", "limit", "range", "csv", "abortSignal",
       ]) {
-        b[m] = () => b;
+        b[m] = (key: string, value: unknown) => {
+          if (m === "update" || m === "delete") method = m;
+          if (m === "eq" || m === "in") filters[key] = value;
+          return b;
+        };
       }
       b.maybeSingle = () => { single = true; return b; };
       b.single = () => { single = true; return b; };
       (b as { then: unknown }).then = (
-        onFulfilled?: (v: { data: unknown; error: null }) => unknown,
+        onFulfilled?: (v: { data: unknown; error: unknown }) => unknown,
         onRejected?: (e: unknown) => unknown,
-      ) => Promise.resolve({ data: state.tableData[table] ?? (single ? null : []), error: null })
-        .then(onFulfilled, onRejected);
+      ) => {
+        if (method) state.writes.push({ table, method, filters });
+        return Promise.resolve(method ? state.reply : { data: state.tableData[table] ?? (single ? null : []), error: null })
+          .then(onFulfilled, onRejected);
+      };
       return b;
     },
     rpc: (name: string) =>
@@ -90,6 +102,7 @@ function renderPage() {
   return render(
     <MemoryRouter initialEntries={[`/campaigns/${CAMP_ID}`]}>
       <Routes>
+        <Route path="/campaigns" element={<div>Campaign index</div>} />
         <Route path="/campaigns/:id" element={<CampaignDetail />} />
       </Routes>
     </MemoryRouter>,
@@ -107,6 +120,8 @@ function expectNoRoleEmptyText() {
 beforeEach(() => {
   vi.clearAllMocks();
   state.role = "Admin";
+  state.writes = [];
+  state.reply = { data: null, count: 0, error: null };
   state.tableData = {
     campaigns: {
       id: CAMP_ID, name: "Filter Fixture Camp", type: "Open Pool", status: "Draft", description: "",
@@ -183,5 +198,101 @@ describe("CampaignDetail Leads tab — filtered-empty vs All-empty", () => {
     renderPage();
     expect(await screen.findByText(TEAM_LEADER_EMPTY)).toBeInTheDocument();
     expect(screen.queryByText(FILTERED_EMPTY)).not.toBeInTheDocument();
+  });
+});
+
+describe("Campaign membership safety", () => {
+  async function selectQueued() {
+    state.tableData.campaign_leads = [
+      campaignLead("1", "Queued"), campaignLead("2", "Queued"),
+      campaignLead("3", "Called"), campaignLead("4", "Called"),
+    ];
+    state.tableData.profiles = [{ id: USER_ID, first_name: "Pat", last_name: "Example" }];
+    renderPage();
+    await screen.findByText("Lead1 Test");
+    const select = statusFilter();
+    fireEvent.change(select, { target: { value: "Queued" } });
+    fireEvent.click(screen.getAllByRole("checkbox")[0]);
+    expect(screen.getByText("2 selected")).toBeVisible();
+    return select;
+  }
+
+  it.each(["Called", "Completed", "All"])("discards the selection when switching to %s", async value => {
+    const select = await selectQueued();
+    fireEvent.click(screen.getByText("Assign Agent"));
+    fireEvent.change(select, { target: { value } });
+    expect(screen.queryByText("Remove Selected")).toBeNull();
+    for (const box of screen.queryAllByRole("checkbox")) expect(box).not.toBeChecked();
+    fireEvent.change(select, { target: { value: "Queued" } });
+    expect(screen.queryByText("Pat Example")).toBeNull();
+    expect(screen.queryByText("2 selected")).toBeNull();
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("closing a selection also retires its assignment menu", async () => {
+    await selectQueued();
+    fireEvent.click(screen.getByText("Assign Agent"));
+    expect(screen.getByText("Pat Example")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("Select all visible leads"));
+    fireEvent.click(screen.getByLabelText("Select Lead1 Test"));
+    expect(screen.queryByText("Pat Example")).toBeNull();
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it("closes a stale removal confirmation when the filter changes", async () => {
+    const select = await selectQueued();
+    fireEvent.click(screen.getByText("Remove Selected"));
+    expect(screen.getByText("Remove Selected Leads?")).toBeVisible();
+    fireEvent.change(select, { target: { value: "Called" } });
+    expect(screen.queryByText("Remove Selected Leads?")).toBeNull();
+    expect(state.writes).toHaveLength(0);
+  });
+
+  it.each(["update", "delete"])("targets visible membership IDs only for %s", async method => {
+    const select = await selectQueued();
+    fireEvent.change(select, { target: { value: "Called" } });
+    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    state.reply.count = 1;
+    if (method === "delete") {
+      fireEvent.click(screen.getByText("Remove Selected"));
+      fireEvent.click(screen.getByText("Remove"));
+    } else {
+      fireEvent.click(screen.getByText("Assign Agent"));
+      fireEvent.click(await screen.findByText("Pat Example"));
+    }
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(state.writes).toEqual([{ table: "campaign_leads", method, filters: {
+      id: ["cl-3"], campaign_id: CAMP_ID, organization_id: ORG_ID, status: "Called",
+    } }]);
+  });
+
+  it.each([0, 1])("never reports full removal if only %i of two memberships changed", async count => {
+    await selectQueued();
+    state.reply.count = count;
+    fireEvent.click(screen.getByText("Remove Selected"));
+    fireEvent.click(screen.getByText("Remove"));
+    await waitFor(() => expect(state.writes).toHaveLength(1));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it.each(["denied", "zero rows", "wrong id", "confirmed"])("deletes only a confirmed draft • %s", async result => {
+    state.reply.data = result === "confirmed" ? { id: CAMP_ID } : result === "wrong id" ? { id: "other" } : null;
+    if (result === "denied") state.reply.error = { message: "denied" };
+    renderPage();
+    fireEvent.click(await screen.findByText("Delete"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Campaign" }));
+    await waitFor(() => expect(state.writes).toHaveLength(1));
+    expect(state.writes).toEqual([{ table: "campaigns", method: "delete", filters: {
+      id: CAMP_ID, organization_id: ORG_ID, status: "Draft",
+    } }]);
+    if (result === "confirmed") {
+      expect(await screen.findByText("Campaign index")).toBeVisible();
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    } else {
+      expect(toast.error).toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(screen.getByText("Filter Fixture Camp")).toBeVisible();
+    }
   });
 });

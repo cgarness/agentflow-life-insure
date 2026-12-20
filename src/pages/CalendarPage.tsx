@@ -116,7 +116,6 @@ const CalendarPage: React.FC = () => {
   const setCurrentView = (view: ViewType) => {
     setSearchParams({ view });
   };
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
 
   const views: { name: ViewType; icon: any }[] = [
     { name: "Month", icon: LayoutGrid },
@@ -434,31 +433,28 @@ const CalendarPage: React.FC = () => {
     const year = currentDate.getFullYear();
     const month = currentDate.getMonth();
     const firstDay = new Date(year, month, 1).getDay();
-    const daysInPrevMonth = new Date(year, month, 0).getDate();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells = Math.max(35, Math.ceil((firstDay + daysInMonth) / 7) * 7);
 
     return (
-      <div className="grid grid-cols-7 gap-px bg-border/50 border border-border rounded-xl overflow-hidden shadow-sm h-full flex-1">
+      <div className="grid grid-cols-7 auto-rows-[minmax(4rem,1fr)] grid-rows-[auto] gap-px bg-border/50 border border-border rounded-xl overflow-y-auto shadow-sm h-full flex-1">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-          <div key={day} className="bg-muted/30 py-1 text-center text-[10px] font-semibold text-muted-foreground uppercase tracking-wider shrink-0">
+          <div key={day} className="sticky top-0 z-20 bg-muted py-1 text-center text-[10px] font-semibold text-muted-foreground uppercase tracking-wider shrink-0">
             {day}
           </div>
         ))}
-        {Array.from({ length: 35 }).map((_, i) => {
-          let dayDisplay, isCurrentMonth = true;
-          if (i < firstDay) { dayDisplay = daysInPrevMonth - (firstDay - i - 1); isCurrentMonth = false; }
-          else if (i >= firstDay + daysInMonth) { dayDisplay = i - (firstDay + daysInMonth) + 1; isCurrentMonth = false; }
-          else { dayDisplay = i - firstDay + 1; }
-
-          const date = new Date(year, isCurrentMonth ? month : (i < firstDay ? month - 1 : month + 1), dayDisplay);
+        {Array.from({ length: cells }).map((_, i) => {
+          const date = new Date(year, month, i - firstDay + 1);
+          const isCurrentMonth = date.getMonth() === month;
           const dayAppts = appointments.filter(a => sameDay(new Date(a.date), date));
 
           return (
-            <div key={i} onClick={() => setSelectedDate(date)} className={`h-full bg-card p-1.5 border-t border-border transition-colors hover:bg-accent/5 cursor-pointer relative ${!isCurrentMonth ? "opacity-30" : ""} ${sameDay(date, selectedDate) ? "ring-2 ring-primary ring-inset z-10" : ""}`}>
+            <div key={i} onClick={() => setCurrentDate(date)} className={`h-full min-w-0 overflow-y-auto bg-card p-1.5 border-t border-border transition-colors hover:bg-accent/5 cursor-pointer relative ${!isCurrentMonth ? "opacity-30" : ""} ${sameDay(date, currentDate) ? "ring-2 ring-primary ring-inset z-10" : ""}`}>
 
-              <span className={`text-xs font-medium ${isCurrentMonth && sameDay(date, new Date()) ? "bg-primary text-primary-foreground w-6 h-6 flex items-center justify-center rounded-full" : "text-foreground"}`}>
-                {dayDisplay}
-              </span>
+              <button type="button" aria-label={format(date, "MMMM d, yyyy")} aria-pressed={sameDay(date, currentDate)}
+                className={`block min-h-6 min-w-6 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring ${isCurrentMonth && sameDay(date, new Date()) ? "bg-primary text-primary-foreground w-6 h-6 flex items-center justify-center rounded-full" : "text-foreground"}`}>
+                {date.getDate()}
+              </button>
               <div className="mt-1 space-y-0.5 overflow-hidden">
                 {dayAppts.slice(0, 3).map(a => {
                   const c = getAppointmentTypeColor(a.type, apptTypes);
@@ -493,10 +489,10 @@ const CalendarPage: React.FC = () => {
         })}
       </div>
       <div className="flex-1 overflow-y-auto no-scrollbar">
-        <div className="grid grid-cols-8 gap-px bg-border/10 h-[1000px]">
+        <div className="grid grid-cols-8 gap-px bg-border/10">
           <div className="col-span-1 border-r border-border bg-card/50">
             {Array.from({ length: 14 }).map((_, i) => (
-              <div key={i} className="h-20 border-b border-border/50 text-[9px] text-muted-foreground p-1.5 text-right">{i + 7}:00 AM</div>
+              <div key={i} className="h-20 border-b border-border/50 text-[9px] text-muted-foreground px-0.5 sm:px-1.5 py-1.5 text-right">{(i + 7) % 12 || 12}:00 {i + 7 >= 12 ? "PM" : "AM"}</div>
             ))}
           </div>
           {Array.from({ length: 7 }).map((_, i) => {
@@ -625,13 +621,13 @@ const CalendarPage: React.FC = () => {
 
   const agendaAppts = useMemo(() => {
     return appointments
-      .filter(a => sameDay(new Date(a.date), selectedDate))
+      .filter(a => sameDay(new Date(a.date), currentDate))
       .sort((a,b) => {
         const timeA = timeStringToDate(new Date(a.date), a.startTime).getTime();
         const timeB = timeStringToDate(new Date(b.date), b.startTime).getTime();
         return timeA - timeB;
       });
-  }, [appointments, selectedDate]);
+  }, [appointments, currentDate]);
 
   if (loading) return (
 
@@ -647,10 +643,10 @@ const CalendarPage: React.FC = () => {
   return (
     <div className="p-4 space-y-4 max-w-[1600px] mx-auto h-[calc(100vh-var(--topbar-height)-1rem)] flex flex-col overflow-hidden animate-in fade-in duration-500">
       {/* Consolidated Header */}
-      <div className="relative flex items-center justify-between bg-card p-3 rounded-xl border border-border shadow-sm shrink-0 min-h-[64px]">
+      <div className="relative flex flex-wrap gap-2 items-center justify-between bg-card p-3 rounded-xl border border-border shadow-sm shrink-0 min-h-[64px]">
         <div className="flex items-center bg-muted/50 p-1 rounded-lg border border-border backdrop-blur-sm z-10">
           {views.map(v => (
-            <button key={v.name} onClick={() => setCurrentView(v.name)} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200 ${currentView === v.name ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground hover:bg-accent/50"}`}>
+            <button key={v.name} aria-label={v.name} aria-pressed={v.name === currentView} onClick={() => setCurrentView(v.name)} className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200 ${currentView === v.name ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground hover:bg-accent/50"}`}>
               <v.icon className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{v.name}</span>
             </button>
@@ -659,7 +655,7 @@ const CalendarPage: React.FC = () => {
 
 
 
-        <div className="flex items-center gap-3 z-10">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 z-10">
           <div className="hidden lg:flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-accent/30 border border-border mr-2">
             <Search className="w-3.5 h-3.5 text-muted-foreground" />
             <input 
@@ -672,6 +668,7 @@ const CalendarPage: React.FC = () => {
           </div>
           {googleConnected && googleSyncMode === "two_way" && (
             <button
+              aria-label="Sync Google Calendar"
               onClick={handleSyncNow}
               disabled={syncing}
               title="Import new Google Calendar events into AgentFlow"
@@ -681,7 +678,8 @@ const CalendarPage: React.FC = () => {
             </button>
           )}
           <div className="flex items-center gap-1 bg-muted/30 p-0.5 rounded-lg border border-border">
-            <button 
+            <button
+              aria-label={`Previous ${currentView === "List" ? "month" : currentView.toLowerCase()}`}
               onClick={() => {
                 if (currentView === "Month") setCurrentDate(subMonths(currentDate, 1));
                 else if (currentView === "Week") setCurrentDate(subWeeks(currentDate, 1));
@@ -695,7 +693,8 @@ const CalendarPage: React.FC = () => {
             <span className="px-3 text-[11px] font-bold text-foreground uppercase tracking-tight min-w-[120px] text-center border-x border-border/50">
               {getNavigationLabel()}
             </span>
-            <button 
+            <button
+              aria-label={`Next ${currentView === "List" ? "month" : currentView.toLowerCase()}`}
               onClick={() => {
                 if (currentView === "Month") setCurrentDate(addMonths(currentDate, 1));
                 else if (currentView === "Week") setCurrentDate(addWeeks(currentDate, 1));
@@ -708,7 +707,7 @@ const CalendarPage: React.FC = () => {
             </button>
           </div>
           <PermissionGate feature="Create Appointments">
-            <button onClick={() => openSchedule()} className="flex items-center gap-1.5 px-4 py-2.5 bg-primary text-primary-foreground rounded-lg font-bold text-xs shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all">
+            <button aria-label="Schedule" onClick={() => openSchedule()} className="flex items-center gap-1.5 px-4 py-2.5 bg-primary text-primary-foreground rounded-lg font-bold text-xs shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all">
               <Plus className="w-3.5 h-3.5" /> <span className="hidden md:inline">Schedule</span>
             </button>
           </PermissionGate>
@@ -716,7 +715,7 @@ const CalendarPage: React.FC = () => {
       </div>
 
       <div className="flex-1 flex flex-row gap-4 min-h-0 overflow-hidden">
-        <div className="flex-1 relative min-h-0">
+        <div className="flex-1 min-w-0 relative min-h-0">
           {currentView === "Month" && renderMonthView()}
           {currentView === "Week" && renderWeekView()}
           {currentView === "Day" && renderDayView()}
@@ -732,13 +731,13 @@ const CalendarPage: React.FC = () => {
           </div>
           <div className="flex-1 overflow-y-auto no-scrollbar p-3 space-y-3">
              <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest px-1">
-              {sameDay(selectedDate, new Date()) ? "Today" : format(selectedDate, 'MMM d')}
+              {sameDay(currentDate, new Date()) ? "Today" : format(currentDate, 'MMM d')}
             </div>
             {agendaAppts.length === 0 ? (
                <div className="flex flex-col items-center justify-center py-10 text-center px-4 bg-muted/5 rounded-xl border border-dashed border-border">
                   <Clock className="w-8 h-8 text-muted-foreground mb-2 opacity-20" />
                   <p className="text-[10px] text-muted-foreground">No events scheduled</p>
-                  <button onClick={() => openSchedule(selectedDate)} className="mt-3 text-[10px] font-bold text-primary hover:underline uppercase tracking-tight">Schedule One</button>
+                  <button onClick={() => openSchedule(currentDate)} className="mt-3 text-[10px] font-bold text-primary hover:underline uppercase tracking-tight">Schedule One</button>
                </div>
             ) : (
               agendaAppts.map(appt => (

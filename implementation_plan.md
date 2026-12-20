@@ -1,3 +1,41 @@
+# TEST · Invitation manager access in draft #564 · December 19, 2026 Pacific
+
+Chris approved the test-only follow-up on the existing audit branch. Codex owns `fix/production-audit-20261219` at `ed5c43d6` on `cc07a9ae`. The earlier scoped exception and production holds remain in place. Only draft #564 is open. All seven other workflows passed. The same invitation case failed on the base and was reproduced locally at this head. Primary domains still serve `cc07a9ae`. The secondary remains held at `d47ecc8e`. No production work is required for this test.
+
+1. Record the scope in `implementation_plan.md`. In `src/components/settings/user-management/__tests__/userManagementScope.test.tsx`, give the synthetic Admin an active profile, matching organization and user claims, a synthetic session ID and a revision. Exercise the real permission predicate. Preserve the original manager list and organization checks. Add a negative case that removes only the session. Neither case sends an invitation.
+2. Run the focused file and hierarchy workflow frontend tests, changed-file lint, root TypeScript, app diagnostics comparison and whitespace checks. Update `WORK_LOG.md` newest first. Recheck the branch and release isolation before a fast-forward update of the draft. Verify all hosted results on that exact tree.
+3. Preserve all runtime files, the shared marketing header, Live calls monitoring, authentication, migrations, functions, credentials, deployment settings and domains. Do not merge, change draft status, release or contact anyone. Return to the original release review after CI.
+
+---
+
+# AgentFlow audit remediation · December 19, 2026 Pacific
+
+**Owner** Codex for Chris Garness · **Base** cc07a9aea8d315c5388de395d62e6f9e322f47df · **Branch** fix/production-audit-20261219
+
+Chris deferred Live calls monitoring. Leave get-active-calls, CallMonitoring and their release state untouched. One corrective package for the December 19 production audit. Keep the feature freeze and secondary hosting hold. Treat the prior Safari, live callback and automatic setup checks as pending, without generating provider traffic. Review remaining launch findings in order after this package is verified or explicitly paused.
+
+## Release check
+
+The current primary aliases resolve to dpl_8Qta8kYpaZR2Vo2oxmTzhbVh5sk5 at main. Secondary stays at d47ecc8e. PR #563 merged and its seven workflows passed. No open PRs. Answered call migration is recorded as 20261216012548. Supabase lists 86 active handlers. Its historical default branch migration failure remains open. Chris explicitly approved §8 scope and a §8.1 exception for this repair package, isolated tests and a draft PR only if isolation is verified. Older releases remain open for Codex to revisit after this package against the then-current baseline.
+
+## Scope and files
+
+1. Reconcile the already deployed voicemail callback reader and ClearPath alert code to matching historical Git blobs. Compare current live files and dependencies before selecting them. Paths under supabase/functions/twilio-recording-status/{index,idempotency}.ts and supabase/functions/clearpath-lead-alert/{index,handler,message,handler.test,message.test}.ts. Restore and adapt focused callback tests under src/lib/__tests__/{voicemailCallbackContract,voicemailOwnershipRecovery,voicemailRecordingPipeline}.test.ts. Do not change live functions, shared runtime modules, consent rules, voice transport or the dialer. Keep differences requiring behavior or release decisions in the handoff.
+2. In src/pages/CampaignDetail.tsx restrict bulk selection, confirmation and mutations to currently visible campaign memberships. Clear stale selection on scope and filter changes. Report actual results including failure and zero rows. The live membership foreign key has ON DELETE CASCADE. Verify the live foreign key first, then use one scoped Draft campaign deletion with the existing membership cascade. No change to permissions, telemetry, dialer or lead records. Test in src/pages/__tests__/campaignDetailLeadFilterEmpty.test.tsx and an adjacent campaign regression file if needed.
+3. In src/pages/CalendarPage.tsx restore complete calendar weeks, noon and afternoon labels, selected-date navigation and accessible previous/next controls. Keep stored times and appointment writes unchanged. Cover the actual routed view in src/pages/__tests__/calendarPage*.test.tsx.
+4. In src/pages/ContactPage.tsx and src/pages/PricingPage.tsx remove the unconnected public sales submission and misleading success promise. Until an intake destination is verified, clearly state invitation-only availability. Do not invent a sales inbox or change prices. Add src/pages/__tests__/contactPage.test.tsx. If a confirmed destination is supplied, make a clearly labeled email link with no false delivery receipt.
+5. Update implementation_plan.md and WORK_LOG.md. Verify targeted tests before/after, relevant regression suites, isolated Chromium checks on mobile and desktop in both themes, scoped lint, npx tsc --noEmit, app diagnostics against the base, Vite build and git diff --check. No mock data on production paths. Retain all unrelated changes.
+
+## Same-package CI follow-up
+
+The comparison for draft #564 at 4b4025ba failed on the recovered ClearPath control-character literal. Keep the approved alert message and test paths. Express the same ASCII control and whitespace rule without embedding control characters, compare every Unicode code point with the recovered implementation, and lint every changed TypeScript file. Update WORK_LOG.md. Leave the live handler untouched. The separate inherited invitation fixture failure requires an extension to the approved file list.
+
+## Scope controls and return
+
+Keep one active implementation. Recheck main, PRs, release controls, Vercel aliases and Supabase state before publishing. Use a draft PR after verifying isolation, never push to main. A merge, any website promotion, Supabase change, test call, SMS, email or production data action needs its own explicit authorization. No redeployment to clear a mismatch. Return to the outstanding backend, database, recovery and platform acceptance checks after this package. Reassess the deferred monitoring issue only when Chris resumes it.
+
+---
+
 # BUGFIX · Answered calls and Quick Call contact access · December 15, 2026 Pacific
 
 Chris approved both contact access fixes. Codex owns fix/answered-contact-quick-call from facf639147bfebae64dd8c54ad2417935ed204f5. No other feature work. The feature freeze, the separate secondary hosting hold and approval gates remain in force.

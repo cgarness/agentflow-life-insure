@@ -34,7 +34,7 @@ const h = vi.hoisted(() => ({
   rows: [] as Profile[],
   recorded: [] as Recorded[],
   failWhen: null as null | ((q: Recorded) => boolean),
-  auth: { profile: null as Record<string, unknown> | null },
+  auth: { profile: null as Profile | null, session: null as { access_token: string } | null },
   toasts: [] as { title?: string; description?: string }[],
 }));
 
@@ -79,6 +79,10 @@ vi.mock("@/contexts/AuthContext", () => ({
     user: h.auth.profile ? { id: h.auth.profile.id } : null,
     profile: h.auth.profile,
     realProfile: h.auth.profile,
+    session: h.auth.session,
+    automationSessionRevision: 1,
+    isRealProfilePending: false,
+    isImpersonating: false,
     startImpersonation: vi.fn(),
   }),
 }));
@@ -156,6 +160,7 @@ beforeEach(() => {
   h.failWhen = null;
   h.toasts = [];
   h.auth.profile = null;
+  h.auth.session = null;
   getAllSpy = vi.spyOn(usersSupabaseApi, "getAll");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -245,9 +250,12 @@ describe("loadUserManagementMembers", () => {
   });
 });
 
-async function renderAs(id: string) {
+async function renderAs(id: string, { withSession = true } = {}) {
   const r = h.rows.find((x) => x.id === id)!;
-  h.auth.profile = { id: r.id, role: r.role, is_super_admin: r.is_super_admin, organization_id: r.organization_id, first_name: r.first_name, last_name: r.last_name };
+  h.auth.profile = r;
+  // Synthetic payload for the real invitationSessionScope check. No signed credentials.
+  const claims = { sub: r.id, org_id: r.organization_id, app_metadata: { organization_id: r.organization_id }, session_id: uid(100) };
+  h.auth.session = withSession ? { access_token: `fixture.${btoa(JSON.stringify(claims))}.test` } : null;
   render(<UserManagement />);
   await act(async () => {});
 }
@@ -285,6 +293,13 @@ describe("UserManagement table", () => {
     expect(within(rowOf("Abe")).getByRole("combobox")).not.toBeDisabled();
     expect(within(rowOf("Abe")).getByRole("button", { name: /Deactivate/ })).toBeInTheDocument();
     expect(within(rowOf("Ivy")).getByRole("button", { name: /Reactivate/ })).toBeInTheDocument();
+  });
+
+  it("hides invitations from an active Admin without a session", async () => {
+    await renderAs(ADMIN, { withSession: false });
+    await waitFor(() => expect(listedNames()).toHaveLength(8));
+    expect(screen.queryByRole("button", { name: /Invite New Agent/ })).toBeNull();
+    expect(h.recorded.some(q => q.inCol === "role")).toBe(false);
   });
 
   it("Invite managers come from the manager loader, independent of the table filters", async () => {
