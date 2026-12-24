@@ -7,6 +7,7 @@
 // Usage: deno run --allow-net=127.0.0.1 --allow-env --allow-read scripts/google_sheets_push_e2e.ts <postgrest-url> <jwt-secret>
 // =====================================================================================================
 import * as A from "../supabase/functions/google-sheets-api/actions.ts";
+import { handle as maintain } from "../supabase/functions/google-sheets-push-maintenance/index.ts";
 import { handle as receive, type ReceiverDeps } from "../supabase/functions/google-sheets-push/index.ts";
 import { sheetsDb } from "../supabase/functions/_shared/googleSheets/db.ts";
 import { pushDb } from "../supabase/functions/_shared/googleSheets/push/db.ts";
@@ -166,6 +167,60 @@ console.log("   push 6b: a mapping v2 tab on the same watch stores lossless type
   ok(v2.length === 1 && v2[0].assigned_agent_id === USER && v2[0].custom_fields?.["Amt Requested"] === "1234.50"
     && v2[0].custom_fields?.["ZIP Code"] === "02134" && Object.keys(v2[0].custom_fields).length === 2,
     `typed values via push: ${JSON.stringify(v2)}`);
+
+  console.log("   push 6c: maintenance recovers a mixed v1/v2 notification after the receiver stops");
+  tabs.set(1, [...tabs.get(1)!, ["Ace", "RecoverV1", "5552221000"]]);
+  tabs.set(3, [...tabs.get(3)!, ["Kay", "RecoverV2", "5552221001", "$2,345.60", "00123", "ignore me"]]);
+  const v2Id = String(saved.source_id);
+  const lease = crypto.randomUUID(), sourceLease = crypto.randomUUID();
+  let targetId = "";
+  const process = receiverDeps.process;
+  receiverDeps.process = async (target) => {
+    const job = await pdb.claim(lease, target, 1, "receiver");
+    ok(job?.sources.includes(t1) && job.sources.includes(v2Id), "one job covers both mapping versions");
+    ok(await pdb.claimSource(target, lease, v2Id, sourceLease), "receiver holds the v2 source");
+    targetId = target; // Stop here, before ingest or completion. The notification is already durable.
+  };
+  try {
+    ok(await notify() === 200 && targetId, "notification accepted before interruption");
+  } finally {
+    receiverDeps.process = process;
+  }
+  ok(!(await leads("RecoverV1")).length && !(await leads("RecoverV2")).length, "no premature imports");
+  // Shorten the three-minute source lease in this local fixture. The one-second job lease expires normally.
+  const expired = await svc.patch("google_sheets_sources", `id=eq.${v2Id}&lease_owner=eq.${sourceLease}`,
+    { lease_expires_at: new Date(Date.now() - 2_000).toISOString() });
+  ok(!expired.error, "expired the interrupted source lease");
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  const recover = async () => {
+    const response = await maintain(new Request("http://127.0.0.1/maintenance", {
+      method: "POST", headers: { Authorization: `Bearer ${PCFG.maintenanceToken}` },
+    }), { db: sdb, push: pdb, cfg: CFG, pcfg: PCFG, fetchFn });
+    const result = await response.json();
+    ok(response.ok && result.ok && result.failed === 0, "maintenance responded successfully");
+    return result;
+  };
+  const recovered = await recover();
+  ok(recovered.targets === 1 && recovered.imported === 2, "maintenance itself imported both rows");
+  const one = await leads("RecoverV1"), two = await leads("RecoverV2");
+  ok([one, two].every((rows) => rows.length === 1 && rows[0].assigned_agent_id === USER && rows[0].user_id === USER),
+    "one lead per version owned by the connection owner");
+  const fields = (await q("leads", `id=eq.${two[0].id}&select=custom_fields`))[0].custom_fields;
+  ok(fields?.["Amt Requested"] === "2345.60" && fields?.["ZIP Code"] === "00123" && Object.keys(fields).length === 2,
+    "recovery keeps typed values and skips ignored columns");
+  const sources = await q("google_sheets_sources", `id=in.(${t1},${v2Id})&select=health,review_reason,lease_owner`);
+  ok(sources.length === 2 && sources.every((s: { health: string; review_reason: string | null; lease_owner: string | null }) =>
+    s.health === "ok" && !s.review_reason && !s.lease_owner), "both sources healthy and released");
+  const late = await pdb.complete(targetId, lease, { outcome: "done", reason: "", sources_run: 0, imported: 0,
+    flagged: 0, skipped: 0, already: 0, errors: 0, google_requests: 0, first_commit_at: null });
+  ok(late.status === "not_owner", "old receiver cannot finish a recovered job");
+  ok(await pdb.kick(USER, ORG, t1, "resume"), "enqueue the same spreadsheet again");
+  const replay = await recover();
+  ok(replay.targets === 1 && replay.imported === 0 && await notify() === 200, "retry and redelivery");
+  const again1 = await leads("RecoverV1"), again2 = await leads("RecoverV2");
+  ok(again1.length === 1 && again1[0].id === one[0].id && again2.length === 1 && again2[0].id === two[0].id,
+    "retries preserve the original lead IDs without duplicates");
+
   await A.setState(c, { source_id: saved.source_id }, "remove");   // later scenarios own the watch lifecycle; the lead stays
   await settle();
   ok((await q("leads", `organization_id=eq.${ORG}&last_name=eq.PushV2&select=id`)).length === 1, "removing the tab keeps its lead");

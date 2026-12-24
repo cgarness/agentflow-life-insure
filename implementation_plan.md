@@ -1,3 +1,14 @@
+# Google Sheets recovery · V1 item 01 · December 23, 2026 Pacific
+
+Chris approved one production replacement of `google-sheets-push-maintenance` from `93fcf66716816e65cb3265d9fb8edb7e9b16f47f` and a separate four-file draft PR. Codex owns `test/sheets-recovery-20261223`. [Tracker item 01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) stays active through verification. The feature freeze and the secondary site hold remain in effect.
+
+1. Check main, active work, the serving aliases, all 17 hosted v5 files and the import queue. Verify the tested 18-file package against main and its shared modules against the live Sheets API. Replace only the maintenance worker, retaining the internal bearer check and `verify_jwt=false`. No migration, website release, live resync, mapping change or forced retry.
+2. Compare the provider readback with the upload, confirm the function identity, version, settings and the other workers. Check the scheduler, source health and outstanding jobs. Observe the next natural recovery separately. If a regression appears, stop and review containment with Chris before changing production. A v5 rollback would restore the v2 incompatibility.
+3. In `scripts/google_sheets_push_e2e.ts`, interrupt a local mixed v1/v2 notification, expire both leases, invoke the maintenance handler, then retry. Check both owners, amount, ZIP, ignored columns, health, stale completion and repeat delivery. Compare the old and new packages in isolation. Check linked receipts in the disposable database.
+4. Record the shared dependency rule in `AGENT_RULES.md`, this plan in `implementation_plan.md` and observed evidence in `WORK_LOG.md`. Run the push harness, root TypeScript and diff checks. Open a draft for review. No merge or further deployment is included.
+
+---
+
 # TEST · Invitation manager access in draft #564 · December 19, 2026 Pacific
 
 Chris approved the test-only follow-up on the existing audit branch. Codex owns `fix/production-audit-20261219` at `ed5c43d6` on `cc07a9ae`. The earlier scoped exception and production holds remain in place. Only draft #564 is open. All seven other workflows passed. The same invitation case failed on the base and was reproduced locally at this head. Primary domains still serve `cc07a9ae`. The secondary remains held at `d47ecc8e`. No production work is required for this test.
