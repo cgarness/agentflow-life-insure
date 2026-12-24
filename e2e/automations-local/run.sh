@@ -148,8 +148,10 @@ if [[ $mode == sms-eligibility ]]; then
   sender_runtime_inverse=supabase/migrations/rollback/20261206033243_workflow_sms_sender.rollback.sql
   sender_authoring=supabase/migrations/20261206033345_workflow_sms_sender_authoring.sql
   sender_authoring_inverse=supabase/migrations/rollback/20261206033345_workflow_sms_sender_authoring.rollback.sql
+  sms_scope=supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql
+  sms_scope_test=supabase/tests/ordinary_sms_contact_scope.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
-      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" <<'PYHASH'
+      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" "$sms_scope" "$sms_scope_test" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
@@ -172,6 +174,9 @@ PYHASH
   "${sql[@]}" -f - < "$sender_runtime"
   "${sql[@]}" -f - < "$sender_authoring"
   "${sql[@]}" -f - < supabase/tests/workflow_sms_sender_authoring.sql
+  # Install the guard in one transaction, then roll back just the synthetic identities and messages.
+  "${sql[@]}" -1 -f - < "$sms_scope"
+  "${sql[@]}" -f - < "$sms_scope_test"
   "${sql[@]}" -c "notify pgrst,'reload schema'"
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
     --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \

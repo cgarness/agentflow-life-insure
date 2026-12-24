@@ -1,3 +1,15 @@
+# December 23, 2026 Pacific · SECURITY · V1 item 09 · Ordinary SMS reads
+
+Chris approved `#APPROVE_RLS_CHANGE` for the seven local files below and isolated synthetic testing before S1. This exception covers local ordering only. No GitHub publication, production policy change, migration-history repair, release or real provider traffic. Codex owns `fix/09-ordinary-sms-visibility` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. No open PR at preflight. Primary sites serve `93fcf667` and the secondary site remains held at `d47ecc8e`. The last merge was test and documentation only.
+
+1. Keep [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) the sole active work under Chris’s §8.1 exception. Sheets 01 is under passive verification. Recheck its baseline and linked receipts on the next natural recovery. Do not force a replay.
+2. In `supabase/tests/ordinary_sms_contact_scope.sql`, reproduce the same-agency denial failure with synthetic contacts and distinct authenticated sessions in two agencies. Require the intended owner, hierarchy and administrator reads. Verify transfer, stale claims, sign-out, legacy leads, converted contacts, invalid links, broader search permissions and unchanged automation visibility.
+3. In `supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql`, restrict ordinary message SELECT using active, same-agency, current ownership and invoker-visible contact rows. Preserve existing RLS, the automation rule and all write paths. Use no new privileged role or grant. The version was clear in main and the live migration inventory.
+4. Wire the new migration and regression into `e2e/automations-local/run.sh` and `.github/workflows/automation-sms-eligibility.yml`. Run the local database comparison, ownership and conversation regressions, root and app type checks, lint and diff checks. Record actual coverage and gaps in `WORK_LOG.md`, and update the local read contract in `AGENT_RULES.md`. This `implementation_plan.md` is the seventh file.
+5. Require independent review and the full isolated suite before release. Production still has 422 history entries and no baseline entry for `20260806000000`. Reconcile S1 under a fresh plan or obtain a separate release exception and exact remote approval. Never run the outdated 272-row procedure or restore agency-wide SMS reads as a production fallback. On regression stop, preserve the narrower access and review safe containment with Chris. Item 09 also requires the wider two-agency acceptance matrix.
+
+---
+
 # Google Sheets recovery · V1 item 01 · December 23, 2026 Pacific
 
 Chris approved one production replacement of `google-sheets-push-maintenance` from `93fcf66716816e65cb3265d9fb8edb7e9b16f47f` and a separate four-file draft PR. Codex owns `test/sheets-recovery-20261223`. [Tracker item 01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) stays active through verification. The feature freeze and the secondary site hold remain in effect.
