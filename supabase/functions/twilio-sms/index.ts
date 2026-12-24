@@ -4,7 +4,7 @@ import { describeSender } from "../_shared/sms/readiness.ts";
 import { dispatch } from "../_shared/sms/dispatch.ts";
 import type { FirstContactSender } from "../_shared/sms/dispatch.ts";
 import { policy, suppress } from "../_shared/sms/consent.ts";
-import { contactScope } from "../_shared/sms/scope.ts";
+import { manualTarget, requireManualSession, requireUnconverted, verifyManualContact } from "./manualScope.ts";
 import { manualSender } from "../_shared/sms/manual.ts";
 import { SmsError, UUID } from "../_shared/sms/wire.ts";
 import { registeredSender } from "../_shared/a2p/sending.ts";
@@ -114,19 +114,19 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     } = await supabaseAuth.auth.getUser(jwt);
 
     if (userError || !user) {
-      console.error(`${FN} Auth error:`, userError?.message);
+      console.error(`${FN} Auth error`);
       return jsonResponse({ success: false, error: "Unauthorized" }, 401);
     }
 
     const supabase = createClient(supabaseUrl, serviceKey);
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
-      .select("organization_id")
+      .select("organization_id,status")
       .eq("id", user.id)
       .maybeSingle();
 
     if (profileError || !profile?.organization_id) {
-      console.error(`${FN} Profile / organization:`, profileError?.message);
+      console.error(`${FN} Profile / organization lookup failed`);
       return jsonResponse({ success: false, error: "Organization not found for user" }, 400);
     }
 
@@ -135,35 +135,50 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     let bodyJson: Record<string, unknown>;
     try {
       bodyJson = await req.json();
+      if (!bodyJson || typeof bodyJson !== "object" || Array.isArray(bodyJson)) throw new TypeError();
     } catch {
       return jsonResponse({ success: false, error: "Invalid JSON body" }, 400);
     }
 
     const toRaw = typeof bodyJson.to === "string" ? bodyJson.to.trim() : "";
     const fromRaw = typeof bodyJson.from === "string" ? bodyJson.from.trim() : "";
-    const contactId =
-      typeof bodyJson.contact_id === "string" && bodyJson.contact_id.trim()
-        ? bodyJson.contact_id.trim()
-        : typeof bodyJson.lead_id === "string" && bodyJson.lead_id.trim()
-          ? bodyJson.lead_id.trim()
-          : undefined;
-    const contactTypeRaw =
-      typeof bodyJson.contact_type === "string" ? bodyJson.contact_type.trim().toLowerCase() : "";
-    const contactType =
-      contactTypeRaw === "lead" || contactTypeRaw === "client" || contactTypeRaw === "recruit"
-        ? contactTypeRaw
-        : undefined;
-
-    if (bodyJson.view_as === true) throw new SmsError("SEND_SCOPE", "View As is read-only.", 403);
     const caller = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
-    if (bodyJson.action === "preview") {
-      await contactScope(caller, organizationId, contactId, contactType, toRaw || undefined);
-      const result = await describeSender(supabase, { org: organizationId, actor: user.id, contactId: contactId!, contactType: contactType! });
+    // Before dispatch, a failure can still be a replay of an earlier send.
+    // Check only for this actor's prior intent and never disclose its receipt.
+    const refuse = async (error: unknown): Promise<never> => {
+      if (typeof bodyJson.request_id === "string" && UUID.test(bodyJson.request_id)) {
+        const prior = await supabase.from("sms_dispatches").select("state")
+          .eq("organization_id", organizationId).eq("actor_id", user.id)
+          .eq("request_key", `manual:${user.id}:${bodyJson.request_id}`).maybeSingle();
+        if (prior.error || prior.data) throw new SmsError("SEND_REVIEW", "Check the original send before trying again.");
+      }
+      throw error;
+    };
+    const resolveTarget = async () => {
+      requireManualSession(jwt, user.id, organizationId, profile.status);
+      const link = manualTarget(bodyJson, user.id, organizationId);
+      if (link) {
+        await verifyManualContact(caller, organizationId, link, toRaw || undefined);
+        await requireUnconverted(supabase, organizationId, link);
+      }
+      return link;
+    };
+    const target = await resolveTarget().catch(refuse);
+    if (bodyJson.action === "preview" && target) {
+      const result = await describeSender(supabase, {
+        org: organizationId, actor: user.id, contactId: target.id, contactType: target.type,
+      });
+      await verifyManualContact(caller, organizationId, target, toRaw || undefined);
       return jsonResponse(result, 200); // Early return even when a message body was supplied.
     }
     // The message is nested only in this versioned intent. An older endpoint sees a missing
     // body and refuses it even if the agency has rolled back its texting configuration.
-    const first = firstContactText(bodyJson);
+    let first: ReturnType<typeof firstContactText>;
+    try {
+      first = firstContactText(bodyJson);
+    } catch (error) {
+      return await refuse(error);
+    }
     const bodyText = first?.body ?? (typeof bodyJson.body === "string" ? bodyJson.body : "");
     const guard = await affinityGuard(supabase, organizationId);
     if (!toRaw || !bodyText.trim()) {
@@ -175,25 +190,31 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
 
     const to = toE164Plus(toRaw);
     const textingPolicy = await policy(supabase, organizationId);
-    if (!first && isGuarded(guard.sms) && !textingPolicy?.enforced) throw new SmsError("SMS_POLICY", "Texting settings need review.", 503);
+    if (!first && isGuarded(guard.sms) && !textingPolicy?.enforced) {
+      return await refuse(new SmsError("SMS_POLICY", "Texting settings need review.", 503));
+    }
     if (first || textingPolicy?.enforced) {
-      if (bodyJson.view_as === true || bodyJson.actor_id !== user.id || bodyJson.organization_id !== organizationId || typeof bodyJson.request_id !== "string" || !UUID.test(bodyJson.request_id)) throw new SmsError("SEND_SCOPE", "Reload your own account before sending.", 403);
-      await contactScope(caller, organizationId, contactId, contactType, to);
+      if (!target || bodyJson.actor_id !== user.id || bodyJson.organization_id !== organizationId ||
+        typeof bodyJson.request_id !== "string" || !UUID.test(bodyJson.request_id)) {
+        return await refuse(new SmsError("SEND_SCOPE", "Reload your own account before sending.", 403));
+      }
+      const { id: contactId, type: contactType } = target;
       const expectedSenderId = typeof bodyJson.expected_sender_id === "string" && UUID.test(bodyJson.expected_sender_id) ? bodyJson.expected_sender_id : undefined;
       const overrideSenderId = typeof bodyJson.override_sender_id === "string" && UUID.test(bodyJson.override_sender_id) ? bodyJson.override_sender_id : undefined;
       let from = fromRaw;
       if (!first && textingPolicy) {
         const described = isGuarded(guard.sms) ? await describeSender(supabase, {
-          org: organizationId, actor: user.id, contactId: contactId!, contactType: contactType!, overrideId: overrideSenderId,
-        }) : null;
-        from = described?.sms?.number ?? await manualSender(supabase, textingPolicy, fromRaw);
+          org: organizationId, actor: user.id, contactId, contactType, overrideId: overrideSenderId,
+        }).catch(refuse) : null;
+        from = described?.sms?.number ?? await manualSender(supabase, textingPolicy, fromRaw).catch(refuse);
       }
       // This authenticated endpoint sends human-composed messages. Browser purpose
       // flags cannot grant consent or select an automated/confirmation send path.
-      const result = await dispatch(supabase, { org: organizationId, key: `manual:${user.id}:${bodyJson.request_id}`, to, from, body: bodyText, verifyRecipient: async () => { await contactScope(caller, organizationId, contactId, contactType, to); },
+      const result = await dispatch(supabase, { org: organizationId, key: `manual:${user.id}:${bodyJson.request_id}`, to, from, body: bodyText,
+        verifyRecipient: () => verifyManualContact(caller, organizationId, target, to),
         manual: true, expectedSenderId, overrideSenderId, firstContact: first && { senderId: first.senderId, generation: first.generation },
         purpose: "manual", actor: user.id, contactId, contactType });
-      if (!result) throw new SmsError("SMS_POLICY", "Texting settings changed. Please retry.", 503);
+      if (!result) return await refuse(new SmsError("SMS_POLICY", "Texting settings changed. Please retry.", 503));
       return jsonResponse({ ...result }, 200);
     }
     if (!fromRaw) {
@@ -252,15 +273,15 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     params.set("Body", bodyText);
     if (registered) params.set("MessagingServiceSid", registered.messagingServiceSid);
 
-    if (contactId || contactType) {
-      const contact = await contactScope(caller, organizationId, contactId, contactType ?? "lead");
-      if (!samePhone(contact.phone ?? "", to)) throw new SmsError("CONTACT_CHANGED", "Contact phone changed. Reload before sending.", 403);
-    }
     const permission = await supabase.rpc("authorize_manual_sms_destination", {
       p_org: organizationId, p_actor: user.id, p_phone: to,
     });
     if (permission.error) throw new SmsError("SMS_STATE", "Could not verify contact preferences.", 503);
     if (permission.data !== true) throw new SmsError("SMS_SUPPRESSED", "Texting is unavailable for this recipient.", 403);
+    if (target) {
+      await requireUnconverted(supabase, organizationId, target);
+      await verifyManualContact(caller, organizationId, target, to);
+    }
     const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
     const twilioRes = await fetch(twilioUrl, {
       method: "POST",
@@ -269,6 +290,8 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
       },
       body: params.toString(),
+    }).catch(() => {
+      throw new SmsError("SEND_UNCERTAIN", "The text could not be confirmed. Do not resend.", 503);
     });
 
     const twilioPayload: TwilioErrorBody & { sid?: string; status?: string; date_created?: string } = await twilioRes
@@ -276,16 +299,20 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
       .catch(() => ({}));
 
     if (!twilioRes.ok) {
-      if (Number(twilioPayload.code) === 21610) {
+      if (Number(twilioPayload?.code) === 21610) {
         await suppress(supabase, organizationId, to, "provider_block", `twilio:21610:${to}`);
       }
-      const msg = formatTwilioFailure(twilioPayload);
-      console.error(`${FN} Twilio error ${twilioRes.status}:`, JSON.stringify(twilioPayload));
-      return jsonResponse({ success: false, error: msg }, 400);
+      const msg = formatTwilioFailure(twilioPayload ?? {});
+      console.error(`${FN} Twilio error ${twilioRes.status}`);
+      return jsonResponse({ success: false, code: "PROVIDER_REJECTED", error: msg }, 400);
     }
 
-    const providerMessageId = typeof twilioPayload.sid === "string" ? twilioPayload.sid : "";
-    const twilioStatus = typeof twilioPayload.status === "string" ? twilioPayload.status : "queued";
+    const providerMessageId = twilioPayload?.sid;
+    const twilioStatus = twilioPayload?.status;
+    if (typeof providerMessageId !== "string" || !/^SM[0-9a-f]{32}$/i.test(providerMessageId) ||
+      typeof twilioStatus !== "string" || !twilioStatus.trim()) {
+      throw new SmsError("SEND_UNCERTAIN", "The text could not be confirmed. Do not resend.", 503);
+    }
     const sentAt = new Date().toISOString();
 
     const messageRow: Record<string, unknown> = {
@@ -294,51 +321,47 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
       from_number: from,
       to_number: to,
       status: twilioStatus,
-      provider_message_id: providerMessageId || null,
+      provider_message_id: providerMessageId,
       organization_id: organizationId,
       created_by: user.id,
       sent_at: sentAt,
     };
-    if (contactId) {
-      messageRow.lead_id = contactId;
+    if (target) {
+      messageRow.contact_id = target.id;
+      messageRow.contact_type = target.type;
+      if (target.type === "lead") messageRow.lead_id = target.id;
     }
 
-    const { data: inserted, error: insertError } = await supabase
-      .from("messages")
-      .insert(messageRow)
-      .select("id")
-      .maybeSingle();
-
-    if (insertError || !inserted?.id) {
-      console.error(`${FN} messages insert:`, insertError?.message);
-      return jsonResponse(
-        {
-          success: false,
-          error: insertError?.message || "Failed to save message record.",
-        },
-        500,
-      );
+    let messageId: string;
+    try {
+      const { data, error } = await supabase.from("messages").insert(messageRow).select("id").maybeSingle();
+      if (error || typeof data?.id !== "string" || !UUID.test(data.id)) throw new Error();
+      messageId = data.id;
+    } catch {
+      throw new SmsError("SEND_ACCEPTED_REVIEW", "Provider accepted the text. History needs review. Do not resend.", 503);
     }
 
-    if (contactId && contactType) {
-      const truncated = bodyText.length > 50 ? `${bodyText.slice(0, 50)}…` : bodyText;
-      const { error: actError } = await supabase.from("contact_activities").insert({
-        activity_type: "sms",
-        description: `Sent SMS: ${truncated}`,
-        contact_id: contactId,
-        contact_type: contactType,
-        organization_id: organizationId,
-        agent_id: user.id,
-      });
-      if (actError) {
-        console.error(`${FN} contact_activities insert:`, actError.message);
+    if (target) {
+      try {
+        const { error } = await supabase.from("contact_activities").insert({
+          activity_type: "sms",
+          description: "Sent SMS",
+          contact_id: target.id,
+          contact_type: target.type,
+          organization_id: organizationId,
+          agent_id: user.id,
+        });
+        if (error) throw new Error();
+      } catch {
+        // Secondary activity cannot downgrade an accepted, persisted receipt.
+        console.warn(`${FN} Could not save SMS activity`);
       }
     }
 
     return jsonResponse(
       {
         success: true,
-        message_id: inserted.id,
+        message_id: messageId,
         provider_message_id: providerMessageId,
         status: twilioStatus,
       },
@@ -346,11 +369,11 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     );
   } catch (err) {
     if (err instanceof SmsError || err instanceof A2pError) return jsonResponse({ success: false, code: err.code, error: err.message }, err.status);
-    console.error(`${FN} Unhandled:`, err);
+    console.error(`${FN} Unhandled SMS error`);
     return jsonResponse(
       {
         success: false,
-        error: err instanceof Error ? err.message : "Internal server error",
+        error: "Internal server error",
       },
       500,
     );

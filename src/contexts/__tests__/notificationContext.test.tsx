@@ -21,7 +21,7 @@ function makeBuilder(table: string) {
       op.calls.push({ m, args });
       return builder;
     };
-  for (const m of ["select", "eq", "is", "or", "order", "range", "limit", "update", "delete", "upsert", "insert", "maybeSingle"]) {
+  for (const m of ["select", "eq", "neq", "in", "abortSignal", "is", "or", "order", "range", "limit", "update", "delete", "upsert", "insert", "maybeSingle"]) {
     builder[m] = chain(m);
   }
   builder.then = (resolve: (v: unknown) => void) => {
@@ -74,20 +74,24 @@ const effectiveProfileRef: { current: { push_notifications_enabled: boolean | nu
 // a fresh object identity per render would loop the [user]-dependent effects. The ref lets
 // logout/user-change scenarios swap it between renders.
 const userRef: { current: { id: string } | null } = { current: { id: "u1" } };
+let organizationId = "org1";
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
     user: userRef.current,
     // Production contract: `profile` is the effective (possibly viewed) profile; `realProfile`
     // is always the operator's own row. Outside "View As" they are the same object.
-    profile: effectiveProfileRef.current ?? profileRef.current,
-    realProfile: profileRef.current,
+    profile: { id: effectiveProfileRef.current ? "viewed" : userRef.current?.id, organization_id: organizationId },
+    isImpersonating: !!effectiveProfileRef.current,
+    realProfile: profileRef.current && {
+      ...profileRef.current, id: userRef.current?.id, status: "Active", organization_id: organizationId,
+    },
   }),
 }));
 
 const toastError = vi.fn();
 vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastError(...a) } }));
 
-import { NotificationProvider, useNotifications } from "../NotificationContext";
+import { NotificationProvider, useNotifications, NOTIFICATION_NAVIGATE_EVENT } from "../NotificationContext";
 import type { DbNotification } from "../NotificationContext";
 
 const row = (over: Partial<DbNotification>): DbNotification =>
@@ -156,8 +160,10 @@ const defaultDispatcher = (op: Op): OpResult => {
   return {};
 };
 
+let latest: ReturnType<typeof useNotifications>;
 const Probe: React.FC = () => {
   const ctx = useNotifications();
+  latest = ctx;
   return (
     <div>
       <div data-testid="unread">{ctx.unreadCount}</div>
@@ -223,6 +229,7 @@ beforeEach(() => {
   profileRef.current = { push_notifications_enabled: true };
   effectiveProfileRef.current = null;
   userRef.current = { id: "u1" };
+  organizationId = "org1";
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
 });
 
@@ -398,6 +405,166 @@ describe("browser push honesty", () => {
     act(() => {
       insertHandler().cb({ new: row({ id: "p3" }) });
     });
+    expect(NotificationMock.instances).toHaveLength(0);
+  });
+});
+
+describe("SMS notification privacy", () => {
+  const contactId = "10000000-0000-4000-8000-000000000001";
+  const sms = (over: Partial<DbNotification> = {}) => row({
+    id: "sms1", type: "inbound_sms", title: "Private Name", body: "Private text +15550123456",
+    metadata: { contact_id: contactId, contact_type: "lead", preview: "Private text" },
+    action_url: "/contacts?contact=wrong", action_label: "Private label", ...over,
+  });
+  const currentRead = (op: Op) => op.table === "notifications" && opHas(op, "maybeSingle");
+  const start = async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const view = renderProbe();
+    await waitFor(() => expect(latest.isLoading).toBe(false));
+    return view;
+  };
+  const insert = async (n: DbNotification) => {
+    await act(async () => { insertHandler().cb({ new: n }); });
+  };
+
+  it("redacts legacy pages and older rows, rejects malformed and foreign links and keeps other alerts", async () => {
+    pageRows = [sms(), row({ id: "mail", type: "inbound_email", body: "Inbox" }),
+      sms({ id: "other", organization_id: "org2" }), sms({ id: "peer", user_id: "u2" }),
+      sms({ id: "absent", metadata: null }), sms({ id: "bad-id", metadata: { contact_type: "lead", contact_id: "x" } }),
+      sms({ id: "bad-type", metadata: { contact_type: "other", contact_id: contactId } })];
+    await start();
+    expect(latest.notifications.map(n => n.id)).toEqual(["sms1", "mail"]);
+    pageRows = [sms({ id: "older", created_at: "2026-08-10T00:00:00Z" })];
+    await act(() => latest.loadMore());
+    expect(latest.notifications.at(-1)?.id).toBe("older");
+    expect(JSON.stringify(latest.notifications)).not.toMatch(/Private|15550123456|wrong/);
+    expect(latest.notifications[1].body).toBe("Inbox");
+  });
+
+  it.each(["lead", "client", "recruit"])("rechecks a %s before showing or opening an alert and ignores legacy URLs", async contact_type => {
+    const n = sms({ metadata: { contact_type, contact_id: contactId } });
+    dispatcher = op => currentRead(op) ? { data: n } : defaultDispatcher(op);
+    await start();
+    await act(async () => { insertHandler().cb({ new: n }); insertHandler().cb({ new: n }); });
+    expect(NotificationMock.instances).toHaveLength(1);
+    const alert = NotificationMock.instances[0];
+    expect(alert.title).toBe("New Text Message");
+    expect(JSON.stringify([alert, latest.notifications])).not.toMatch(/Private|15550123456|wrong/);
+    expect(latest.unreadCount).toBe(1);
+    const reads = () => issuedOps.filter(currentRead);
+    expect(reads()).toHaveLength(1);
+    for (const [key, value] of [["id", n.id], ["user_id", "u1"], ["organization_id", "org1"], ["type", "inbound_sms"]]) {
+      expect(opHas(reads()[0], "eq", key, value)).toBe(true);
+    }
+    expect(opHas(reads()[0], "is", "dismissed_at", null)).toBe(true);
+    const open = vi.fn();
+    await act(() => latest.openSms(latest.notifications[0], open));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ action_url: "/" + contact_type + "s/" + contactId }));
+    const navigate = vi.fn();
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    window.addEventListener(NOTIFICATION_NAVIGATE_EVENT, navigate);
+    try {
+      await act(async () => { alert.onclick!(); });
+      expect(navigate.mock.calls[0][0].detail.path).toBe("/" + contact_type + "s/" + contactId);
+      expect(reads()).toHaveLength(3);
+    } finally { window.removeEventListener(NOTIFICATION_NAVIGATE_EVENT, navigate); }
+  });
+
+  it("drops failed, missing, or re-linked Realtime alerts before browser, badge and drawer", async () => {
+    await start();
+    for (const response of [{ error: { message: "offline" } }, { data: null },
+      { data: sms({ metadata: { contact_type: "client", contact_id: contactId } }) }]) {
+      dispatcher = op => currentRead(op) ? response : defaultDispatcher(op);
+      await insert(sms());
+      expect(latest.notifications).toEqual([]);
+      expect(latest.unreadCount).toBe(0);
+      expect(NotificationMock.instances).toHaveLength(0);
+    }
+  });
+
+  it("checks the mounted drawer rows together and evicts transferred alerts without a Realtime event", async () => {
+    pageRows = [sms(), sms({ id: "sms2" }), row({ id: "other" })];
+    unreadCount = 3;
+    dispatcher = op => opHas(op, "in", "id") ? { data: pageRows.slice(0, 2) } : defaultDispatcher(op);
+    await start();
+    const [second, first] = latest.notifications;
+    const allow = vi.fn();
+    vi.useFakeTimers();
+    try {
+      const stopFirst = latest.watchSms(first, allow);
+      const stopSecond = latest.watchSms(second, allow);
+      expect(allow).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(allow).toHaveBeenCalledTimes(2);
+      expect(issuedOps.filter(op => opHas(op, "in", "id"))).toHaveLength(1);
+      pageRows = [first];
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(latest.notifications.map(n => n.id)).toEqual(["sms1", "other"]);
+      expect(latest.unreadCount).toBe(2);
+      stopFirst();
+      stopSecond();
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(issuedOps.filter(op => opHas(op, "in", "id"))).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("suppresses both drawer and browser navigation after transfer, even from an already delivered push", async () => {
+    let allowed = true;
+    dispatcher = op => currentRead(op) ? { data: allowed ? sms() : null } : defaultDispatcher(op);
+    await start();
+    await insert(sms());
+    const alert = NotificationMock.instances[0];
+    const open = vi.fn();
+    const navigate = vi.fn();
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    window.addEventListener(NOTIFICATION_NAVIGATE_EVENT, navigate);
+    try {
+      allowed = false;
+      await act(() => latest.openSms(latest.notifications[0], open));
+      await act(async () => { alert.onclick!(); });
+      expect(open).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(latest.notifications).toEqual([]);
+      expect(latest.unreadCount).toBe(0);
+      expect(toastError).toHaveBeenCalled();
+    } finally { window.removeEventListener(NOTIFICATION_NAVIGATE_EVENT, navigate); }
+  });
+
+  it("respects operator opt-out and never shows SMS in View As or accepts callbacks from a previous viewer", async () => {
+    profileRef.current = { push_notifications_enabled: false };
+    dispatcher = op => currentRead(op) ? { data: sms() } : defaultDispatcher(op);
+    const view = await start();
+    await insert(sms());
+    expect(latest.notifications).toHaveLength(1);
+    expect(NotificationMock.instances).toHaveLength(0);
+    const old = latest;
+    effectiveProfileRef.current = { push_notifications_enabled: true };
+    profileRef.current = { push_notifications_enabled: true };
+    pageRows = [sms()];
+    await act(async () => { view.rerender(<NotificationProvider><Probe /></NotificationProvider>); });
+    const open = vi.fn();
+    await act(() => old.openSms(old.notifications[0], open));
+    await insert(sms({ id: "late" }));
+    await act(async () => { realtimeHandlers.filter(h => h.event === "INSERT").pop()!.cb({ new: sms() }); });
+    await act(() => latest.markAllRead());
+    expect(issuedOps.filter(isUpdateOp)).toHaveLength(0);
+    expect(open).not.toHaveBeenCalled();
+    expect(latest.notifications).toEqual([]);
+    expect(NotificationMock.instances).toHaveLength(0);
+    expect(opHas(issuedOps.filter(isPageOp).pop()!, "neq", "type", "inbound_sms")).toBe(true);
+  });
+
+  it.each(["organization", "recipient", "logout"])("discards a late SMS result after %s changes", async change => {
+    let finish!: (v: OpResult) => void;
+    dispatcher = op => currentRead(op) ? new Promise<OpResult>(resolve => { finish = resolve; }) : defaultDispatcher(op);
+    const view = await start();
+    await insert(sms());
+    expect(latest.notifications).toEqual([]);
+    if (change === "organization") organizationId = "org2";
+    else userRef.current = change === "logout" ? null : { id: "u2" };
+    await act(async () => { view.rerender(<NotificationProvider><Probe /></NotificationProvider>); });
+    await act(async () => { finish({ data: sms() }); });
+    expect(latest.notifications).toEqual([]);
     expect(NotificationMock.instances).toHaveLength(0);
   });
 });

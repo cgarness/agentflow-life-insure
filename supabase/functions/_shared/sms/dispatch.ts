@@ -50,6 +50,27 @@ function isAutomationBasis(value: unknown): value is AutomationBasis {
   return value === "website" || value === "agency_attested" || value === "agency_written";
 }
 
+function reviewManual() {
+  return new SmsError("SEND_REVIEW", "Check whether this send already has an attempt. Do not resend.");
+}
+function acceptedReview() {
+  return new SmsError("SEND_ACCEPTED_REVIEW", "Provider accepted the message. Saving its history needs review. Do not resend.", 503);
+}
+function validSid(sid: unknown): sid is string {
+  return typeof sid === "string" && /^SM[0-9a-f]{32}$/i.test(sid);
+}
+function validStatus(status: unknown): status is string {
+  return typeof status === "string" && !!status.trim();
+}
+async function checkConversion(db: Db, input: Dispatch) {
+  if (input.contactType !== "lead" || !input.contactId) return;
+  const converted = checked(await db.from("clients").select("id")
+    .eq("organization_id", input.org).eq("lead_id", input.contactId).limit(1).maybeSingle());
+  if (converted) {
+    throw new SmsError("CONTACT_CONVERTED", "Open the converted client and review the message before sending.");
+  }
+}
+
 /** Returns null ONLY for agencies not enrolled in the independent SMS policy. */
 export async function dispatch(
   db: Db,
@@ -78,7 +99,7 @@ export async function dispatch(
     manual && (
       !UUID.test(input.actor ?? "") || !UUID.test(input.contactId ?? "") ||
       !["lead", "client", "recruit"].includes(input.contactType ?? "") ||
-      input.confirmation || typeof input.verifyRecipient !== "function" ||
+      input.confirmation || input.authorizeHandoff || typeof input.verifyRecipient !== "function" ||
       !input.key.startsWith(`manual:${input.actor}:`) ||
       !UUID.test(input.key.slice(`manual:${input.actor}:`.length))
     )
@@ -132,27 +153,60 @@ export async function dispatch(
     const args = { p_org: input.org, p_key: input.key, p_phone: to, p_from: from, p_body: input.body, p_purpose: category,
       p_hash: hash, p_evidence: evidence, p_actor: input.actor ?? null, p_contact: input.contactId ?? null,
       p_type: input.contactType ?? null, p_confirmation: input.confirmation?.id ?? null };
+    let row;
     if (first) {
       const result = await db.rpc("sms_prepare_first_contact_dispatch", { ...args, p_expected: first.senderId, p_generation: first.generation });
       if (result.error?.message === "affinity_first_contact_changed" || result.error?.message === "affinity_sender_unready") {
         throw new SmsError("SENDER_NOT_SELECTED", "This contact’s sending number changed. Refresh and review the From number.");
       }
-      return checked(result);
+      row = checked(result);
+    } else {
+      row = checked(sticky
+        ? await db.rpc("sms_prepare_bound_dispatch", { ...args, p_expected: input.expectedSenderId ?? null, p_override: input.overrideSenderId ?? null })
+        : await db.rpc("sms_prepare_dispatch", args));
     }
-    return checked(sticky
-      ? await db.rpc("sms_prepare_bound_dispatch", { ...args, p_expected: input.expectedSenderId ?? null, p_override: input.overrideSenderId ?? null })
-      : await db.rpc("sms_prepare_dispatch", args));
+    // SQL matches the immutable intent. Never start, cancel or reveal a different reservation.
+    if (manual && !row?.blocked && (row?.organization_id !== input.org || row.request_key !== input.key ||
+        row.actor_id !== input.actor || row.contact_id !== input.contactId || row.contact_type !== input.contactType ||
+        row.phone_e164 !== to || row.body !== input.body || row.purpose !== "manual")) throw reviewManual();
+    return row;
   };
-  if (sticky || first || input.authorizeHandoff) {
+  const manualReplay = async (row: Record<string, string>): Promise<Receipt> => {
+    // A refusal now cannot prove an earlier attempt did not send. Do not expose its receipt.
+    try {
+      await checkConversion(db, input);
+      await input.verifyRecipient!();
+    } catch {
+      throw reviewManual();
+    }
+    if (first) rejectRecordedFirstContact(row);
+    if (validSid(row.provider_sid) && validStatus(row.provider_status)) {
+      if (row.state === "accepted" && typeof row.message_id === "string" && UUID.test(row.message_id)) {
+        return { success: true, message_id: row.message_id, provider_message_id: row.provider_sid, status: row.provider_status, replayed: true };
+      }
+      if (row.state === "accepted" || (row.state === "uncertain" && row.error_code === "receipt_persistence")) {
+        throw acceptedReview();
+      }
+    }
+    throw reviewManual();
+  };
+  let priorManual = false;
+  if (manual || sticky || first || input.authorizeHandoff) {
     // Inspect only an already-existing intent here. Never reserve a new automated
     // send before its consent checks, and never hide a receipt behind new readiness.
     const prior = checked(await db.from("sms_dispatches").select(step ? "request_key,automation_sms_basis,from_number,state,purpose" : "request_key,from_number,state")
       .eq("organization_id", input.org).eq("request_key", input.key).maybeSingle());
-    if (prior && !(input.authorizeHandoff && prior.state === "prepared")) {
-      await input.verifyRecipient?.();
+    // The original request may still own this reservation or have lost a cancellation response.
+    priorManual = manual && !!prior;
+    if (manual && (prior?.state === "prepared" || prior?.state === "attempting")) throw reviewManual();
+    if (prior && (!manual || sticky || first) && !(input.authorizeHandoff && prior.state === "prepared")) {
+      if (!manual) await input.verifyRecipient?.();
       if (input.actor) {
         const actor = checked(await db.from("profiles").select("status,organization_id").eq("id", input.actor).maybeSingle());
-        if (actor?.status !== "Active" || actor.organization_id !== input.org) throw new SmsError("ACTOR", "Your account cannot access this message.", 403);
+        if (actor?.status !== "Active" || actor.organization_id !== input.org) {
+          if (manual) throw reviewManual();
+          throw new SmsError("ACTOR", "Your account cannot access this message.", 403);
+        }
       }
       if (step) {
         if (!isAutomationBasis(prior.automation_sms_basis)) throw new SmsError("SEND_REVIEW", "The original automation send needs review.");
@@ -160,6 +214,7 @@ export async function dispatch(
       }
       if (input.authorizeHandoff) from = phone(prior.from_number);
       const replay = await prepare(input.confirmation?.evidence ?? [], prior.automation_sms_basis);
+      if (manual) return manualReplay(replay);
       if (replay.state === "accepted") return {success:true,message_id:replay.message_id,provider_message_id:replay.provider_sid,status:replay.provider_status,replayed:true};
       if (first) rejectRecordedFirstContact(replay);
       if (input.authorizeHandoff && (replay.state === "attempting" || replay.state === "uncertain")) {
@@ -172,7 +227,10 @@ export async function dispatch(
     throw new SmsError("SMS_POLICY", "Texting settings changed. Refresh the contact before sending.", 503);
   }
   if (!p?.enforced) return null;
-  if (!p.send_enabled) throw new SmsError("SMS_PAUSED", "Agency texting is not activated.");
+  if (!p.send_enabled) {
+    if (priorManual) throw reviewManual();
+    throw new SmsError("SMS_PAUSED", "Agency texting is not activated.");
+  }
   const route = step ? await automationRoute() : undefined;
   if (route) {
     from = route.from;
@@ -193,14 +251,19 @@ export async function dispatch(
     !sender || sender.assignment_type !== "agency" ||
     !p.selected_phone_ids.includes(sender.id)
   ) {
+    if (priorManual) throw reviewManual();
     throw new SmsError(
       "SENDER_NOT_SELECTED",
       "Select one of the agency's approved texting numbers.",
     );
   }
   }
-  let registered = sticky ? null : await registeredSender(db, input.org, from, input.actor);
+  // Keep sender eligibility checks on unbound replays. A later removal cannot disprove a prior send.
+  let registered = sticky ? null : await registeredSender(db, input.org, from, input.actor).catch((error) => {
+    throw priorManual ? reviewManual() : error;
+  });
   if (!sticky && !registered) {
+    if (priorManual) throw reviewManual();
     throw new SmsError(
       "A2P_NOT_READY",
       "Agency A2P registration is incomplete.",
@@ -214,6 +277,7 @@ export async function dispatch(
       ).maybeSingle(),
     );
     if (actor?.status !== "Active" || actor.organization_id !== input.org) {
+      if (priorManual) throw reviewManual();
       throw new SmsError(
         "ACTOR",
         "Your account cannot send this message.",
@@ -246,6 +310,7 @@ export async function dispatch(
   // Confirmation jobs retain their immutable enrollment references after the current decisions are checked.
   const row = await prepare(input.confirmation?.evidence ?? evidence, route?.basis);
   if (row.blocked) throw new SmsError("NUMBER_REVIEW", "Call evidence is still being reconciled. Refresh before sending.");
+  if (manual && (priorManual || row.state !== "prepared")) return manualReplay(row);
   const receipt = (r: Record<string, string>, replayed: boolean): Receipt => ({
     success: true,
     message_id: r.message_id,
@@ -281,38 +346,25 @@ export async function dispatch(
     }
   }
   await currentWebsiteEvidence(null);
-  await input.verifyRecipient?.();
-  if (input.contactType === "lead" && input.contactId) {
-    const converted = checked(
-      await db.from("clients").select("id").eq("organization_id", input.org).eq(
-        "lead_id",
-        input.contactId,
-      ).limit(1).maybeSingle(),
-    );
-    if (converted) {
-      throw new SmsError(
-        "CONTACT_CONVERTED",
-        "Open the converted client and review the message before sending.",
-      );
-    }
-  }
+  if (!manual) await input.verifyRecipient?.();
+  await checkConversion(db, input);
+  if (manual) await input.verifyRecipient!();
   if (input.authorizeHandoff) {
     callbackUrl = await input.authorizeHandoff(from);
-  } else if (
-    !checked(
-      await db.rpc(first ? "sms_start_first_contact_dispatch" : "sms_start_dispatch", {
-        p_org: input.org,
-        p_key: input.key,
-      }),
-    )
-  ) {
-    throw new SmsError(
-      "SEND_IN_PROGRESS",
-      "This send is already being processed.",
-    );
+  } else {
+    const started = checked(await db.rpc(first ? "sms_start_first_contact_dispatch" : "sms_start_dispatch", {
+      p_org: input.org, p_key: input.key,
+    }));
+    if (manual ? started !== true : !started) {
+      throw new SmsError("SEND_IN_PROGRESS", "This send is already being processed.");
+    }
   }
   } catch (error) {
-    if (sticky) await cancelPrepared(db, input.org, input.key);
+    if (manual) {
+      // Only the prepared -> failed CAS proves there was no competing handoff.
+      const cancelled = await cancelPrepared(db, input.org, input.key).catch(() => false);
+      if (cancelled !== true) throw new SmsError("SEND_UNCERTAIN", "This send could not be confirmed. Do not resend.", 503);
+    } else if (sticky) await cancelPrepared(db, input.org, input.key);
     throw error;
   }
   if (!registered) throw new SmsError("A2P_NOT_READY", "Texting setup needs review.");
@@ -334,6 +386,13 @@ export async function dispatch(
     );
   let response: Response,
     payload: { sid?: string; status?: string; code?: number };
+  const unresolved = async (reason: string, sid: string | null = null, status: string | null = null) => {
+    await finish("uncertain", sid, status, reason).catch((error) => {
+      if (!manual) throw error;
+      // An unrecorded result still cannot authorize a repeat submission.
+    });
+    return new SmsError("SEND_UNCERTAIN", "Delivery could not be confirmed. This message will not be sent again automatically.", 503);
+  };
   try {
     response = await transport(
       `https://api.twilio.com/2010-04-01/Accounts/${registered.accountSid}/Messages.json`,
@@ -355,13 +414,9 @@ export async function dispatch(
       },
     );
     payload = await response.json();
+    if (manual && (!payload || typeof payload !== "object" || Array.isArray(payload))) throw Error("invalid response");
   } catch {
-    await finish("uncertain", null, null, "transport_unknown");
-    throw new SmsError(
-      "SEND_UNCERTAIN",
-      "Delivery could not be confirmed. This message will not be sent again automatically.",
-      503,
-    );
+    throw await unresolved("transport_unknown");
   }
   if (!response.ok) {
     if (payload.code === 21610) {
@@ -373,18 +428,18 @@ export async function dispatch(
         `dispatch:${input.key}`,
       );
     }
-    // Only an explicit Twilio 4xx rejection without a SID proves that this first text
-    // was not accepted. Keep other first-use failures unresolved and preserve older receipts.
-    const definiteFirst = first && response.status >= 400 && response.status < 500 &&
-      !payload.sid && typeof payload.code === "number" && Number.isSafeInteger(payload.code) && payload.code > 0;
-    const uncertainFirst = first && !definiteFirst;
+    // A conflicting SID or ambiguous error cannot prove a manual text was rejected.
+    const rejected = response.status >= 400 && response.status < 500 &&
+      payload.sid == null && typeof payload.code === "number" && Number.isSafeInteger(payload.code) && payload.code > 0;
+    if (manual && !rejected) {
+      throw await unresolved(String(typeof payload.code === "number" ? payload.code : response.status),
+        validSid(payload.sid) ? payload.sid : null, validStatus(payload.status) ? payload.status : null);
+    }
     const outcome = await finish(
-      response.status >= 500 || uncertainFirst ? "uncertain" : "failed",
-      uncertainFirst && payload.sid && /^SM[0-9a-f]{32}$/i.test(payload.sid) ? payload.sid : null,
-      uncertainFirst && typeof payload.status === "string" ? payload.status : null,
-      definiteFirst ? `first_contact_4xx:${payload.code}` : String(payload.code ?? response.status),
+      response.status >= 500 ? "uncertain" : "failed", null, null,
+      first ? `first_contact_4xx:${payload.code}` : String(payload.code ?? response.status),
     );
-    if (definiteFirst) rejectRecordedFirstContact(outcome);
+    if (first) rejectRecordedFirstContact(outcome);
     throw new SmsError(
       payload.code === 21610 ? "SMS_SUPPRESSED" : "PROVIDER_REJECTED",
       payload.code === 21610
@@ -392,6 +447,7 @@ export async function dispatch(
         : "The provider did not accept this message.",
     );
   }
+  if (manual && (!validSid(payload.sid) || !validStatus(payload.status))) throw await unresolved("invalid_provider_receipt");
   if (
     !payload.sid || !/^SM[0-9a-f]{32}$/i.test(payload.sid) || !payload.status
   ) {
@@ -404,19 +460,23 @@ export async function dispatch(
   }
   try {
     const saved = await finish("accepted", payload.sid, payload.status);
+    if (manual && (saved?.provider_sid !== payload.sid || !validStatus(saved.provider_status) ||
+        typeof saved.message_id !== "string" || !UUID.test(saved.message_id))) throw acceptedReview();
     if (saved.state !== "accepted" || !saved.message_id) throw new SmsError("SEND_ACCEPTED_REVIEW", "Provider accepted this text; its history needs review. Do not resend.", 503);
     return receipt(saved, false);
   } catch {
     // Preserve provider truth separately if message/history persistence failed. No automatic resend.
-    await db.from("sms_dispatches").update({
-      state: "uncertain",
-      provider_sid: payload.sid,
-      provider_status: payload.status,
-      error_code: "receipt_persistence",
-    }).eq("organization_id", input.org).eq("request_key", input.key).eq(
-      "state",
-      "attempting",
-    );
+    try {
+      await db.from("sms_dispatches").update({
+        state: "uncertain",
+        provider_sid: payload.sid,
+        provider_status: payload.status,
+        error_code: "receipt_persistence",
+      }).eq("organization_id", input.org).eq("request_key", input.key).eq("state", "attempting");
+    } catch (error) {
+      if (!manual) throw error;
+    }
+    if (manual) throw acceptedReview();
     throw new SmsError(
       "SEND_ACCEPTED_REVIEW",
       "Provider accepted the message; saving its history needs review. Do not resend.",

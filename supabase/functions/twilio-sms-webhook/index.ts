@@ -1,5 +1,5 @@
 import { inboundCredential, recordInboundStop } from "../_shared/sms/webhook.ts";
-import { boundedBody, SmsError } from "../_shared/sms/wire.ts";
+import { boundedBody, SmsError, UUID } from "../_shared/sms/wire.ts";
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { inboundSmsEventKey } from "../_shared/notification-recipients.ts";
 
@@ -83,7 +83,6 @@ async function parseFormBody(req: Request): Promise<Record<string, string>> {
 
 // ---------------------------------------------------------------------------
 // Phone-number & contact resolution
-// (Mirrors twilio-voice-inbound resolvePhoneNumberRow / resolveInboundContact)
 // ---------------------------------------------------------------------------
 
 function digitsOnly(raw: string): string {
@@ -122,7 +121,7 @@ async function resolveOrgFromToNumber(
       .eq("phone_number", cand)
       .maybeSingle();
     if (error) {
-      console.warn(`${FN} phone_numbers lookup error:`, cand, error.message);
+      console.warn(`${FN} phone_numbers lookup error:`, error.code);
       throw new SmsError("WEBHOOK_LOOKUP", "Callback lookup unavailable.", 503);
     }
     if (data?.organization_id) return data.organization_id as string;
@@ -130,161 +129,99 @@ async function resolveOrgFromToNumber(
   return null;
 }
 
+type SmsContact = {
+  id: string;
+  type: "lead" | "client" | "recruit";
+  endpoint: string;
+};
+
+// Match private.phone_digits_e164ish. Only a bare national number implies +1.
+function endpointDigits(raw: string): string {
+  const digits = digitsOnly(raw);
+  return digits.length === 10 && !raw.trim().startsWith("+") ? `1${digits}` : digits;
+}
+
 async function resolveContactByPhone(
   supabase: SupabaseClient,
   fromRaw: string,
   organizationId: string,
-): Promise<{
-  contact_id: string;
-  contact_name: string;
-  contact_type: "lead" | "client" | "recruit";
-} | null> {
-  if (!fromRaw || !organizationId) return null;
-  const d = digitsOnly(fromRaw);
-  if (d.length < 10) return null;
-  const last10 = d.slice(-10);
-  const variants = new Set<string>([`+1${last10}`, `1${last10}`, last10]);
-  if (d.length === 11 && d.startsWith("1")) variants.add(`+${d}`);
-  else if (d.length > 11) variants.add(`+${d}`);
+): Promise<SmsContact | null> {
+  // The canonical resolver counts across all three contact types, including
+  // formatted numbers. A unique last-ten candidate still needs a full match.
+  const { data: match, error } = await supabase.rpc("resolve_inbound_contact", {
+    p_org_id: organizationId,
+    p_phone: fromRaw,
+  });
+  if (error) throw error;
+  if (match?.resolution !== "unique" || match.match_count !== 1) return null;
 
-  const tables: Array<{
-    table: "leads" | "clients" | "recruits";
-    type: "lead" | "client" | "recruit";
-  }> = [
-    { table: "leads", type: "lead" },
-    { table: "clients", type: "client" },
-    { table: "recruits", type: "recruit" },
-  ];
+  const { contact_id: id, contact_type: type } = match;
+  if (typeof id !== "string" || !UUID.test(id)) return null;
+  if (type !== "lead" && type !== "client" && type !== "recruit") return null;
 
-  for (const { table, type } of tables) {
-    // Exact match first
-    for (const phone of variants) {
-      const { data, error } = await supabase
-        .from(table)
-        .select("id, first_name, last_name")
-        .eq("organization_id", organizationId)
-        .eq("phone", phone)
-        .maybeSingle();
-      if (error) {
-        console.warn(`${FN} ${table} exact lookup error:`, phone, error.message);
-        continue;
-      }
-      if (data?.id) {
-        const name =
-          `${data.first_name || ""} ${data.last_name || ""}`.trim() || type;
-        return { contact_id: data.id, contact_name: name, contact_type: type };
-      }
-    }
-
-    // Fuzzy fallback (last 10 digits)
-    const { data: fuzzy, error: fuzzyErr } = await supabase
-      .from(table)
-      .select("id, first_name, last_name")
-      .eq("organization_id", organizationId)
-      .ilike("phone", `%${last10}`)
-      .limit(1)
-      .maybeSingle();
-    if (fuzzyErr) {
-      console.warn(`${FN} ${table} fuzzy lookup error:`, fuzzyErr.message);
-      continue;
-    }
-    if (fuzzy?.id) {
-      const name =
-        `${fuzzy.first_name || ""} ${fuzzy.last_name || ""}`.trim() || type;
-      return { contact_id: fuzzy.id, contact_name: name, contact_type: type };
-    }
-  }
-
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Inbound SMS notification fan-out
-// ---------------------------------------------------------------------------
-
-async function resolveAssignedAgent(
-  supabase: SupabaseClient,
-  contactId: string,
-  contactType: string,
-  organizationId: string,
-): Promise<string | null> {
-  const table =
-    contactType === "lead"
-      ? "leads"
-      : contactType === "client"
-      ? "clients"
-      : contactType === "recruit"
-      ? "recruits"
-      : null;
-  if (!table) return null;
-  const { data } = await supabase
-    .from(table)
-    .select("assigned_agent_id")
-    .eq("id", contactId)
+  const { data: contact, error: lookupError } = await supabase
+    .from(`${type}s`)
+    .select("phone")
     .eq("organization_id", organizationId)
+    .eq("id", id)
     .maybeSingle();
-  return (data?.assigned_agent_id as string | undefined) ?? null;
-}
-
-async function resolveOrgAdmins(
-  supabase: SupabaseClient,
-  organizationId: string,
-): Promise<string[]> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("id")
-    .eq("organization_id", organizationId)
-    .in("role", ["Admin", "Team Leader"]);
-  return (data ?? []).map((r: { id: string }) => r.id);
+  if (lookupError) throw lookupError;
+  const endpoint = endpointDigits(fromRaw);
+  if (!contact?.phone || endpointDigits(contact.phone) !== endpoint) return null;
+  return { id, type, endpoint };
 }
 
 async function insertInboundSmsNotifications(
   supabase: SupabaseClient,
   args: {
     organizationId: string;
-    contactId: string;
-    contactType: string;
-    contactName: string;
-    body: string;
-    /** Twilio MessageSid — the retry-stable idempotency source. */
+    contact: SmsContact;
     messageSid: string | null;
-    /** Inserted messages row id — fallback key when Twilio sent no MessageSid. */
-    messageRowId: string | null;
+    messageRowId: string;
   },
 ): Promise<void> {
-  const { organizationId, contactId, contactType, contactName, body, messageSid, messageRowId } = args;
-  let recipients: string[] = [];
-  const assigned = await resolveAssignedAgent(
-    supabase,
-    contactId,
-    contactType,
-    organizationId,
-  );
-  if (assigned) recipients = [assigned];
-  else recipients = await resolveOrgAdmins(supabase, organizationId);
-  if (recipients.length === 0) return;
+  const { organizationId, contact, messageSid, messageRowId } = args;
+  // A transfer or phone change can happen while the message is being saved.
+  const { data: current, error: lookupError } = await supabase
+    .from(`${contact.type}s`)
+    .select(contact.type === "lead" ? "phone, user_id" : "phone, assigned_agent_id")
+    .eq("organization_id", organizationId)
+    .eq("id", contact.id)
+    .maybeSingle();
+  if (lookupError) throw lookupError;
+  if (!current?.phone || endpointDigits(current.phone) !== contact.endpoint) return;
 
-  const trimmed = (body || "").trim();
-  const preview =
-    trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed || "(empty)";
-  const notifBody = `${contactName}: ${preview}`;
+  // Only an explicit null on a verified contact means unassigned. A missing
+  // or inactive owner, foreign profile or failed query never expands the audience.
+  const ownerId = contact.type === "lead"
+    ? ("user_id" in current ? current.user_id : undefined)
+    : ("assigned_agent_id" in current ? current.assigned_agent_id : undefined);
+  if (ownerId !== null && (typeof ownerId !== "string" || !UUID.test(ownerId))) return;
+  const profiles = supabase
+    .from("profiles")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .eq("status", "Active");
+  const { data: recipients, error: profileError } = await (ownerId === null
+    ? profiles.eq("role", "Admin")
+    : profiles.eq("id", ownerId));
+  if (profileError) throw profileError;
+  if (!recipients?.length) return;
 
-  // DB-enforced exactly-once per (recipient, message): UNIQUE (user_id, event_key) + ignore-
-  // duplicates upsert, so a Twilio webhook retry cannot duplicate the alert. When neither a
-  // MessageSid nor a row id exists (should not happen), the row falls back to the random
-  // event_key default — a plain insert.
+  // UNIQUE (user_id, event_key) and ignoreDuplicates preserve retry and dismissal semantics.
   const eventKey = inboundSmsEventKey(messageSid, messageRowId);
-  const rows = recipients.map((uid) => ({
-    user_id: uid,
+  if (!eventKey) return;
+  const rows = recipients.map(({ id }) => ({
+    user_id: id,
     type: "inbound_sms",
     title: "New Text Message",
-    body: notifBody,
-    action_url: `/contacts?contact=${contactId}`,
+    body: "Open the conversation to read the message.",
+    action_url: `/${contact.type}s/${contact.id}`,
     action_label: "View Contact",
     organization_id: organizationId,
-    metadata: { contact_id: contactId, contact_type: contactType },
+    metadata: { contact_id: contact.id, contact_type: contact.type },
     read: false,
-    ...(eventKey ? { event_key: eventKey } : {}),
+    event_key: eventKey,
   }));
 
   const { error } = await supabase
@@ -325,8 +262,6 @@ Deno.serve(async (req) => {
     const messageSid = params["MessageSid"] ?? "";
 
     console.log(`${FN} inbound`, {
-      from: fromNumber,
-      to: toNumber,
       messageSid,
       bodyLen: body.length,
     });
@@ -344,25 +279,12 @@ Deno.serve(async (req) => {
     });
     if (observed.error) throw new Error("Inbound number observation requires retry");
 
-    // ── Resolve contact (leads → clients → recruits) ──
-    let contactId: string | null = null;
-    let contactType: string | null = null;
-    let contactName: string | null = null;
-
-    try {
-      const contact = await resolveContactByPhone(
-        supabase,
-        fromNumber,
-        organizationId,
-      );
-      if (contact) {
-        contactId = contact.contact_id;
-        contactType = contact.contact_type;
-        contactName = contact.contact_name;
-      }
-    } catch (err) {
-      console.warn(`${FN} Contact resolution threw:`, err);
-    }
+    // Preserve the signed message unlinked if the current contact is uncertain.
+    const contact = await resolveContactByPhone(supabase, fromNumber, organizationId)
+      .catch(() => {
+        console.warn(`${FN} Contact lookup failed, storing unlinked history`);
+        return null;
+      });
 
     // ── Insert message row ──
     const messageRow: Record<string, unknown> = {
@@ -377,13 +299,10 @@ Deno.serve(async (req) => {
       sent_at: new Date().toISOString(),
     };
 
-    if (contactId) {
-      messageRow.contact_id = contactId;
-      messageRow.contact_type = contactType;
-      // Also set lead_id for backward compatibility if contact is a lead
-      if (contactType === "lead") {
-        messageRow.lead_id = contactId;
-      }
+    if (contact) {
+      messageRow.contact_id = contact.id;
+      messageRow.contact_type = contact.type;
+      if (contact.type === "lead") messageRow.lead_id = contact.id;
     }
 
     const { data: insertedMessage, error: insertError } = await supabase
@@ -392,44 +311,36 @@ Deno.serve(async (req) => {
       .select("id")
       .maybeSingle();
 
-    if (insertError) {
-      console.error(`${FN} messages insert failed:`, insertError.message);
+    if (insertError || !insertedMessage?.id) {
+      console.error(`${FN} messages insert failed:`, insertError?.code);
     } else {
       console.log(`${FN} message stored`, {
         org: organizationId,
-        contact: contactId || "(unmatched)",
-        contactType: contactType || "unknown",
+        contact: contact?.id ?? "(unmatched)",
+        contactType: contact?.type ?? "unknown",
       });
     }
 
-    // ── Inbound SMS notification (only when contact matched) ──
-    if (!insertError && contactId && contactType && contactName) {
+    // Only a saved, unambiguously linked message can produce an alert or activity.
+    if (!insertError && insertedMessage?.id && contact) {
       try {
         await insertInboundSmsNotifications(supabase, {
           organizationId,
-          contactId,
-          contactType,
-          contactName,
-          body,
+          contact,
           messageSid: messageSid || null,
-          messageRowId: (insertedMessage as { id: string } | null)?.id ?? null,
+          messageRowId: insertedMessage.id,
         });
-      } catch (notifyErr) {
-        console.error(`${FN} inbound_sms notification failed:`, notifyErr);
+      } catch {
+        console.error(`${FN} inbound_sms notification failed`);
       }
-    }
 
-    // ── Activity log (only when contact is matched) ──
-    if (contactId && contactType) {
-      const truncated =
-        body.length > 50 ? `${body.slice(0, 50)}…` : body || "(empty)";
       const { error: actError } = await supabase
         .from("contact_activities")
         .insert({
           activity_type: "sms",
-          description: `Received SMS: ${truncated}`,
-          contact_id: contactId,
-          contact_type: contactType,
+          description: "Received SMS",
+          contact_id: contact.id,
+          contact_type: contact.type,
           organization_id: organizationId,
         });
       if (actError) {
