@@ -149,9 +149,10 @@ if [[ $mode == sms-eligibility ]]; then
   sender_authoring=supabase/migrations/20261206033345_workflow_sms_sender_authoring.sql
   sender_authoring_inverse=supabase/migrations/rollback/20261206033345_workflow_sms_sender_authoring.rollback.sql
   sms_scope=supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql
+  sms_previews=supabase/migrations/20261224180000_sms_preview_scope.sql
   sms_scope_test=supabase/tests/ordinary_sms_contact_scope.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
-      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" "$sms_scope" "$sms_scope_test" <<'PYHASH'
+      "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" "$sms_scope" "$sms_previews" "$sms_scope_test" <<'PYHASH'
 import hashlib,sys
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
@@ -174,8 +175,9 @@ PYHASH
   "${sql[@]}" -f - < "$sender_runtime"
   "${sql[@]}" -f - < "$sender_authoring"
   "${sql[@]}" -f - < supabase/tests/workflow_sms_sender_authoring.sql
-  # Install the guard in one transaction, then roll back just the synthetic identities and messages.
+  # Apply each migration atomically. The regression rolls back its own synthetic data.
   "${sql[@]}" -1 -f - < "$sms_scope"
+  "${sql[@]}" -1 -f - < "$sms_previews"
   "${sql[@]}" -f - < "$sms_scope_test"
   "${sql[@]}" -c "notify pgrst,'reload schema'"
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \

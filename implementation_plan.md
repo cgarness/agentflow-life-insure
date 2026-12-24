@@ -1,3 +1,31 @@
+# December 24, 2026 Pacific · SECURITY · V1 item 09 · SMS activity and alerts
+
+Chris approved Phase 1 locally, including `#APPROVE_RLS_CHANGE` for synthetic development before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. Work from verified blobs of [draft 566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `eaa62c6aa230c191f434ca11be02ef451f31ffc9` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The only open PR has eight successful jobs after the earlier retry. Primary domains serve `93fcf667`, secondary `d47ecc8e`. Sender v65 and inbound v49 match both entry points, with two and three differing dependencies respectively. History has 422 entries and reports MIGRATIONS_FAILED. Neither SMS policy version is present. The new version is clear on main, the PR and in this isolated copy. Keep 01 passive under §8.1. Do not force a Sheets recovery.
+
+**Approved paths, 14 total**
+
+- `implementation_plan.md`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `supabase/migrations/20261224180000_sms_preview_scope.sql`
+- `supabase/functions/twilio-sms-webhook/index.ts`
+- `supabase/functions/twilio-sms/index.ts`
+- `src/contexts/NotificationContext.tsx`
+- `src/components/notifications/NotificationRow.tsx`
+- `supabase/tests/ordinary_sms_contact_scope.sql`
+- `e2e/automations-local/run.sh`
+- `.github/workflows/automation-sms-eligibility.yml`
+- `scripts/tests/automations/sms-preview-scope.ts`
+- `src/contexts/__tests__/notificationContext.test.tsx`
+- `src/components/notifications/__tests__/notificationsDrawer.test.tsx`
+
+1. Reproduce unsafe reads with two synthetic agencies, the real history reader, isolated signed handler requests and UI tests. Disable external transport.
+2. Add two restrictive authenticated read checks on current typed SMS activity and inbound alerts. Preserve the existing message policy, other activity, recipient and agreement checks, write paths and stored history.
+3. Use unambiguous routing, active same-agency recipients and generic text. Recheck old alerts before display and navigation. Keep real user preferences, STOP, sender choice, deduplication and signed requests intact.
+4. Verify allowed and denied roles, transfers, malformed data, duplicate deliveries and unrelated events. Exercise existing history and notification suites, types, lint and the isolated runner where available. Record gaps, update rules, work log and tracker. Stop for review.
+
+No publication, remote mutation, release, live browser action or customer contact. Manual send authorization, broader session work, performance and S1 remain separate.
+
 # December 23, 2026 Pacific · SECURITY · V1 item 09 · Ordinary SMS reads
 
 Chris approved `#APPROVE_RLS_CHANGE` for the seven local files below and isolated synthetic testing before S1. This exception covers local ordering only. No GitHub publication, production policy change, migration-history repair, release or real provider traffic. Codex owns `fix/09-ordinary-sms-visibility` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. No open PR at preflight. Primary sites serve `93fcf667` and the secondary site remains held at `d47ecc8e`. The last merge was test and documentation only.

@@ -1,3 +1,26 @@
+## December 24, 2026 Pacific · SECURITY · V1 item 09 · Protect SMS activity and notifications
+
+**Local Phase 1 ready for review. Production issue open.** Chris approved these 14 files and isolated two-agency testing under `#APPROVE_RLS_CHANGE` before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. [Draft 566](https://github.com/cgarness/agentflow-life-insure/pull/566) stays at `eaa62c6aa230c191f434ca11be02ef451f31ffc9` on main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. No remote write to source or services, release, customer traffic or history repair. [01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) stays passive under §8.1. Keep the freeze.
+
+**Change.** Require current conversation access for legacy SMS activity and inbound alerts. Keep the recipient and agreement gates, typed parent RLS and independent message guards. The private security-invoker predicate checks the actor and tenant before planning parent reads, so unrelated alerts still load without an agency claim. Only the predicate receives authenticated execution. No new schema usage, table access, exposed RPC or stored data change. Save generic activity and alerts. Recheck the current typed owner after saving, require active same-tenant membership and reserve agency Admin fallback for an explicit null owner. Suppress ambiguous routing and stale identity results. Check SMS rows again on display and click. Keep the real operator's preference and block SMS in View As.
+
+**Files.**
+
+- `implementation_plan.md`, `AGENT_RULES.md`, `WORK_LOG.md`.
+- `supabase/migrations/20261224180000_sms_preview_scope.sql`, `supabase/functions/twilio-sms-webhook/index.ts`, `supabase/functions/twilio-sms/index.ts`.
+- `src/contexts/NotificationContext.tsx`, `src/components/notifications/NotificationRow.tsx`, `src/contexts/__tests__/notificationContext.test.tsx`, `src/components/notifications/__tests__/notificationsDrawer.test.tsx`.
+- `supabase/tests/ordinary_sms_contact_scope.sql`, `e2e/automations-local/run.sh`, `.github/workflows/automation-sms-eligibility.yml`, `scripts/tests/automations/sms-preview-scope.ts`.
+
+**Local verification.** PostgreSQL 17.6 on 128- and 136-migration histories passed the two-agency fixture, real history reader, agreement, wrong-tenant, malformed, delegation and revocation cases. Eight persistent connections saw transfer and return. A peer went from nine agency activities plus one missing-tenant activity to two authorized rows and from three addressed alerts to one. The prior owner and leader lost transferred previews. Ordinary message counts, original rows, table grants and non-SELECT policies were unchanged by the migration. The independent contact-history and notification SQL suites passed with two-session contention on disposable native harnesses. The final rerun checked all five fixture savepoints.
+
+**End to end in isolation.** The signed handler, PostgREST 12.2.12, existing routing and observation functions and eight synthetic JWTs passed on both histories. Seven callbacks yielded five intended alerts. The unresolvable message stayed unlinked. The signed STOP fixture recorded the agency restriction. The transport-isolated Deno suite improved from 10/33 to 33/33, including transfer during storage. Vitest passed 117/117 across eight files. Offline Chromium passed with simulated notifications and transport. Root `npx tsc --noEmit` passed. The app check retained all 71 baseline diagnostics byte for byte. Targeted lint had one existing Fast Refresh warning and no errors. Shell and CI syntax passed. Docker and psql were unavailable here. The full isolated GitHub workflow has not run on this local diff.
+
+**Open.** A repeated provider event still produced two message and activity rows and one alert for the same recipient in both the PR and candidate. Authenticated tokens missing organization metadata still triggered pre-existing database error 54001 on messages and activity. Normal signed-out checks passed. Review both before release. The eight prior successful jobs cover only the draft head. Production remains at primary `93fcf667`, secondary `d47ecc8e`, sender v65 and inbound v49. Bundle differences remain. Supabase still reports 422 records and MIGRATIONS_FAILED. No local policy is live.
+
+**Next.** Review the exact patch before any publication to the existing draft. Keep merge and release blocked. Scope manual sends and receipts separately, then wider revocation, query speed, S1 and the remaining two-agency verification. Update Notion at each checkpoint.
+
+---
+
 ## December 23, 2026 Pacific · SECURITY · V1 item 09 · Ordinary SMS reads
 
 **Local verification complete for the candidate. Live issue open.** Chris approved `#APPROVE_RLS_CHANGE` for seven files and synthetic tests before S1 only. Codex owns `fix/09-ordinary-sms-visibility` on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) is the sole active item under Chris’s §8.1 exception. [01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) still awaits a natural Sheets recovery. No GitHub publication, remote SQL write, migration history change, deployment, live message test or provider traffic.

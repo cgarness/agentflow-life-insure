@@ -5,6 +5,10 @@ on:
       - 'src/components/workflows/**'
       - 'supabase/functions/_shared/automations/**'
       - 'supabase/functions/_shared/sms/**'
+      - 'supabase/functions/twilio-sms/index.ts'
+      - 'supabase/functions/twilio-sms-webhook/index.ts'
+      - 'supabase/functions/_shared/notification-recipients.ts'
+      - 'supabase/migrations/*_sms_preview_scope.sql'
       - 'supabase/migrations/*automation_sms_eligibility.sql'
       - 'supabase/migrations/rollback/*automation_sms_eligibility.rollback.sql'
       - 'supabase/migrations/*workflow_sms_sender*.sql'
@@ -43,6 +47,10 @@ jobs:
           deno test --node-modules-dir=manual --no-lock --allow-env --import-map=e2e/automations-local/import-map.json \
             supabase/functions/_shared/automations/{graph,channel,gmail,runtime}_test.ts \
             supabase/functions/_shared/sms/sms_test.ts supabase/functions/workflow-executor/communications_test.ts
+      - name: Check signed inbound and simulated outbound SMS previews without network access
+        run: |
+          deno test --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+            scripts/tests/automations/sms-preview-scope.ts
       - name: Install the fixture browser
         run: |
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1

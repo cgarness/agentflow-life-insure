@@ -490,6 +490,8 @@ and an unchanged-upline save is inert. No Active TL had a recognised downline th
 - **This is QUERY SCOPING, not a database authorization boundary** (AGENT_RULES §3). `messages_select` and `import_history_select` remain organization-wide (`organization_id = get_user_org_id()`); a determined user still reads them over PostgREST. Tightening either is a separate RLS phase requiring `#APPROVE_RLS_CHANGE` **and** separate remote-apply approval, **after** S1.
 - **Item 09, December 23, 2026 Pacific. Local candidate only.** Chris approved `#APPROVE_RLS_CHANGE` for drafting and synthetic testing before S1. The existing production warning and separate remote approval requirement above still apply. The proposed `ordinary_sms_contact_scope` policy intersects the tenant policy with the active authenticated actor's conversation access. Check current ownership and the parent under its own RLS. Broader lead search, group membership and matching phone numbers do not authorize a conversation. An explicit current contact takes priority. Use the old lead only when the current ID is absent and the type is lead or absent. Deny unresolved or conflicting links. Verify untyped historical data before release.
 - **Preserve the other controls.** Keep the independent automated-message policy, the narrower effective viewer in View As, and the client-side authorization before ranking. Use separate current and legacy lead ID comparisons. A combined lookup caused repeated agency scans in the two-agency rehearsal. Exercise both allow and deny cases in `supabase/tests/ordinary_sms_contact_scope.sql` and recheck query plans on representative data. Never drop the restriction as an automatic recovery action after release.
+- **Item 09, December 24, 2026 Pacific. Local Phase 1.** Apply the current typed conversation check to SMS activities and inbound SMS alerts. Preserve recipient, communications agreement and parent RLS. Use the active real actor and refuse missing agency claims before planning parent reads. Keep the helper private and security-invoker. No broader lead pool, matching number, old notification URL or Realtime payload confers access.
+- **Keep alerts generic.** Resolve a unique typed contact in the receiving organization, check the full number and recheck the owner after storing the message. Use the active owner or, only for a verified null owner, active agency Admins. Preserve signed STOP handling and recipient/event deduplication. Suppress unresolved routing. Never copy a message, name or phone into new alerts or SMS activity descriptions. Recheck before display and navigation. Withhold SMS in View As and ignore late results after identity changes. A retry-safe alert does not guarantee a unique history row.
 
 ---
 
@@ -739,6 +741,8 @@ Record the evidence in the newest work-log entry and final handoff. Track unfini
 ## 9. Doc Update Rule
 
 Every task that ships code **must** append a `WORK_LOG.md` entry. If the task discovered a new invariant (JWT rule, schema trap, deploy quirk), update **`AGENT_RULES.md`** in the same commit.
+
+After each AgentFlow work item, update the matching [V1 tracker](https://app.notion.com/p/43fc1202353481e7802ddeb60b73d043) row before reporting completion or beginning another build. Record the date, result, verification evidence, release state, blockers and next action. Refresh the summary counts. Keep local passes separate from live verification. Mark Done and set the verification date only after the applicable §8.1 checks pass.
 
 ---
 

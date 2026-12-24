@@ -321,10 +321,9 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     }
 
     if (contactId && contactType) {
-      const truncated = bodyText.length > 50 ? `${bodyText.slice(0, 50)}…` : bodyText;
       const { error: actError } = await supabase.from("contact_activities").insert({
         activity_type: "sms",
-        description: `Sent SMS: ${truncated}`,
+        description: "Sent SMS",
         contact_id: contactId,
         contact_type: contactType,
         organization_id: organizationId,
