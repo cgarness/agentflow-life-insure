@@ -1,3 +1,15 @@
+# December 24, 2026 Pacific · BUGFIX · V1 item 09 · SMS test cleanup
+
+Chris approved one test-only follow-up to [draft PR #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `97b86ba221899c07c46d3ebf8e506835ea0d0792` on `fix/09-ordinary-sms-visibility`. Codex owns 09. Main is `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The §8.1 exception keeps Sheets 01 in passive verification. The earlier release holds remain.
+
+**Approved files** — `implementation_plan.md`, `scripts/tests/automations/sms-preview-scope.ts` and `WORK_LOG.md`.
+
+1. Reproduce the 33 timer leaks from [the isolated job](https://github.com/cgarness/agentflow-life-insure/actions/runs/51647135952/job/159643771956). Use operation and resource sanitizers with a trace to identify each source.
+2. Track the Supabase authentication clients that start auto-refresh during each synthetic request. Preserve the actual refresh call. In test teardown, restore the original method and stop those clients through their public API, including on failure. Keep assertion coverage and the leak checks enabled.
+3. Repeat the isolated suite with sanitizers, confirm unrelated leaked timers still fail, run focused lint and root TypeScript, and check the three-file diff. Publish only to this draft and verify checks at the updated head. Leave the workflows, application, database, deployment and S1 unchanged.
+
+---
+
 # December 24, 2026 Pacific · SECURITY · V1 item 09 · SMS activity and alerts
 
 Chris approved Phase 1 locally, including `#APPROVE_RLS_CHANGE` for synthetic development before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. Work from verified blobs of [draft 566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `eaa62c6aa230c191f434ca11be02ef451f31ffc9` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The only open PR has eight successful jobs after the earlier retry. Primary domains serve `93fcf667`, secondary `d47ecc8e`. Sender v65 and inbound v49 match both entry points, with two and three differing dependencies respectively. History has 422 entries and reports MIGRATIONS_FAILED. Neither SMS policy version is present. The new version is clear on main, the PR and in this isolated copy. Keep 01 passive under §8.1. Do not force a Sheets recovery.

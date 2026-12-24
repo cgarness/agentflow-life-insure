@@ -1,3 +1,17 @@
+## December 24, 2026 Pacific · BUGFIX · V1 item 09 · Stop test client refresh timers
+
+**Draft follow-up.** Chris approved the test-only correction and checks on [PR #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `97b86ba221899c07c46d3ebf8e506835ea0d0792`. Codex owns `fix/09-ordinary-sms-visibility` on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Task 09 stays active and 01 remains passive under §8.1.
+
+**Evidence and decision.** The published Phase 1 commit matched all 14 reviewed blobs and the proposed merge tree. GitHub's [isolated job](https://github.com/cgarness/agentflow-life-insure/actions/runs/51647135952/job/159643771956) passed the previous 89 Deno checks, then reported open intervals in all 33 new scenarios. The database rehearsal did not start. The original local Deno 2.9.6 run missed the leak. Enabling operation and resource checks reproduced all 33 failures. Traces identified the Supabase authentication refresh ticker.
+
+**Changes.** In `scripts/tests/automations/sms-preview-scope.ts`, track the real clients that start auto-refresh during each test and call their public stop method in teardown. Restore the original method even when a scenario fails. Explicitly enable both sanitizers for each case. Keep every scenario and assertion. Record scope in `implementation_plan.md` and this checkpoint in `WORK_LOG.md`.
+
+**Verification.** All 33 scenarios passed repeatedly with leak tracing and with the workflow's test arguments on local Deno. A temporary unrelated interval still failed the test. A deliberately failing case reported its assertion without leaking a refresh interval. Deno lint, focused ESLint and root `npx tsc --noEmit` passed. No network or environment permissions were supplied to the SMS tests.
+
+**Handoff.** Recheck the updated draft's GitHub jobs and the actual two-agency rehearsal. The application, workflow definitions, deployment settings, data and schema are unchanged by this correction. No merge, release, S1 work or provider traffic. Duplicate history, incomplete claims, manual receipts, revocation, query speed and full launch verification remain open.
+
+---
+
 ## December 24, 2026 Pacific · SECURITY · V1 item 09 · Protect SMS activity and notifications
 
 **Local Phase 1 ready for review. Production issue open.** Chris approved these 14 files and isolated two-agency testing under `#APPROVE_RLS_CHANGE` before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. [Draft 566](https://github.com/cgarness/agentflow-life-insure/pull/566) stays at `eaa62c6aa230c191f434ca11be02ef451f31ffc9` on main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. No remote write to source or services, release, customer traffic or history repair. [01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) stays passive under §8.1. Keep the freeze.

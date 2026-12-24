@@ -2,6 +2,7 @@
 // Supabase client, signature verifier and dispatch guards. Only the HTTP boundary is synthetic.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { GoTrueClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 type Row = Record<string, unknown>;
 type Handler = (req: Request) => Promise<Response>;
@@ -168,10 +169,18 @@ class Fixture {
 }
 
 function scenario(name: string, run: (f: Fixture) => Promise<void>) {
-  Deno.test("SMS previews / " + name, async () => {
+  Deno.test("SMS previews / " + name, { sanitizeOps: true, sanitizeResources: true }, async () => {
     const f = new Fixture();
     const originalFetch = fetch, get = Deno.env.get;
+    // Each handler creates its own clients. Let their real refresh timers start
+    // and stop only those clients when this scenario finishes, even on failure.
+    const clients = new Set<GoTrueClient>();
+    const start = GoTrueClient.prototype.startAutoRefresh;
     try {
+      GoTrueClient.prototype.startAutoRefresh = function () {
+        clients.add(this);
+        return start.call(this);
+      };
       Deno.env.get = key => env[key];
       globalThis.fetch = async (input, init) => {
         try {
@@ -184,8 +193,10 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
       await run(f);
       if (f.errors.length) throw f.errors[0];
     } finally {
+      GoTrueClient.prototype.startAutoRefresh = start;
       globalThis.fetch = originalFetch;
       Deno.env.get = get;
+      await Promise.all(Array.from(clients, client => client.stopAutoRefresh()));
     }
   });
 }
