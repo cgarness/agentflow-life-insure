@@ -6,6 +6,8 @@ on:
       - 'supabase/functions/_shared/automations/**'
       - 'supabase/functions/_shared/sms/**'
       - 'supabase/functions/twilio-sms/index.ts'
+      - 'supabase/functions/twilio-sms/manualScope.ts'
+      - 'supabase/migrations/*_manual_sms_contact_access.sql'
       - 'supabase/functions/twilio-sms-webhook/index.ts'
       - 'supabase/functions/_shared/notification-recipients.ts'
       - 'supabase/migrations/*_sms_preview_scope.sql'

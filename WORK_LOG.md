@@ -1,3 +1,34 @@
+## December 24, 2026 Pacific · SECURITY · V1 item 09 · Phase 2A linked manual SMS
+
+**Local candidate only.** Chris approved #APPROVE_RLS_CHANGE and isolated testing before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. Pinned [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `22996f74c94cd2b0a2600a6e1db6366042e7be7c` on main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The prior 16 passed jobs and skipped Supabase Preview cover Phase 1. Sheets 01 stays passive under §8.1.
+
+**Finding and repair.** In isolation a peer who could search a lead but could read none of its SMS could preview and submit a text through either path. The new caller-rights boolean function reuses the draft conversation check with no table or policy change. Require the same verified session, active agency, typed parent and full destination before sender lookup, on replay and again before handoff. Save typed direct history and generic activity. Preserve a verified acceptance if history fails. Refuse to report a cancellation unless the prepared attempt was conditionally stopped. Keep unrelated workers and all suppression and sender checks intact.
+
+**Files in this local patch**
+
+- `implementation_plan.md`
+- `supabase/migrations/20261224200000_manual_sms_contact_access.sql`
+- `supabase/tests/ordinary_sms_contact_scope.sql`
+- `supabase/functions/twilio-sms/manualScope.ts`
+- `supabase/functions/twilio-sms/index.ts`
+- `supabase/functions/_shared/sms/dispatch.ts`
+- `supabase/functions/_shared/sms/sms_test.ts`
+- `scripts/tests/automations/sms-preview-scope.ts`
+- `e2e/automations-local/run.sh`
+- `.github/workflows/automation-sms-eligibility.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+
+**Verification.** PostgreSQL 17.6 and PostgREST 12.2.12 ran on two disposable histories with 128 and 136 prior migrations, synthetic signed sessions, simulated Auth lookup and a fake provider. Per history, 192 SQL decisions including 168 compared with existing reads, 144 API decisions, 17 identity and access controls and 55 candidate handler scenarios passed. A peer now gets 403 before provider lookup. Authorized first use reached the fake provider once. Enforced replay did not submit again. Transfer, conversion and number changes before the final check stopped delivery. Revoked replay withheld the receipt. A lost cancellation remained uncertain. Conversion during provider acceptance reproduced a history failure. Both paths returned accepted for review. Denial, dependency, grants, collision, repeat install and rollback controls passed. The historical 15-case first-use suite passed separately.
+
+**Other checks.** Local Deno 2.9.6 passed 60 handler and 139 related checks. The pinned draft failed 24 handler and 20 of 44 dispatcher checks with the new tests. Intentional interval leakage and changed migration or fixture hashes failed as expected. Shell syntax, workflow checks, changed-file ESLint, root `npx tsc --noEmit`, Vite and six existing browser checks passed. Vitest passed 531 files initially and the remaining six on isolated reruns with the pinned assets restored and unchanged timeouts. Four files and ten tests skipped. The compared application type checks retained 71 baseline errors. The matched lint scope retained nine errors and 129 warnings. Deno lint on the shared test module retained 14 findings. The full Docker workflow and its CI runtime remain unverified locally.
+
+**Timing spot checks.** In the unchanged production-build browser fixture, the desktop pending text appeared at a median 25.6 ms in Conversations and 35.3 ms on the contact, four trials each. Both 390 x 844 fixtures reproduced the expected pre-existing blocked Send control. Verify mobile separately in 2C. A different loopback experiment timed the new handler through its response with simulated acceptance. Direct took 58 and 72 ms, enforced 104 and 118 ms, first use 141 and 145 ms. One observation per path per history cannot establish a production latency budget.
+
+**Release hold.** Applied the new migration only to disposable databases. No push, remote SQL change, deployment, real provider traffic or S1 action. Primary remains `93fcf667` and held secondary `d47ecc8e`. Sender v65 and inbound v49 differ from the draft. Live migration status remains MIGRATIONS_FAILED with 422 entries. None of the three draft SMS migrations is present. Next review this patch for separate draft publication and isolated checks. Keep 09 blocked for the legacy number-only case, direct replay protection and the gap between checking and starting a send in 2B, browser receipts in 2C, inbound deduplication in 2D, incomplete claims, revocation, performance and release verification.
+
+---
+
 ## December 24, 2026 Pacific · BUGFIX · V1 item 09 · Stop test client refresh timers
 
 **Draft follow-up.** Chris approved the test-only correction and checks on [PR #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `97b86ba221899c07c46d3ebf8e506835ea0d0792`. Codex owns `fix/09-ordinary-sms-visibility` on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Task 09 stays active and 01 remains passive under §8.1.

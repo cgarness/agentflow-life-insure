@@ -23,6 +23,8 @@ const credential = crypto.randomUUID();
 const account = "AC" + crypto.randomUUID().replaceAll("-", "");
 const messageSid = () => "SM" + crypto.randomUUID().replaceAll("-", "");
 const sid = messageSid();
+const numberId = "PN" + "1".repeat(32), service = "MG" + "2".repeat(32);
+const encode = (data: Row) => btoa(JSON.stringify(data)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 const env: Record<string, string> = {
   SUPABASE_URL: origin, SUPABASE_ANON_KEY: crypto.randomUUID(), SUPABASE_SERVICE_ROLE_KEY: crypto.randomUUID(),
   TWILIO_AUTH_TOKEN: credential, TWILIO_ACCOUNT_SID: account,
@@ -54,7 +56,7 @@ class Fixture {
       { phone_number: otherLine, organization_id: other, status: "Active" },
     ],
     phone_settings: [{ organization_id: org, account_sid: account, auth_token: credential }],
-    sms_agency_policies: [], a2p_accounts: [],
+    sms_agency_policies: [], a2p_accounts: [], sms_dispatches: [],
   };
   messages: Row[] = [];
   activities: Row[] = [];
@@ -63,7 +65,17 @@ class Fixture {
   provider: URLSearchParams[] = [];
   errors: unknown[] = [];
   fail = "";
+  actor = owner;
+  claims: Row = { sub: owner, role: "authenticated", app_metadata: { organization_id: org } };
+  bearer = "";
+  smsMode = "off";
   permission = true;
+  access: unknown = true;
+  providerCalls = 0;
+  loseResponse = false;
+  providerReply = () => Response.json({ sid, status: "queued" });
+  afterPermission?: () => void;
+  afterPrepare?: () => void;
   identity?: Row;
   inboundSid = sid;
   afterSave?: () => void;
@@ -73,8 +85,8 @@ class Fixture {
     let rows = this.tables[table];
     assert.ok(rows, "Unexpected table " + table);
     for (const [key, value] of query) {
-      if (key === "select" || key === "limit") continue;
-      if (value.startsWith("eq.")) rows = rows.filter(r => r[key] === value.slice(3));
+      if (key === "select" || key === "limit" || key === "order") continue;
+      if (value.startsWith("eq.")) rows = rows.filter(r => String(r[key]) === value.slice(3));
       else if (value.startsWith("in.(")) rows = rows.filter(r => value.slice(4, -1).split(",").includes(String(r[key])));
       else if (value.startsWith("ilike.%")) rows = rows.filter(r => String(r[key]).endsWith(value.slice(7)));
       else assert.fail("Unexpected filter " + key);
@@ -97,13 +109,22 @@ class Fixture {
 
   async request(req: Request): Promise<Response> {
     const url = new URL(req.url);
+    if (url.origin !== origin) this.providerCalls++;
+    if (url.href === `https://api.twilio.com/2010-04-01/Accounts/${account}/IncomingPhoneNumbers/${numberId}.json` ||
+      url.href === `https://messaging.twilio.com/v1/Services/${service}/PhoneNumbers/${numberId}`) {
+      assert.equal(req.method, "GET");
+      return Response.json({ sid: numberId, service_sid: service, account_sid: account, phone_number: to, capabilities: { sms: true } });
+    }
     if (url.href === `https://api.twilio.com/2010-04-01/Accounts/${account}/Messages.json`) {
       assert.equal(req.method, "POST");
       this.provider.push(new URLSearchParams(await req.text()));
-      return Response.json({ sid, status: "queued" });
+      return this.providerReply();
     }
     assert.equal(url.origin, origin, "External transport denied");
-    if (url.pathname === "/auth/v1/user") return Response.json({ id: owner });
+    if (url.pathname === "/auth/v1/user") {
+      assert.equal(req.headers.get("authorization"), this.bearer);
+      return Response.json({ id: this.actor, app_metadata: { organization_id: org } });
+    }
     assert.ok(url.pathname.startsWith("/rest/v1/"));
     const path = url.pathname.slice("/rest/v1/".length);
     this.calls.push(path);
@@ -113,11 +134,42 @@ class Fixture {
     const data = await req.json();
     switch (path) {
       case "rpc/get_my_communications_agreement":
-        return Response.json({ accepted: true, actor_id: owner, organization_id: org, version: "fixture" });
-      case "rpc/sticky_number_guard": return Response.json({ voice: "off", sms: "off" });
+        return Response.json({ accepted: true, actor_id: this.actor, organization_id: org, version: "fixture" });
+      case "rpc/manual_sms_contact_access":
+        assert.equal(req.headers.get("authorization"), this.bearer);
+        assert.equal(req.headers.get("apikey"), env.SUPABASE_ANON_KEY);
+        assert.deepEqual(Object.keys(data).sort(), ["p_id", "p_org", "p_type"]);
+        assert.equal(data.p_org, org);
+        assert.equal(data.p_id, contact.id);
+        assert.ok(["lead", "client", "recruit"].includes(data.p_type));
+        return Response.json(this.access);
+      case "rpc/sms_describe_contact_sender":
+        return Response.json({ sms: { id: id(60), number: to } });
+      case "rpc/sticky_number_guard": return Response.json({ voice: "off", sms: this.smsMode });
+      case "rpc/sms_prepare_bound_dispatch":
+      case "rpc/sms_prepare_dispatch":
+      case "rpc/sms_prepare_first_contact_dispatch":
+        assert.equal(data.p_purpose, "manual");
+        assert.equal(data.p_actor, owner);
+        assert.equal(data.p_contact, contact.id);
+        assert.equal(data.p_type, "lead");
+        this.afterPrepare?.();
+        return Response.json({ state: "prepared", organization_id: org, request_key: data.p_key,
+          actor_id: owner, contact_id: data.p_contact, contact_type: data.p_type,
+          phone_e164: data.p_phone, body: data.p_body, purpose: data.p_purpose, affinity_number_id: id(60), from_number: to,
+          affinity_override: false, affinity_account_sid: account, affinity_service_sid: service });
+      case "rpc/sms_authorize_bound_dispatch":
+      case "rpc/sms_start_dispatch":
+      case "rpc/sms_start_first_contact_dispatch":
+      case "rpc/sms_cancel_prepared_dispatch":
+        return Response.json(true);
+      case "rpc/sms_finish_dispatch":
+        assert.equal(data.p_state, "accepted");
+        return Response.json({ state: "accepted", message_id: id(301), provider_sid: sid, provider_status: "queued" });
       case "rpc/phone_number_setup_managed": return Response.json({ managed: false });
       case "rpc/authorize_manual_sms_destination":
         assert.deepEqual(data, { p_org: org, p_actor: owner, p_phone: from });
+        this.afterPermission?.();
         return Response.json(this.permission);
       case "rpc/resolve_inbound_contact":
         assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
@@ -160,10 +212,24 @@ class Fixture {
     assert.equal(this.provider.length, 0);
   }
 
-  send() {
+  enforce() {
+    this.smsMode = "enforced";
+    Object.assign(this.tables.phone_numbers[0], { id: id(60), assignment_type: "agency", inbounds_only: false, twilio_sid: numberId });
+    this.tables.sms_agency_policies.push({ organization_id: org, enforced: true, send_enabled: true, selected_phone_ids: [id(60)] });
+    this.tables.a2p_accounts.push({ organization_id: org, enabled: true, sms_enforced: true, account_scope: "master", account_sid: account });
+    this.tables.a2p_registrations = [{ organization_id: org, account_sid: account, messaging_service_sid: service,
+      brand_status: "APPROVED", identity_status: "VERIFIED", campaign_status: "VERIFIED", last_synced_at: new Date().toISOString() }];
+    this.tables.a2p_numbers = [{ organization_id: org, phone_number_id: id(60), phone_sid: numberId,
+      messaging_service_sid: service, status: "registered" }];
+    return { actor_id: this.actor, organization_id: org, request_id: crypto.randomUUID(), expected_sender_id: id(60) };
+  }
+
+  send(changes: Row = {}) {
+    // The stubbed Auth endpoint verifies this same token and always returns current profile metadata.
+    this.bearer = "Bearer " + encode({ alg: "HS256" }) + "." + encode(this.claims) + ".synthetic";
     return outbound(new Request(origin + "/functions/v1/twilio-sms", {
-      method: "POST", headers: { Authorization: "Bearer " + crypto.randomUUID(), "Content-Type": "application/json" },
-      body: JSON.stringify({ from: to, to: from, body: text, contact_id: contact.id, contact_type: "lead" }),
+      method: "POST", headers: { Authorization: this.bearer, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: to, to: from, body: text, contact_id: contact.id, contact_type: "lead", ...changes }),
     }));
   }
 }
@@ -184,7 +250,9 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
       Deno.env.get = key => env[key];
       globalThis.fetch = async (input, init) => {
         try {
-          return await f.request(new Request(input, init));
+          const response = await f.request(new Request(input, init));
+          if (f.loseResponse && f.provider.length) return Promise.reject(new TypeError("Synthetic transport loss"));
+          return response;
         } catch (error) {
           f.errors.push(error); // The handlers deliberately swallow some notification failures.
           throw error;
@@ -386,4 +454,203 @@ scenario("suppressed destination reaches neither provider nor activity", async f
   assert.equal(reply.status, 403);
   assert.equal((await reply.json()).code, "SMS_SUPPRESSED");
   assert.deepEqual([f.provider, f.messages, f.activities, f.alerts], [[], [], [], []]);
+});
+
+for (const route of ["direct", "preview", "enforced", "first"]) {
+  scenario(route + " denies a searchable peer before any provider lookup", async f => {
+    f.actor = peer;
+    f.claims.sub = peer;
+    f.access = false;
+    const params: Row = route === "direct" ? {} : route === "preview" ? { action: "preview" } : f.enforce();
+    if (route === "first") Object.assign(params, { body: undefined, first_use: { sender_id: id(60), generation: 0, body: text } });
+    const reply = await f.send(params);
+    assert.equal(reply.status, 403);
+    assert.equal((await reply.json()).code, "CONTACT_SCOPE");
+    assert.equal(f.providerCalls, 0);
+    assert.ok(!f.calls.includes("rpc/sms_describe_contact_sender") && !f.calls.includes("rpc/phone_number_setup_managed"));
+    assert.deepEqual([f.messages, f.activities], [[], []]);
+  });
+}
+
+for (const type of ["client", "recruit", "lead"]) {
+  scenario(type + " direct uses the current link and ignores an older lead", async f => {
+    if (type !== "lead") f.tables[type + "s"].push({ ...contact, assigned_agent_id: owner });
+    const reply = await f.send({ contact_type: type, lead_id: id(888) });
+    assert.equal(reply.status, 200, await reply.text());
+    assert.equal(f.provider.length, 1);
+    assert.equal(f.calls.filter(c => c === "rpc/manual_sms_contact_access").length, 2);
+    const saved = f.messages[0];
+    assert.deepEqual([saved.contact_id, saved.contact_type, saved.created_by, saved.lead_id],
+      [contact.id, type, owner, type === "lead" ? contact.id : undefined]);
+    assert.equal(f.activities[0].contact_type, type);
+  });
+}
+
+scenario("only an absent current ID permits a legacy lead link", async f => {
+  const reply = await f.send({ contact_id: null, contact_type: undefined, lead_id: contact.id });
+  assert.equal(reply.status, 200, await reply.text());
+  assert.equal(f.messages[0].contact_id, contact.id);
+  assert.equal(f.messages[0].contact_type, "lead");
+  assert.equal(f.activities[0].contact_id, contact.id);
+});
+scenario("truly unlinked legacy requests remain separate for the Phase 2B decision", async f => {
+  const reply = await f.send({ contact_id: undefined, contact_type: undefined });
+  assert.equal(reply.status, 200, await reply.text());
+  assert.ok(f.calls.includes("rpc/authorize_manual_sms_destination"));
+  assert.equal(f.messages[0].contact_id, undefined);
+  assert.equal(f.activities.length, 0);
+});
+scenario("malformed or incomplete links never fall through to the old lead or bare path", async f => {
+  for (const fields of [{ contact_id: "" }, { contact_id: false }, { contact_id: "bad" },
+    { contact_type: null }, { contact_type: undefined }, { contact_type: "unknown" },
+    { contact_id: null, contact_type: "client" }, { contact_id: null, lead_id: "" },
+    { contact_id: null, contact_type: null, lead_id: null }]) {
+    const res = await f.send({ lead_id: contact.id, ...fields });
+    assert.equal(res.status, 403, JSON.stringify(fields));
+  }
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("invalid session or asserted identity cannot be repaired by current Auth metadata", async f => {
+  for (const fields of [{ sub: peer }, { app_metadata: {} }, { app_metadata: null },
+    { app_metadata: { organization_id: "" } }, { app_metadata: { organization_id: other } }]) {
+    const saved = f.claims;
+    f.claims = { ...saved, ...fields };
+    assert.equal((await f.send()).status, 403);
+    f.claims = saved;
+  }
+  for (const fields of [{ actor_id: peer }, { organization_id: other }, { view_as: true }]) {
+    assert.equal((await f.send(fields)).status, 403);
+  }
+  f.tables.profiles.find(p => p.id === owner)!.status = "Inactive";
+  assert.equal((await f.send()).status, 403);
+  assert.ok(!f.calls.includes("leads") && !f.calls.includes("rpc/manual_sms_contact_access"));
+  assert.equal(f.providerCalls, 0);
+});
+scenario("missing or malformed permission answers never grant access", async f => {
+  for (const invalid of [null, "true", {}]) {
+    f.access = invalid;
+    assert.equal((await f.send()).status, 403);
+  }
+  f.fail = "rpc/manual_sms_contact_access";
+  assert.equal((await f.send()).status, 503);
+  assert.equal(f.providerCalls, 0);
+});
+scenario("direct rechecks access, phone and conversion after destination authorization", async f => {
+  for (const change of ["transfer", "phone", "conversion"]) {
+    f.afterPermission = () => {
+      if (change === "transfer") f.access = false;
+      if (change === "phone") f.tables.leads[0].phone = otherLine;
+      if (change === "conversion") f.tables.clients.push({ id: id(99), lead_id: contact.id, organization_id: org });
+    };
+    const res = await f.send();
+    assert.equal((await res.json()).code, change === "transfer" ? "CONTACT_SCOPE" :
+      change === "phone" ? "CONTACT_CHANGED" : "CONTACT_CONVERTED");
+    f.access = true;
+    f.tables.leads[0].phone = from;
+  }
+  assert.equal(f.provider.length, 0);
+});
+scenario("direct accepted with failed history has a distinct non-retryable result", async f => {
+  f.fail = "messages";
+  const reply = await f.send();
+  assert.equal(reply.status, 503);
+  assert.equal((await reply.json()).code, "SEND_ACCEPTED_REVIEW");
+  assert.equal(f.provider.length, 1);
+  assert.deepEqual(f.activities, []);
+});
+scenario("malformed provider success never creates a saved message", async f => {
+  f.providerReply = () => Response.json({ sid: "bad", status: "queued" });
+  const reply = await f.send();
+  assert.equal(reply.status, 503);
+  assert.equal((await reply.json()).code, "SEND_UNCERTAIN");
+  assert.equal(f.provider.length, 1);
+  assert.deepEqual([f.messages, f.activities], [[], []]);
+});
+
+for (const route of ["assigned", "override", "first", "unbound"]) {
+  scenario(route + " requires current access and submits exactly once", async f => {
+    const params: Row = f.enforce();
+    if (route === "unbound") f.smsMode = "off";
+    if (route === "first") Object.assign(params, { body: undefined, first_use: { sender_id: id(60), generation: 0, body: text } });
+    if (route === "override") params.override_sender_id = id(60);
+    const res = await f.send(params);
+    assert.equal(res.status, 200, await res.text());
+    assert.equal(f.providerCalls, 3); // registration and membership lookups plus one submission
+    assert.equal(f.provider.length, 1);
+    assert.deepEqual(Object.fromEntries(f.provider[0]), { From: to, To: from, Body: text, MessagingServiceSid: service });
+    assert.ok(f.calls.includes(route === "first" ? "rpc/sms_start_first_contact_dispatch" : "rpc/sms_start_dispatch"));
+    assert.ok(f.calls.indexOf("rpc/manual_sms_contact_access") < f.calls.indexOf("rpc/phone_number_setup_managed"));
+    assert.ok(f.calls.lastIndexOf("rpc/manual_sms_contact_access") > f.calls.indexOf("rpc/phone_number_setup_managed"));
+  });
+}
+
+scenario("transfer after preparation cancels the reservation before handoff", async f => {
+  f.afterPrepare = () => f.access = false;
+  const res = await f.send(f.enforce());
+  assert.equal(res.status, 403, await res.text());
+  assert.ok(f.calls.includes("rpc/sms_cancel_prepared_dispatch"));
+  assert.ok(!f.calls.includes("rpc/sms_start_dispatch"));
+  assert.equal(f.providerCalls, 2);
+  assert.equal(f.provider.length, 0);
+});
+
+scenario("revoked replay with a prior dispatch hides the receipt and cannot prove non-send", async f => {
+  const params = f.enforce();
+  f.tables.sms_dispatches.push({ organization_id: org, actor_id: owner, request_key: "manual:" + owner + ":" + params.request_id,
+    state: "accepted", message_id: id(301), provider_sid: sid });
+  f.access = false;
+  const result = await (await f.send(params)).json();
+  assert.equal(result.code, "SEND_REVIEW");
+  assert.ok(!result.message_id && !result.provider_message_id);
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("manual preview checks again before returning the sender, without sending", async f => {
+  const res = await f.send({ action: "preview" });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).sms.number, to);
+  assert.ok(f.calls.lastIndexOf("rpc/manual_sms_contact_access") > f.calls.indexOf("rpc/sms_describe_contact_sender"));
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("versioned or enforced sends cannot omit the link", async f => {
+  const bare = { contact_id: undefined, contact_type: undefined };
+  assert.equal((await f.send({ ...bare, actor_id: owner, organization_id: org, request_id: id(1001) })).status, 403);
+  f.enforce();
+  assert.equal((await f.send(bare)).status, 403);
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("a failed activity cannot negate a saved direct receipt", async f => {
+  f.fail = "contact_activities";
+  const res = await f.send();
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).message_id, id(301));
+  assert.equal(f.provider.length, 1);
+});
+
+scenario("a lost sender on a prior unbound intent cannot prove non-send", async f => {
+  const params = f.enforce();
+  f.smsMode = "off";
+  f.tables.a2p_numbers = [];
+  f.tables.sms_dispatches.push({ organization_id: org, actor_id: owner, request_key: "manual:" + owner + ":" + params.request_id,
+    state: "attempting" });
+  assert.equal((await (await f.send(params)).json()).code, "SEND_REVIEW");
+  assert.equal((await (await f.send({ ...params, request_id: id(555) })).json()).code, "SENDER_NOT_SELECTED");
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("full international destination must match, including country code", async f => {
+  f.tables.leads[0].phone = "+442025550101";
+  assert.equal((await f.send()).status, 403);
+  assert.equal(f.providerCalls, 0);
+});
+
+scenario("provider transport loss leaves a direct send unconfirmed", async f => {
+  f.loseResponse = true;
+  const result = await f.send();
+  assert.equal((await result.json()).code, "SEND_UNCERTAIN");
+  assert.equal(f.provider.length, 1);
+  assert.equal(f.messages.length, 0);
 });

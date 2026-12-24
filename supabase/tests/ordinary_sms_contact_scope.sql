@@ -26,6 +26,26 @@ SELECT pg_temp.sms_expect((
   WHERE p.oid='private.sms_preview_visible(uuid,uuid,text)'::regprocedure
 ),'predicate stays private and runs with caller permissions');
 
+SELECT pg_temp.sms_expect((
+  SELECT NOT p.prosecdef AND p.provolatile='s' AND p.proconfig=ARRAY['search_path=""']
+    AND p.prorettype='boolean'::regtype AND NOT p.proretset
+    AND p.proargnames=ARRAY['p_org','p_id','p_type']
+    AND p.prosqlbody IS NOT NULL AND EXISTS (
+      SELECT FROM pg_catalog.pg_depend d
+      WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_proc'::regclass
+        AND d.refobjid='private.sms_preview_visible(uuid,uuid,text)'::regprocedure
+    )
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+    AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+    AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+    AND NOT EXISTS (
+      SELECT FROM pg_catalog.aclexplode(p.proacl) a
+      WHERE a.grantee<>p.proowner AND (a.grantee<>'authenticated'::regrole OR a.is_grantable)
+    )
+  FROM pg_catalog.pg_proc p
+  WHERE p.oid='public.manual_sms_contact_access(uuid,uuid,text)'::regprocedure
+),'manual check binds the private predicate once and executes only for authenticated callers');
+
 -- A and B each have a manager, one direct report and an unrelated peer.
 INSERT INTO public.organizations(id, name)
 VALUES (pg_temp.sms_id(1),'SMS access A'), (pg_temp.sms_id(2),'SMS access B');
@@ -89,6 +109,22 @@ BEGIN
   END IF;
 END $$;
 
+-- An independent expectation for every typed parent. A NULL decision fails
+-- the test, including for a parent that the authenticated actor cannot see.
+CREATE FUNCTION pg_temp.sms_manual(expected integer[], label text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE target record; actual boolean;
+BEGIN
+  FOR target IN SELECT * FROM (VALUES
+    (101,1,'lead'), (102,1,'lead'), (103,1,'lead'), (104,1,'lead'),
+    (111,1,'client'), (112,1,'recruit'), (201,2,'lead')
+  ) f(id,org,kind) LOOP
+    actual := public.manual_sms_contact_access(pg_temp.sms_id(target.org),pg_temp.sms_id(target.id),target.kind);
+    IF actual IS DISTINCT FROM (target.id=ANY(expected)) THEN
+      RAISE EXCEPTION 'Manual SMS: % contact % got %',label,target.id,actual;
+    END IF;
+  END LOOP;
+END $$;
+
 -- The two agencies intentionally share a phone number. Only the current contact link is authority.
 INSERT INTO public.leads(id,organization_id,user_id,assigned_agent_id,imported_by_user_id,phone)
 SELECT pg_temp.sms_id(k),pg_temp.sms_id(o),pg_temp.sms_id(u),pg_temp.sms_id(u),pg_temp.sms_id(i),phone
@@ -98,6 +134,25 @@ INSERT INTO public.clients(id,organization_id,assigned_agent_id)
 VALUES (pg_temp.sms_id(111),pg_temp.sms_id(1),pg_temp.sms_id(14));
 INSERT INTO public.recruits(id,organization_id,assigned_agent_id)
 VALUES (pg_temp.sms_id(112),pg_temp.sms_id(1),pg_temp.sms_id(13));
+
+-- Check the same contacts before any message, activity or notification exists.
+SAVEPOINT first_manual_sms;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(13,'Agent');
+SELECT set_config('request.jwt.claim.sub','',true); -- only the JWT claims, as sent by PostgREST
+SELECT pg_temp.sms_manual('{101,112}','first lead and recruit send');
+SELECT pg_temp.sms_login(14,'Agent');
+SELECT pg_temp.sms_manual('{102,111}','first client send, hidden lead denied');
+SELECT pg_temp.sms_login(12,'Team Leader');
+SELECT pg_temp.sms_manual('{101,104,112}','first send to self or downline');
+SELECT pg_temp.sms_login(11,'Admin');
+SELECT pg_temp.sms_manual('{101,102,103,104,111,112}','first send in home agency only');
+SELECT pg_temp.sms_expect(NOT EXISTS (
+  SELECT FROM (VALUES (1,101,'client'),(1,101,NULL),(1,101,'unknown'),(1,201,'lead'),
+    (1,999,'lead'),(1,NULL,'lead'),(NULL,101,'lead')) f(org,id,kind)
+  WHERE public.manual_sms_contact_access(pg_temp.sms_id(org),pg_temp.sms_id(id),kind) IS DISTINCT FROM false
+),'Admin denied bad types, missing or foreign parents and null inputs');
+ROLLBACK TO SAVEPOINT first_manual_sms;
 
 INSERT INTO public.messages(id,organization_id,contact_id,contact_type,lead_id,direction,body,from_number,to_number)
 SELECT pg_temp.sms_id(k),pg_temp.sms_id(o),pg_temp.sms_id(c),kind,pg_temp.sms_id(l),dir,
@@ -214,6 +269,7 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(14,'Agent');
 SELECT pg_temp.sms_expect(NOT EXISTS(SELECT FROM public.leads WHERE id=pg_temp.sms_id(101)),'peer lacks parent lead');
 SELECT pg_temp.sms_rows(ARRAY[304,305],'peer cannot read unrelated inbound, outbound or legacy texts');
+SELECT pg_temp.sms_manual('{102,111}','peer owns converted client');
 SELECT pg_temp.sms_expect(NOT EXISTS (SELECT FROM public.notifications WHERE id=pg_temp.sms_id(701)),
                           'peer cannot read owner notification');
 SELECT pg_temp.sms_previews('{803,805}','{706}','peer own rows only');
@@ -222,12 +278,14 @@ SELECT pg_temp.sms_expect(public.is_ancestor_of(auth.uid(),pg_temp.sms_id(13))
    AND NOT public.is_ancestor_of(auth.uid(),pg_temp.sms_id(14)), 'agency A hierarchy fixture');
 SELECT pg_temp.sms_expect(NOT EXISTS(SELECT FROM public.leads WHERE id=pg_temp.sms_id(102)),'leader lacks unrelated lead');
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,306,308,317],'leader sees self and downline only');
+SELECT pg_temp.sms_manual('{101,104,112}','leader with history');
 SELECT pg_temp.sms_previews('{801,802,806,810}','{703}','leader sees self and downline only');
 SELECT pg_temp.sms_login(13,'Agent',613);
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,306,317],'older session retains ordinary but not automated history');
 SELECT pg_temp.sms_login(13,'Agent');
 SELECT public.automation_session_context();
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,306,317,318],'owner has ordinary and authorized automated history');
+SELECT pg_temp.sms_manual('{101,112}','old lead grants no access to converted client');
 SELECT pg_temp.sms_expect(EXISTS (SELECT FROM public.notifications WHERE id=pg_temp.sms_id(701)),
                           'owner sees notification');
 SELECT pg_temp.sms_expect(EXISTS (SELECT FROM public.notifications WHERE id=pg_temp.sms_id(721)),
@@ -243,20 +301,25 @@ SELECT pg_temp.sms_expect(EXISTS (SELECT FROM public.messages WHERE id=pg_temp.s
                           'owner can read back a saved send receipt');
 SELECT pg_temp.sms_login(11,'Admin');
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,304,305,306,307,308,317],'agency Admin requires a resolvable same-agency contact');
+SELECT pg_temp.sms_manual('{101,102,103,104,111,112}','Admin with history');
 SELECT pg_temp.sms_previews('{801,802,803,804,805,806,810}','{705}','agency Admin requires a resolvable same-agency contact');
 SELECT pg_temp.sms_history(true);
 SELECT pg_temp.sms_login(21,'Admin');
 SELECT pg_temp.sms_rows(ARRAY[309],'other agency Admin');
+SELECT pg_temp.sms_manual('{201}','group member Admin');
 SELECT pg_temp.sms_previews('{809}','{}','other agency Admin');
 SELECT pg_temp.sms_login(22,'Team Leader');
 SELECT pg_temp.sms_expect(public.is_ancestor_of(auth.uid(),pg_temp.sms_id(23)), 'agency B hierarchy fixture');
 SELECT pg_temp.sms_rows(ARRAY[309],'other agency leader');
+SELECT pg_temp.sms_manual('{201}','group member leader');
 SELECT pg_temp.sms_previews('{809}','{}','other agency leader');
 SELECT pg_temp.sms_login(23,'Agent');
 SELECT pg_temp.sms_rows(ARRAY[309],'other agency owner');
+SELECT pg_temp.sms_manual('{201}','same phone in another agency');
 SELECT pg_temp.sms_previews('{809}','{708}','other agency owner');
 SELECT pg_temp.sms_login(24,'Agent');
 SELECT pg_temp.sms_rows('{}','other agency peer');
+SELECT pg_temp.sms_manual('{}','group member peer');
 SELECT pg_temp.sms_previews('{}','{}','other agency peer');
 -- A SELECT change must leave cross-agency writes forbidden. No transmission takes place.
 DO $$
@@ -273,9 +336,11 @@ SELECT pg_temp.sms_expect(NOT EXISTS (
   SELECT FROM public.messages WHERE automation_message_id IS NULL OR organization_id<>pg_temp.sms_id(1)
 ), 'conflicting organization claim');
 SELECT pg_temp.sms_previews('{}','{}','conflicting organization claim');
+SELECT pg_temp.sms_manual('{}','conflicting organization');
 SELECT pg_temp.sms_login(14,'Admin');
 SELECT pg_temp.sms_rows(ARRAY[304,305],'stale Admin claim cannot grant peer access');
 SELECT pg_temp.sms_previews('{803,805}','{706}','stale Admin claim cannot grant peer access');
+SELECT pg_temp.sms_manual('{102,111}','stale Admin claim');
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
 
@@ -291,10 +356,12 @@ SELECT pg_temp.sms_expect((SELECT count(*)=2 FROM public.leads WHERE id IN (pg_t
 SELECT pg_temp.sms_expect(public.contact_history_contact_visible(pg_temp.sms_id(1),pg_temp.sms_id(101),'lead'),
                           'contact visibility alone would incorrectly include this conversation');
 SELECT pg_temp.sms_rows(ARRAY[304,305],'search access does not authorize peer or unassigned SMS');
+SELECT pg_temp.sms_manual('{102,111}','pooled peer and unassigned lead denied');
 SELECT pg_temp.sms_previews('{803,805}','{706}','search access does not authorize peer or unassigned SMS');
 SELECT pg_temp.sms_history(false);
 SELECT pg_temp.sms_login(12,'Team Leader');
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,306,308,317],'leader pool access does not add unrelated conversations');
+SELECT pg_temp.sms_manual('{101,104,112}','pool cannot extend hierarchy');
 SELECT pg_temp.sms_previews('{801,802,806,810}','{703}','leader pool access does not add unrelated conversations');
 SELECT pg_temp.sms_history(true);
 RESET ROLE;
@@ -318,6 +385,7 @@ SELECT pg_temp.sms_login(14,'Super Admin');
 SELECT set_config('request.jwt.claims',
   (current_setting('request.jwt.claims')::jsonb || '{"is_super_admin":true}'::jsonb)::text,true);
 SELECT pg_temp.sms_previews('{803,805}','{706}','no elevated access from claim alone');
+SELECT pg_temp.sms_manual('{102,111}','stale platform claim');
 ROLLBACK TO SAVEPOINT stale_platform_claim;
 
 SAVEPOINT missing_tenant;
@@ -327,9 +395,34 @@ SELECT set_config('request.jwt.claims',
   (current_setting('request.jwt.claims')::jsonb #- '{app_metadata,organization_id}')::text,true);
 SELECT pg_temp.sms_expect(NOT EXISTS(SELECT FROM public.notifications WHERE type='inbound_sms'),
   'missing tenant claim must close SMS alerts without breaking notification reads');
+SELECT pg_temp.sms_manual('{}','missing organization');
 SELECT pg_temp.sms_expect(EXISTS(SELECT FROM public.notifications WHERE id=pg_temp.sms_id(721)),
   'missing tenant claim leaves unrelated notifications under their own policy');
 ROLLBACK TO SAVEPOINT missing_tenant;
+
+-- PostgREST sets request.jwt.claims. A missing or inconsistent subject must
+-- never fall back to another session's identity, even for an owned parent.
+SAVEPOINT invalid_manual_session;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(13,'Agent');
+DO $$
+DECLARE claims jsonb := auth.jwt(); invalid jsonb;
+BEGIN
+  FOREACH invalid IN ARRAY ARRAY[
+    claims - 'sub', claims || '{"sub":"malformed"}'::jsonb,
+    claims || jsonb_build_object('sub',pg_temp.sms_id(14)),
+    claims - 'role', claims || '{"role":"service_role"}'::jsonb,
+    jsonb_set(claims,'{app_metadata,organization_id}','""'),
+    jsonb_set(claims,'{app_metadata,organization_id}','"invalid"')
+  ] LOOP
+    PERFORM set_config('request.jwt.claims',invalid::text,true);
+    PERFORM pg_temp.sms_manual('{}','invalid or conflicting session');
+  END LOOP;
+  PERFORM set_config('request.jwt.claim.sub','',true);
+  PERFORM set_config('request.jwt.claims',(claims || '{"sub":"malformed"}'::jsonb)::text,true);
+  PERFORM pg_temp.sms_manual('{}','malformed subject before auth.uid cast');
+END $$;
+ROLLBACK TO SAVEPOINT invalid_manual_session;
 
 SAVEPOINT agreement_missing;
 DELETE FROM private.communications_agreement_acceptances WHERE actor_id=pg_temp.sms_id(13);
@@ -341,11 +434,21 @@ ROLLBACK TO SAVEPOINT agreement_missing;
 SELECT pg_temp.sms_expect(EXISTS(SELECT FROM private.communications_agreement_acceptances
   WHERE actor_id=pg_temp.sms_id(13)),'restore agreement for transfer tests');
 
+SAVEPOINT deleted_downline;
+UPDATE public.profiles SET status='Deleted' WHERE id=pg_temp.sms_id(13);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(12,'Team Leader');
+SELECT pg_temp.sms_expect(EXISTS (SELECT FROM public.leads WHERE id=pg_temp.sms_id(101)),
+                          'search still returns a lead owned by a deleted member');
+SELECT pg_temp.sms_manual('{104}','deleted downline cannot authorize a leader');
+ROLLBACK TO SAVEPOINT deleted_downline;
+
 SAVEPOINT leader_downgrade;
 UPDATE public.profiles SET role='Agent' WHERE id=pg_temp.sms_id(12);
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(12,'Team Leader');
 SELECT pg_temp.sms_rows(ARRAY[308],'demoted leader retains only own conversation despite stale claim');
+SELECT pg_temp.sms_manual('{104}','demoted leader');
 SELECT pg_temp.sms_previews('{810}','{}','demoted leader retains only own conversation despite stale claim');
 ROLLBACK TO SAVEPOINT leader_downgrade;
 
@@ -353,6 +456,7 @@ UPDATE public.leads SET user_id=pg_temp.sms_id(14),assigned_agent_id=pg_temp.sms
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(13,'Agent');
 SELECT pg_temp.sms_rows(ARRAY[306],'previous owner loses transferred texts including automated history');
+SELECT pg_temp.sms_manual('{112}','previous owner loses lead');
 SELECT pg_temp.sms_previews('{806}','{707}','previous owner loses transferred texts including automated history');
 SELECT pg_temp.sms_history(false);
 WITH touched AS (
@@ -361,10 +465,12 @@ WITH touched AS (
 SELECT pg_temp.sms_expect(NOT EXISTS (SELECT FROM touched),'old owner cannot dismiss a revoked alert');
 SELECT pg_temp.sms_login(12,'Team Leader');
 SELECT pg_temp.sms_rows(ARRAY[306,308],'previous hierarchy loses transferred texts');
+SELECT pg_temp.sms_manual('{104,112}','previous leader loses lead');
 SELECT pg_temp.sms_previews('{806,810}','{}','previous hierarchy loses transferred texts');
 SELECT pg_temp.sms_history(false);
 SELECT pg_temp.sms_login(14,'Agent');
 SELECT pg_temp.sms_rows(ARRAY[301,302,303,304,305,317],'new owner gains lead texts and keeps the converted client');
+SELECT pg_temp.sms_manual('{101,102,111}','new owner gains lead');
 SELECT pg_temp.sms_previews('{801,802,803,805}','{702,706}','new owner gains lead texts and keeps the converted client');
 SELECT pg_temp.sms_history(true);
 RESET ROLE;
@@ -375,12 +481,15 @@ UPDATE public.profiles SET status='Inactive' WHERE id=pg_temp.sms_id(14);
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(11,'Admin');
 SELECT pg_temp.sms_rows('{}','demotion takes effect before token refresh');
+SELECT pg_temp.sms_manual('{}','demoted Admin');
 SELECT pg_temp.sms_previews('{}','{}','demotion takes effect before token refresh');
 SELECT pg_temp.sms_login(14,'Agent');
 SELECT pg_temp.sms_rows('{}','inactive account');
+SELECT pg_temp.sms_manual('{}','inactive owner');
 SELECT pg_temp.sms_previews('{}','{}','inactive account');
 SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
 SELECT pg_temp.sms_rows('{}','cleared identity');
+SELECT pg_temp.sms_manual('{}','cleared identity');
 -- A signed-out browser uses anon. Keeping authenticated with empty claims
 -- triggers the pre-existing get_org_id() fallback loop in the activity policy.
 SET LOCAL ROLE anon;
@@ -388,6 +497,7 @@ SELECT pg_temp.sms_previews('{}','{}','signed out');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(23,'Agent');
 SELECT pg_temp.sms_rows(ARRAY[309],'new identity after sign-out');
+SELECT pg_temp.sms_manual('{201}','new login');
 SELECT pg_temp.sms_previews('{809}','{708}','new identity after sign-out');
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);

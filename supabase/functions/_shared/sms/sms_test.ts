@@ -4,6 +4,7 @@ import {
   phone,
   purpose,
   signedHeaders,
+  SmsError,
   verifyRequest,
 } from "./wire.ts";
 import { dispatch } from "./dispatch.ts";
@@ -93,7 +94,7 @@ Deno.test("confirmation wording follows exact enrolled purposes", () => {
   assert.throws(() => confirmationBody("Other", ["marketing"]));
 });
 // Query double only for Edge boundary. SQL harness exercises real transactions, constraints and privileges.
-function fixture(managed = false, legacyWebsite = false) {
+function fixture(managed = false, legacyWebsite = false, sticky = false) {
   const rows: Record<string, any[]> = {
     sms_agency_policies: [structuredClone(p)],
     phone_numbers: [{
@@ -134,6 +135,7 @@ function fixture(managed = false, legacyWebsite = false) {
     profiles: [{ id: profile, organization_id: org, status: "Active" }],
   };
   let receipt: any = null, blocked = false, posts = 0, mode = "ok", checks = 0;
+  const events: string[] = [];
   const db = {
     from: (table: string) => {
       let columns = "*";
@@ -158,6 +160,8 @@ function fixture(managed = false, legacyWebsite = false) {
           return q;
         },
         then: (resolve: any) => {
+          if (table === "clients") events.push("conversion");
+          if (patch && mode === "persist-throw") throw Error("audit unavailable");
           const all = table === "sms_dispatches" && receipt
             ? [receipt]
             : rows[table] ?? [];
@@ -178,7 +182,7 @@ function fixture(managed = false, legacyWebsite = false) {
       return q;
     },
     rpc: async (name: string, args: any) => {
-      if (name === "sticky_number_guard") return { data: { voice: "off", sms: "off" }, error: null };
+      if (name === "sticky_number_guard") return { data: { voice: "off", sms: sticky ? "enforced" : "off" }, error: null };
       if (name === "automation_legacy_sms_website_route") {
         assert.deepEqual(args, { p_org: org, p_from: "+19095550100", p_recipient: receipt ? null : "+19095551001" });
         return { data: legacyWebsite, error: null };
@@ -191,11 +195,14 @@ function fixture(managed = false, legacyWebsite = false) {
           policy_selected: rows.sms_agency_policies[0]?.selected_phone_ids.includes(num) === true,
         } : { managed: false }, error: null };
       }
-      if (name === "sms_prepare_dispatch") {
+      if (name.startsWith("sms_prepare_")) {
+        events.push(name);
         receipt ??= {
           state: "prepared",
           organization_id: org,
           request_key: args.p_key,
+          phone_e164: args.p_phone,
+          body: args.p_body,
           from_number: args.p_from,
           purpose: args.p_purpose,
           evidence_ids: args.p_evidence,
@@ -203,16 +210,44 @@ function fixture(managed = false, legacyWebsite = false) {
           contact_id: args.p_contact,
           contact_type: args.p_type,
           confirmation_id: args.p_confirmation,
+          ...(sticky && {
+            affinity_role: args.p_generation != null ? "first_contact" : args.p_override ? "one_text" : "customer",
+            affinity_number_id: args.p_expected,
+            affinity_account_sid: sid("AC"),
+            affinity_service_sid: sid("MG"),
+            affinity_override: !!args.p_override,
+          }),
         };
+        if (mode === "mismatch") return { data: { ...receipt, contact_id: id(88) }, error: null };
         return { data: structuredClone(receipt), error: null };
       }
-      if (name === "sms_start_dispatch") {
+      if (name === "sms_authorize_bound_dispatch") return { data: true, error: null };
+      if (name === "sms_cancel_prepared_dispatch") {
+        events.push("cancel");
+        assert.deepEqual(args, { p_org: receipt.organization_id, p_key: receipt.request_key });
+        if (mode === "cancel-throw") throw Error("connection lost");
+        if (mode === "cancel-error") return { data: true, error: { message: "unavailable" } };
+        if (mode === "cancel-malformed") return { data: "false", error: null };
+        if (mode === "cancel-lost") receipt.state = "attempting";
+        if (mode === "cancel-accepted") Object.assign(receipt, {
+          state: "accepted", message_id: id(9), provider_sid: sid("SM"), provider_status: "queued",
+        });
+        if (receipt.state !== "prepared") return { data: false, error: null };
+        receipt.state = "failed";
+        receipt.error_code = "pre_handoff_cancelled";
+        return { data: true, error: null };
+      }
+      if (name === "sms_start_dispatch" || name === "sms_start_first_contact_dispatch") {
+        events.push(name);
         if (blocked) return { data: null, error: { message: "suppressed" } };
+        if (mode === "start-malformed") return { data: "false", error: null };
         const started = receipt.state === "prepared";
         if (started) receipt.state = "attempting";
+        if (mode === "start-lost") throw Error("connection lost");
         return { data: started, error: null };
       }
       if (name === "sms_finish_dispatch") {
+        if (mode === "persist-throw") throw Error("connection lost");
         if (mode === "persist-fail" && args.p_state === "accepted") {
           return {
             data: null,
@@ -223,6 +258,7 @@ function fixture(managed = false, legacyWebsite = false) {
           state: args.p_state,
           provider_sid: args.p_sid,
           provider_status: args.p_status,
+          error_code: args.p_error,
           message_id: id(9),
         });
         return { data: structuredClone(receipt), error: null };
@@ -257,6 +293,10 @@ function fixture(managed = false, legacyWebsite = false) {
     }
     if (url.includes("/Messages.json")) {
       posts++;
+      if (mode === "null-reply") return Response.json(null);
+      if (mode === "blank-status") return Response.json({ sid: sid("SM"), status: " " });
+      if (mode === "array-sid") return Response.json({ sid: [sid("SM")], status: "queued" });
+      if (mode === "conflict") return Response.json({ sid: sid("SM"), code: 21612 }, { status: 400 });
       if (mode === "timeout") throw Error("timeout");
       if (mode === "21610") {
         return Response.json({ code: 21610 }, { status: 400 });
@@ -274,6 +314,7 @@ function fixture(managed = false, legacyWebsite = false) {
   return {
     db,
     rows,
+    events,
     transport,
     mode: (v: string) => {
       mode = v;
@@ -426,6 +467,174 @@ const manualInput = {
   purpose: undefined,
   verifyRecipient: async () => {},
 };
+
+for (const sender of ["off", "bound", "override", "first"]) {
+  const request = {
+    ...manualInput,
+    expectedSenderId: num,
+    overrideSenderId: sender === "override" ? num : undefined,
+    firstContact: sender === "first" ? { senderId: num, generation: 0 } : undefined,
+  };
+  const start = sender === "first" ? "sms_start_first_contact_dispatch" : "sms_start_dispatch";
+  const prepare = sender === "first" ? "sms_prepare_first_contact_dispatch"
+    : sender === "off" ? "sms_prepare_dispatch" : "sms_prepare_bound_dispatch";
+  Deno.test(`manual ${sender} rechecks after conversion, cancels on loss and never reuses the intent`, async () => {
+    const f = fixture(false, false, sender !== "off"), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    try {
+      await assert.rejects(dispatch(f.db, { ...request, verifyRecipient: () => {
+        f.events.push("verify");
+        return f.events.includes("conversion")
+          ? Promise.reject(new SmsError("SEND_SCOPE", "Access changed.", 403)) : Promise.resolve();
+      } }, f.transport), { code: "SEND_SCOPE", status: 403 });
+      assert.deepEqual(f.events, [prepare, "conversion", "verify", "cancel"]);
+      assert.equal(f.receipt().error_code, "pre_handoff_cancelled");
+      await assert.rejects(dispatch(f.db, request, f.transport), { code: "SEND_REVIEW" });
+      assert.equal(f.posts(), 0);
+      assert.equal(f.checks(), 0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+  Deno.test(`manual ${sender} checks authority after resolving a replay, including a converted lead`, async () => {
+    const f = fixture(false, false, sender !== "off"), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    const send = () => dispatch(f.db, { ...request, verifyRecipient: () => {
+      f.events.push("verify");
+      if (f.events.includes(prepare) && f.receipt().state === "accepted") {
+        return Promise.reject(new SmsError("CONTACT_CHANGED", "Phone changed.", 403));
+      }
+      return Promise.resolve();
+    } }, f.transport);
+    try {
+      assert.equal((await send())?.replayed, false);
+      assert.equal(f.events.at(-1), start);
+      f.events.length = 0;
+      await assert.rejects(send(), { code: "SEND_REVIEW" });
+      assert.deepEqual(f.events.slice(-3), [prepare, "conversion", "verify"]);
+      assert.equal((await dispatch(f.db, request, f.transport))?.replayed, true);
+      f.rows.clients = [{ id: id(7), organization_id: org, lead_id: request.contactId }];
+      await assert.rejects(dispatch(f.db, request, f.transport), { code: "SEND_REVIEW" });
+      assert.equal(f.receipt().state, "accepted");
+      assert.equal(f.events.includes("cancel"), false);
+      assert.equal(f.posts(), 1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+}
+for (const mode of ["cancel-lost", "cancel-error", "cancel-throw", "cancel-malformed", "start-lost"]) {
+  Deno.test(`manual ${mode} keeps the attempt unresolved without a retry`, async () => {
+    const f = fixture(), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    f.mode(mode);
+    try {
+      const request = { ...manualInput, verifyRecipient: () => mode === "start-lost"
+        ? Promise.resolve() : Promise.reject(new SmsError("SEND_SCOPE", "Transferred.", 403)) };
+      await assert.rejects(dispatch(f.db, request, f.transport), { code: "SEND_UNCERTAIN", status: 503 });
+      assert.equal(f.receipt().state, mode.endsWith("lost") ? "attempting" : "prepared");
+      f.mode("ok");
+      await assert.rejects(dispatch(f.db, manualInput, f.transport), { code: "SEND_REVIEW" });
+      assert.equal(f.events.filter((event) => event === "cancel").length, 1);
+      assert.equal(f.posts(), 0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+}
+Deno.test("a competing acceptance survives a lost cancellation and remains private after transfer", async () => {
+  const f = fixture(false, false, true), original = globalThis.fetch;
+  globalThis.fetch = f.transport;
+  f.mode("cancel-accepted");
+  const request = { ...manualInput, expectedSenderId: num };
+  const denied = () => dispatch(f.db, { ...request,
+    verifyRecipient: () => Promise.reject(new SmsError("SEND_SCOPE", "Transferred.", 403)),
+  }, f.transport);
+  try {
+    await assert.rejects(denied(), { code: "SEND_UNCERTAIN" });
+    assert.equal(f.receipt().state, "accepted");
+    await assert.rejects(denied(), { code: "SEND_REVIEW" });
+    assert.equal(f.events.filter((event) => event === "cancel").length, 1);
+    const recovered = await dispatch(f.db, request, f.transport);
+    assert.equal(recovered?.replayed, true);
+    assert.equal(recovered?.message_id, id(9));
+    assert.equal(f.posts(), 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+Deno.test("manual dispatch requires a matching reservation and an affirmative start", async () => {
+  for (const mode of ["mismatch", "start-malformed", "converted"]) {
+    const f = fixture(), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    f.mode(mode);
+    try {
+      if (mode === "converted") f.rows.clients = [{ id: id(7), organization_id: org, lead_id: manualInput.contactId }];
+      await assert.rejects(dispatch(f.db, manualInput, f.transport), {
+        code: mode === "mismatch" ? "SEND_REVIEW" : mode === "converted" ? "CONTACT_CONVERTED" : "SEND_IN_PROGRESS",
+      });
+      assert.equal(f.events.includes("cancel"), mode !== "mismatch");
+      assert.equal(f.posts(), 0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+});
+Deno.test("manual first use preserves recorded refusal and conflicting provider evidence", async () => {
+  for (const mode of ["21610", "conflict"]) {
+    const f = fixture(false, false, true), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    f.mode(mode);
+    const send = () => dispatch(f.db, {
+      ...manualInput, expectedSenderId: num, firstContact: { senderId: num, generation: 0 },
+    }, f.transport);
+    try {
+      const definite = mode === "21610";
+      await assert.rejects(send(), { code: definite ? "FIRST_CONTACT_REJECTED" : "SEND_UNCERTAIN" });
+      await assert.rejects(send(), { code: definite ? "FIRST_CONTACT_REJECTED" : "SEND_REVIEW" });
+      assert.equal(f.receipt().state, definite ? "failed" : "uncertain");
+      assert.equal(f.receipt().provider_sid, definite ? null : sid("SM"));
+      assert.equal(f.blocked(), definite);
+      assert.equal(f.posts(), 1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+});
+Deno.test("manual malformed receipts remain uncertain and persistence failures preserve acceptance", async () => {
+  for (const mode of ["null-reply", "blank-status", "array-sid", "persist-fail", "persist-throw"]) {
+    const f = fixture(), original = globalThis.fetch;
+    globalThis.fetch = f.transport;
+    f.mode(mode);
+    const send = () => dispatch(f.db, manualInput, f.transport);
+    try {
+      await assert.rejects(send(), { code: mode.startsWith("persist") ? "SEND_ACCEPTED_REVIEW" : "SEND_UNCERTAIN" });
+      await assert.rejects(send(), { code: mode === "persist-fail" ? "SEND_ACCEPTED_REVIEW" : "SEND_REVIEW" });
+      assert.equal(f.posts(), 1);
+      assert.equal(f.events.includes("cancel"), false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+});
+Deno.test("nonmanual confirmation retains enrollment evidence, both website checks and one submission", async () => {
+  const f = fixture(), original = globalThis.fetch;
+  globalThis.fetch = f.transport;
+  try {
+    const confirmation = { id: id(10), purposes: ["informational"], evidence: [id(11)] };
+    const request = { ...input, key: `confirmation:${confirmation.id}`, confirmation };
+    assert.equal((await dispatch(f.db, request, f.transport))?.replayed, false);
+    assert.deepEqual(f.receipt().evidence_ids, confirmation.evidence);
+    assert.equal(f.receipt().confirmation_id, confirmation.id);
+    assert.equal(f.checks(), 2);
+    assert.equal((await dispatch(f.db, request, f.transport))?.replayed, true);
+    assert.equal(f.checks(), 3);
+    assert.equal(f.posts(), 1);
+    assert.deepEqual(f.events, ["sms_prepare_dispatch", "sms_start_dispatch", "sms_prepare_dispatch"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 for (const [entry, request] of [["manual", manualInput], ["workflow", input]] as const) {
   Deno.test(`${entry} sends from a new purchase only after exact registration, and respects later removal`, async () => {
     const f = fixture(true), original = globalThis.fetch;
@@ -453,7 +662,14 @@ for (const [entry, request] of [["manual", manualInput], ["workflow", input]] as
       assert.ok(await dispatch(f.db, request, f.transport));
       assert.equal(f.posts(), 1);
       f.rows.sms_agency_policies[0].selected_phone_ids = [];
-      await assert.rejects(dispatch(f.db, request, f.transport), { code: "SENDER_NOT_SELECTED" });
+      if (entry === "manual") {
+        // Removing a sender cannot retroactively turn an accepted intent into a refusal.
+        await assert.rejects(dispatch(f.db, request, f.transport), { code: "SEND_REVIEW" });
+        const next = { ...request, key: `manual:${profile}:${id(91)}` };
+        await assert.rejects(dispatch(f.db, next, f.transport), { code: "SENDER_NOT_SELECTED" });
+      } else {
+        await assert.rejects(dispatch(f.db, request, f.transport), { code: "SENDER_NOT_SELECTED" });
+      }
       assert.equal(f.posts(), 1);
     } finally {
       globalThis.fetch = original;
@@ -480,7 +696,7 @@ for (const mode of ["no-consent", "consent-unavailable"]) {
       );
       assert.equal(f.posts(), 1);
       assert.equal(f.checks(), 0);
-      assert.equal(verified, 1);
+      assert.equal(verified, 2);
       assert.equal(f.receipt().purpose, "manual");
       assert.deepEqual(f.receipt().evidence_ids, []);
       assert.equal(f.receipt().confirmation_id, null);
@@ -502,6 +718,7 @@ Deno.test("manual mode requires actor, contact, actor-bound intent and recipient
       { key: `manual:${id(77)}:${id(90)}` },
       { key: `manual:${profile}:workflow` },
       { verifyRecipient: undefined },
+      { authorizeHandoff: () => Promise.resolve("worker-only") },
       {
         confirmation: {
           id: id(10),

@@ -1,3 +1,52 @@
+# December 24, 2026 Pacific · SECURITY · V1 item 09 · Phase 2A linked manual SMS
+
+Chris approved these 12 files, including #APPROVE_RLS_CHANGE and isolated development before S1. Codex owns [Task 09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768). Continue [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility` at `22996f74c94cd2b0a2600a6e1db6366042e7be7c`, based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Sheets 01 stays passive under §8.1. No concurrent build.
+
+The sole draft passed 16 jobs. Supabase Preview skipped. Primary domains serve 93fcf667 and the held secondary serves d47ecc8e. Sender v65 differs in its entry point and two dependencies. Inbound v49 differs in its entry point and three dependencies. Live history remains MIGRATIONS_FAILED with 422 records. Neither draft migration is live. The new version and function name are clear. Keep the existing S1 and release holds.
+
+| # | Repository path | Permitted local change |
+| ---: | --- | --- |
+| 1 | `implementation_plan.md` | Record the approved boundaries, verified branch, base, dependencies, file list and stop conditions before code. |
+| 2 | `supabase/migrations/20261224200000_manual_sms_contact_access.sql` | New. Authenticated, caller-rights boolean check for a single typed contact. No table or policy rewrite. |
+| 3 | `supabase/tests/ordinary_sms_contact_scope.sql` | Prove equivalent decisions with and without prior messages, real claims, grants and both parent and conversation checks. |
+| 4 | `supabase/functions/twilio-sms/manualScope.ts` | New. Parse the manual target, verify the presented session, call the check as the user and verify the destination. |
+| 5 | `supabase/functions/twilio-sms/index.ts` | Guard preview and both send branches. Correct direct history links and outcomes after provider acceptance. |
+| 6 | `supabase/functions/_shared/sms/dispatch.ts` | Limit changes to manual sends. Check replay and final permission, and distinguish a proven cancellation from an uncertain attempt. |
+| 7 | `supabase/functions/_shared/sms/sms_test.ts` | Cover replay, sender modes, conversion, cancellation races and unchanged nonmanual behavior. |
+| 8 | `scripts/tests/automations/sms-preview-scope.ts` | Extend the isolated handler suite. Count provider requests and message submissions separately. Preserve client cleanup and leak checks. |
+| 9 | `e2e/automations-local/run.sh` | Verify migration and fixture hashes. Apply in order on disposable databases and run the expanded regression. |
+| 10 | `.github/workflows/automation-sms-eligibility.yml` | Include the new helper and migration in path triggers. Keep read-only permissions, isolation and existing checks. |
+| 11 | `AGENT_RULES.md` | Document the narrow manual-send rule, evidence handling and remaining release constraints. Identify local-only state. |
+| 12 | `WORK_LOG.md` | Prepend actual results, files, decisions, gaps and next action. Distinguish local, draft and live. |
+
+**Sequence for the local build**
+
+1. Reconfirm the §8.1 work review, the active branch, latest work log, the two unapplied draft migrations and the live baseline below. Freeze these 12 files in the repo plan. Recheck the proposed migration version and function name for collisions. Both were clear at review. Stop on drift that changes the decision.
+2. Prove the current failure first in an isolated copy. Use real per-user database sessions for a shared-pool peer who can see a parent but cannot read its conversation, then an authorized owner with no prior messages. Capture actual differences on the inspected head. Block all external transport and count calls to the simulated provider.
+3. Add `public.manual_sms_contact_access(p_org uuid, p_id uuid, p_type text)` returning a boolean. Use a definition-time-bound SQL `SECURITY INVOKER` wrapper with an empty search path over [private.sms_preview_visible](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261224180000_sms_preview_scope.sql#L25-L85). Take the actor from the authenticated session. Use the [repository binding pattern](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261212031911_first_agency_admin.sql#L189-L197) and prove it under real PostgREST. Only authenticated execution on this new function. No `private` schema usage grant, bypass role, privileged fallback, arbitrary actor input or new access to tables. Fail closed if dependencies, grants or identity checks differ.
+4. Validate the bearer with the existing authentication flow. Compare the subject and agency from that same verified token with the server-resolved active profile before caller-side parent reads. Refuse an absent, blank, invalid or conflicting agency before any send. A refreshed user object, agreement status or supplied profile ID cannot substitute for the presented claims. Preserve the existing agreement checks. Reject View As in the client before credentials and reject any indicated impersonation on the server. Server authority always follows the real session.
+5. Parse the contact once under the rules below. Ask the boolean question through the caller's client, then require the current visible parent, same agency and exact normalized destination. Check the linked target before Edge preview, before provider readiness or sender lookup, on prior-intent replay before disclosing a receipt, and after conversion checks immediately before dispatch start. Direct delivery repeats the check after destination authorization and immediately before the provider request. Recheck conversion and phone changes on both paths. Keep shared `contactScope` behavior for workers, consent and confirmations intact.
+6. On a manual pre-handoff failure after reservation, conditionally cancel only this matching prepared intent. Require proof the cancellation won before treating that failure as a definitive refusal. If cancellation loses a race, its result is unknown or a prior receipt exists, preserve the strongest evidence. Never cancel an attempted send, expose a receipt after revocation or repeat the provider request.
+7. Save typed links on linked direct messages and generic SMS activities. Validate the provider acceptance evidence before reporting success. Use the existing accepted-with-history-problem outcome for a verified acceptance followed by failed persistence. A malformed success or lost response stays uncertain. No raw provider payload, message content, phone number or credential in new logs. Record the remaining direct replay and database timing risks for 2B.
+8. Run the 2A checks below. Provide the exact patch, hashes, baseline comparison, test output summary and residual risks. Update the log and tracker. Stop for review with no publication.
+
+### Contact and authorization rules
+
+| Input or permission | Required behavior |
+| --- | --- |
+| Valid current `contact_id` plus `lead`, `client` or `recruit` | Require the matching typed parent in the same agency. Current valid type and ID win over any stale lead reference. Accept old redundant aliases without using them for permission. Only a lead gets a populated `lead_id` on new linked writes. |
+| Absent current ID or SQL null | Permit a valid legacy `lead_id` only for an absent or lead type. Test agreement with the draft [ordinary read policy](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql#L28-L74). |
+| Malformed supplied ID, blank string, bad type, missing current type, hidden, deleted or foreign current parent | Refuse even if the old lead or phone looks valid. A missing type here means a current ID was supplied without its type. A converted lead requires explicit review in the client record before sending. No silent redirects. |
+| No link at all | Reject any attempt that requires a linked contact, including first use. Keep the truly bare legacy input distinguishable in fixtures. Characterize its current behavior in isolation. Do not ship a bypass or silently remove a legitimate raw-number flow. Resolve it in 2B. |
+| Active owner, Team Leader, Admin, sole Super Admin | Parent must pass RLS. Match `leads.user_id` or client/recruit `assigned_agent_id`. Leaders need a nondeleted, same-agency downline owner and the existing hierarchy and role checks. Keep the draft's current profile and token conditions for Admin and the Super Admin's home-agency check. |
+| Peer, broader search, group, campaign, import or matching phone | None grants conversation access. Read access cannot override DNC, opt-out, communications agreement, sender eligibility, assignment, registration, suppression, agency restrictions or first-use checks. |
+
+Test with isolated JWTs and a simulated provider. Check owner, leader and administrator, peer, foreign tenant, inactive actor, malformed claims and transfer. Cover first use, override, direct and enforced sends, conversion, changed phone, cancellation races, accepted and ambiguous outcomes and unchanged worker and confirmation behavior. Preserve sanitizers and the previous leak control. Run SQL and PostgREST regressions, Deno, root and app type checks, lint, build, Vitest and runnable isolated browser tests. Compare failures with the pinned baseline.
+
+Stop at the local review. Preserve the bare legacy case for 2B. Atomic handoff, durable direct replay, browser receipt changes, inbound deduplication and wider session read repairs remain out of scope. No GitHub publication, merge, live change, provider traffic, release or migration repair.
+
+---
+
 # December 24, 2026 Pacific · BUGFIX · V1 item 09 · SMS test cleanup
 
 Chris approved one test-only follow-up to [draft PR #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `97b86ba221899c07c46d3ebf8e506835ea0d0792` on `fix/09-ordinary-sms-visibility`. Codex owns 09. Main is `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The §8.1 exception keeps Sheets 01 in passive verification. The earlier release holds remain.
