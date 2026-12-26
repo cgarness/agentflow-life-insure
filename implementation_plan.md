@@ -1,3 +1,9 @@
+# December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B installer correction
+
+Continue draft #566 from f63bc9cd on afb67d58. The isolated job stopped during installation on the first history. PostgreSQL rejected the function-level request settings under the non-superuser installer. Reproduce that error and the earlier synthetic sender inventory on disposable databases. Keep the same predicate, grants, restricted owner and RLS. Use transaction-local settings inside the helper and verify restoration on success, denial and exception. Give both manual fixtures separate fictional senders so the earlier two-agency exercise stays intact.
+
+Limit the follow-up to this plan, the unshipped 20261224201000 migration, supabase/tests/manual_sms_handoff.sql, scripts/tests/automations/manual-sms-handoff-native.ts and WORK_LOG.md. Recheck both histories as a non-superuser, signed decisions, races, submission counts and root TypeScript. Retain the draft, CI and release gates. No hosted database changes, S1 work or provider traffic.
+
 # December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B local only
 
 ## 1 · Scope and status

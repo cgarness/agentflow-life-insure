@@ -78,14 +78,15 @@ INSERT INTO public.recruits(id,organization_id,assigned_agent_id,phone)
 INSERT INTO public.phone_settings(organization_id,account_sid,auth_token)
   SELECT pg_temp.mid(n),'AC'||repeat(n::text,32),gen_random_uuid()::text FROM generate_series(1,2) n
   ON CONFLICT(organization_id) DO UPDATE SET account_sid=excluded.account_sid,auth_token=excluded.auth_token;
+-- Keep the earlier workflow fixtures' globally unique 202 senders intact.
 INSERT INTO public.phone_numbers(id,organization_id,phone_number,twilio_sid,assignment_type,inbounds_only)
-  SELECT pg_temp.mid(300+n),pg_temp.mid(n),'+1202555019'||n,'PN'||repeat(n::text,32),'agency',false
+  SELECT pg_temp.mid(300+n),pg_temp.mid(n),'+1206555019'||n,'PN'||repeat(n::text,32),'agency',false
   FROM generate_series(1,2) n;
 
 CREATE FUNCTION pg_temp.intent(a int, o int, k int, r int) RETURNS jsonb LANGUAGE sql AS $$
  SELECT jsonb_build_object('org',pg_temp.mid(o),'actor',pg_temp.mid(a),'request',pg_temp.mid(r),
   'contact',pg_temp.mid(o*100+k),'type',(ARRAY['lead','client','recruit','lead'])[k],
-  'from','+1202555019'||o,'to','+12025550181','account','AC'||repeat(o::text,32),
+  'from','+1206555019'||o,'to','+12025550181','account','AC'||repeat(o::text,32),
   'sticky',false,'first',false,'route','direct','body','synthetic',
   'claims',jsonb_build_object('role','authenticated','sub',pg_temp.mid(a),
     'exp',extract(epoch FROM clock_timestamp())::bigint+600,'is_super_admin',a=16,
@@ -101,19 +102,33 @@ BEGIN
         p:=pg_temp.intent(a,o,k,400);
         expected:=a/10=o AND a IN (11,12,13,16,21,22,23);
         SET LOCAL ROLE authenticated;
-        PERFORM set_config('request.jwt.claims',(p->'claims')::text,true),set_config('request.jwt.claim.sub','',true);
+        PERFORM set_config('request.jwt.claims',(p->'claims')::text,true),set_config('request.jwt.claim.sub','',true),
+                set_config('request.jwt.claim.role','authenticated',true);
         allowed:=public.manual_sms_contact_access(pg_temp.mid(o),pg_temp.mid(o*100+k),p->>'type');
         RESET ROLE;
         PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true),
-                set_config('request.jwt.claim.sub',pg_temp.mid(24)::text,true);
+                set_config('request.jwt.claim.sub',pg_temp.mid(24)::text,true),
+                set_config('request.jwt.claim.role','service_role',true);
         PERFORM pg_temp.require_sms(allowed=expected AND private.manual_sms_allowed(p,false)=allowed
           AND private.manual_sms_allowed(p,true)=allowed,'caller, disclosure and final RLS agree');
-        PERFORM pg_temp.require_sms(auth.jwt()->>'role'='service_role' AND auth.uid()=pg_temp.mid(24),
+        PERFORM pg_temp.require_sms(current_setting('request.jwt.claims')='{"role":"service_role"}'
+          AND current_setting('request.jwt.claim.sub')=pg_temp.mid(24)::text
+          AND current_setting('request.jwt.claim.role')='service_role',
           'nested caller settings restored');
       END LOOP;
     END LOOP;
   END LOOP;
-  PERFORM set_config('request.jwt.claim.sub','',true);
+  -- auth.uid() rejects a malformed subject after the helper sets local claims.
+  BEGIN
+    PERFORM private.manual_sms_rls(pg_temp.mid(1),pg_temp.mid(101),'lead',
+      '{"sub":"invalid-uuid","role":"authenticated"}'::jsonb);
+    RAISE EXCEPTION 'Expected invalid subject to fail';
+  EXCEPTION WHEN invalid_text_representation THEN NULL;
+  END;
+  PERFORM pg_temp.require_sms(current_setting('request.jwt.claims')='{"role":"service_role"}'
+    AND current_setting('request.jwt.claim.sub')=pg_temp.mid(24)::text
+    AND current_setting('request.jwt.claim.role')='service_role','caller settings restored after error');
+  PERFORM set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claim.role','',true);
   p:=pg_temp.intent(14,1,1,400);
   PERFORM pg_temp.require_sms(NOT private.manual_sms_allowed(jsonb_set(p,'{claims,app_metadata,role}','"Admin"'),true)
     AND NOT private.manual_sms_allowed(jsonb_set(p,'{claims,is_super_admin}','true'),true),'stale privilege claims');
@@ -166,7 +181,7 @@ BEGIN
   PERFORM pg_temp.require_sms(replay->>'result'='accepted' AND replay->>'message_id' IS NOT NULL
     AND replay->>'provider_sid'=finish_row->>'sid' AND NOT replay ? 'proof','canonical authorized replay');
   FOREACH change IN ARRAY ARRAY[
-    '{"body":"synthetic "}'::jsonb,'{"preferred":"+12025550191"}','{"to":"+12025550182"}',
+    '{"body":"synthetic "}'::jsonb,'{"preferred":"+12065550191"}','{"to":"+12025550182"}',
     '{"type":"recruit"}',jsonb_build_object('contact',pg_temp.mid(104)),jsonb_build_object('expected',pg_temp.mid(301))
   ] LOOP
     PERFORM pg_temp.require_sms(pg_temp.review_only(public.manual_sms_resolve(p||change))
@@ -233,9 +248,9 @@ BEGIN
   PERFORM pg_temp.require_sms(NOT private.manual_sms_allowed(p,true),'removed number');
   UPDATE public.phone_numbers SET status='active' WHERE id=pg_temp.mid(301);
   INSERT INTO public.phone_numbers(organization_id,phone_number,assignment_type,inbounds_only)
-    VALUES(pg_temp.mid(1),'2025550191','agency',false);
+    VALUES(pg_temp.mid(1),'2065550191','agency',false);
   PERFORM pg_temp.require_sms(NOT private.manual_sms_allowed(p,true),'ambiguous number');
-  DELETE FROM public.phone_numbers WHERE organization_id=pg_temp.mid(1) AND phone_number='2025550191';
+  DELETE FROM public.phone_numbers WHERE organization_id=pg_temp.mid(1) AND phone_number='2065550191';
   UPDATE public.leads SET phone='+442025550181' WHERE id=pg_temp.mid(101);
   PERFORM pg_temp.require_sms(NOT private.manual_sms_allowed(p,true)
     AND private.manual_sms_allowed(p||'{"to":"+442025550181"}',true),'direct international numbers');
@@ -385,7 +400,7 @@ ROLLBACK TO SAVEPOINT changed_policy;
 -- Ordinary automated reservations retain their original state transitions.
 SAVEPOINT nonmanual;
 INSERT INTO public.sms_dispatches(organization_id,request_key,payload_hash,phone_e164,from_number,body,purpose,evidence_ids)
-  VALUES(pg_temp.mid(1),'synthetic-informational',repeat('b',64),'+12025550188','+12025550191',
+  VALUES(pg_temp.mid(1),'synthetic-informational',repeat('b',64),'+12025550188','+12065550191',
          'synthetic','informational',ARRAY[pg_temp.mid(601)]);
 SET LOCAL ROLE service_role;
 SELECT pg_temp.require_sms(public.sms_start_dispatch(pg_temp.mid(1),'synthetic-informational'),
@@ -400,7 +415,7 @@ UPDATE public.leads SET phone='+12025550187' WHERE id=pg_temp.mid(101);
 SET LOCAL ROLE service_role;
 DO $$
 DECLARE p jsonb:=pg_temp.managed(1,440)||jsonb_build_object('to','+12025550187','sticky',true,
-    'expected',pg_temp.mid(301),'preferred','+12025550191','first',true,'generation',0);
+    'expected',pg_temp.mid(301),'preferred','+12065550191','first',true,'generation',0);
   q jsonb; reply jsonb;
 BEGIN
   BEGIN
@@ -435,7 +450,7 @@ UPDATE public.leads SET phone='+12025550186' WHERE id=pg_temp.mid(101);
 SET LOCAL ROLE service_role;
 DO $$
 DECLARE p jsonb:=pg_temp.managed(1,441)||jsonb_build_object('to','+12025550186','sticky',true,
-    'expected',pg_temp.mid(301),'preferred','+12025550191','override',pg_temp.mid(301));
+    'expected',pg_temp.mid(301),'preferred','+12065550191','override',pg_temp.mid(301));
   q jsonb;
 BEGIN
   q:=p||public.manual_sms_prepare(p);

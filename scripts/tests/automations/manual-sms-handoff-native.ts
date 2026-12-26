@@ -66,7 +66,7 @@ INSERT INTO public.leads(id,organization_id,user_id,assigned_agent_id,imported_b
 SELECT pg_temp.manual_id(n*100+i),pg_temp.manual_id(n),pg_temp.manual_id(n*10+3),pg_temp.manual_id(n*10+3),
  pg_temp.manual_id(n*10+3),'20255501'||n||i FROM generate_series(1,4)n CROSS JOIN generate_series(1,9)i;
 INSERT INTO public.phone_numbers(id,organization_id,phone_number,status,assignment_type,is_default,twilio_sid,daily_call_limit)
- SELECT pg_temp.manual_id(600+n),pg_temp.manual_id(n),'+1202555018'||n,'active','agency',true,'PN'||repeat('b',31)||n,500 FROM generate_series(1,4)n;
+ SELECT pg_temp.manual_id(600+n),pg_temp.manual_id(n),'+1206555018'||n,'active','agency',true,'PN'||repeat('b',31)||n,500 FROM generate_series(1,4)n;
 INSERT INTO public.phone_settings(organization_id,account_sid,auth_token)
  SELECT pg_temp.manual_id(n),'AC'||repeat('a',32),gen_random_uuid()::text FROM unnest(ARRAY[1,4]) n;
 INSERT INTO public.sms_agency_policies(organization_id,enforced,send_enabled,uv_profile_id,uv_project,sender_name,selected_phone_ids,active_from)
@@ -116,7 +116,7 @@ globalThis.fetch = async (input, init) => {
     assert.ok(n);
     return Response.json({
       sid: "PN" + "b".repeat(31) + n,
-      phone_number: "+1202555018" + n,
+      phone_number: "+1206555018" + n,
       capabilities: { sms: true },
       account_sid: account,
       service_sid: "MG" + "c".repeat(31) + n,
@@ -142,7 +142,7 @@ try {
 function payload(org: number, slot = 1, actor = org * 10 + 3) {
   const base = {
     to: "+120255501" + org + slot,
-    from: "+1202555018" + org,
+    from: "+1206555018" + org,
     contact_type: "lead",
     contact_id: id(org * 100 + slot),
     actor_id: id(actor),
@@ -231,7 +231,7 @@ for (const org of [1, 2, 3, 4]) {
   assert.equal(replay.json.replayed, true);
   assert.equal(replay.json.message_id, winner.json.message_id);
   assert.match(replay.json.provider_message_id, /^SM[a-f0-9]{32}$/);
-  refuse(await send({ ...action, from: "+12025550189" }, owner));
+  refuse(await send({ ...action, from: "+12065550189" }, owner));
   if ("first_use" in action && action.first_use) {
     refuse(await send({ ...action, first_use: { ...action.first_use, generation: 1 } }, owner));
   } else refuse(await send({ ...action, body: "Changed" }, owner));

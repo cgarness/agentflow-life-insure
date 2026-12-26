@@ -91,18 +91,27 @@ BEGIN
   ) THEN RAISE EXCEPTION 'Unexpected manual SMS visibility role or predicate'; END IF;
 END $$;
 
--- Function SET clauses establish a stack frame for every modified GUC. Local
--- assignments unwind on *both* normal return and exception, even for nested calls.
+-- Non-superuser installers cannot set custom JWT parameters in CREATE FUNCTION.
+-- Restore the caller's settings before returning. An error propagates and rolls
+-- back all local settings with the failed statement or enclosing subtransaction.
 CREATE FUNCTION private.manual_sms_rls(o uuid, c uuid, t text, claims jsonb)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=''
-SET row_security=on SET "request.jwt.claims"='' SET "request.jwt.claim.sub"=''
-SET "request.jwt.claim.role"='' AS $$
+SET row_security=on AS $$
+DECLARE
+  prior_claims text:=current_setting('request.jwt.claims',true);
+  prior_sub text:=current_setting('request.jwt.claim.sub',true);
+  prior_role text:=current_setting('request.jwt.claim.role',true);
+  allowed boolean;
 BEGIN
   PERFORM set_config('request.jwt.claims',claims::text,true),
           set_config('request.jwt.claim.sub',claims->>'sub',true),
           set_config('request.jwt.claim.role','authenticated',true);
-  RETURN auth.uid()::text=claims->>'sub' AND auth.jwt()->>'role'='authenticated'
+  allowed:=auth.uid()::text=claims->>'sub' AND auth.jwt()->>'role'='authenticated'
     AND private.sms_preview_visible(o,c,t);
+  PERFORM set_config('request.jwt.claims',coalesce(prior_claims,''),true),
+          set_config('request.jwt.claim.sub',coalesce(prior_sub,''),true),
+          set_config('request.jwt.claim.role',coalesce(prior_role,''),true);
+  RETURN allowed;
 END $$;
 GRANT CREATE ON SCHEMA private TO agentflow_affinity_scope;
 ALTER FUNCTION private.manual_sms_rls(uuid,uuid,text,jsonb) OWNER TO agentflow_affinity_scope;
