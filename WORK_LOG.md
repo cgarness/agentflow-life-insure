@@ -1,3 +1,23 @@
+## December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B local candidate
+
+**Awaiting review.** Chris approved local #APPROVE_RLS_CHANGE, mandatory identifiers and isolated work before S1. Codex continues the single active build on draft #566, fix/09-ordinary-sms-visibility, fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0 against afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5. The 3,902 pinned files reproduced Git tree 28aa8648711d8930cd99eae5ada0d605ff21775d. Previous GitHub checks cover 2A. 09 stays blocked, 28 open and Sheets passive. No push, hosted migration, S1 repair, deployment, real provider submission or customer-data change.
+
+**Finding and decision.** The prior direct and shadow paths submitted the same request twice in isolated tests. A bare request and a transfer after the last access check also reached the simulator. All manual paths now bind a verified actor, organization, explicit parent and request UUID. A private record serializes the normalized key across modes. Only the creator may progress a reservation. The final database decision verifies the current caller's permissions with a restricted role under locks before granting one submission. Sender identity, provider binding, registration, agreement, channel and conversion state are rechecked. A receipt requires current access. Unknown outcomes stay held. Direct history and activity save together or roll back while the acceptance remains recorded. Existing managed records with incomplete intent evidence require review. No attempt was made to infer prior direct keys.
+
+**15 files**
+- AGENT_RULES.md, implementation_plan.md, WORK_LOG.md
+- supabase/migrations/20261224201000_manual_sms_handoff.sql and supabase/tests/manual_sms_handoff.sql
+- supabase/functions/twilio-sms/{index,manualScope}.ts
+- supabase/functions/_shared/sms/{dispatch,manualHandoff,sms_test,affinity.test}.ts
+- scripts/tests/automations/{sms-preview-scope,manual-sms-handoff-native}.ts
+- e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml
+
+**Local checks.** Reconstructed 128 and 136 prerequisites, verified source hashes and installed the three draft SMS migrations before the candidate on disposable PostgreSQL 17.6 with PostgREST 12.2.12, synthetic signed sessions, simulated Auth lookup and a counted provider. Per history, 66 authenticated access comparisons, 39 handler scenario groups, 14 paired lock orders, timeout and deadlock checks passed. Each authorized direct, shadow, managed and first-use pair submitted once. Denied and revoked-before-grant attempts submitted zero times. The old handler submitted zero times against the new migration. A historical mixed-case managed key remained held on the direct path. Both histories passed six affinity tests with additional synthetic setup. Prior sticky history retained as a separate baseline. Deno suites passed 63 preview, 117 worker and SMS, and 92 phone checks. Historical consent passed 78 assertions. DNC and inbound routing regressions passed using local PostgreSQL. No Voice or frontend changes.
+
+**App comparison.** npx tsc --noEmit, 333 targeted tests and Vite build passed. Full Vitest passed 7,992 tests in 537 files with 10 tests in 4 files skipped on both versions. App type checking retained 71 existing diagnostics. Lint retained 10 errors and 138 warnings on the same full scope. One candidate lint error and a toll-free refusal mismatch found during testing were corrected before review.
+
+**Remaining gates.** The independently reconstructed 136-file list cannot be compared with a saved prior manifest. Local Node 24.24.0 and Deno 2.9.6 differ from CI. Docker was absent (runner exit 127). Native checks used local platform scaffolding, disabled external services and an adapter for psql. The pinned Docker, GoTrue and browser job remains unverified. Obtain separate approval for draft publication and isolated checks after rechecking deployment isolation. Keep rollout blocked for 2C, S1, production bundle and grant reconciliation, coordinated pause and drain, and a separately approved release. Preserve prior attempts through recovery. Never roll back to an older sender while accepting new manual submissions.
+
 ## December 24, 2026 Pacific · SECURITY · V1 item 09 · Phase 2A linked manual SMS
 
 **Local candidate only.** Chris approved #APPROVE_RLS_CHANGE and isolated testing before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. Pinned [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `22996f74c94cd2b0a2600a6e1db6366042e7be7c` on main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The prior 16 passed jobs and skipped Supabase Preview cover Phase 1. Sheets 01 stays passive under §8.1.

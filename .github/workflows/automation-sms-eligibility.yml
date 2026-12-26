@@ -8,6 +8,8 @@ on:
       - 'supabase/functions/twilio-sms/index.ts'
       - 'supabase/functions/twilio-sms/manualScope.ts'
       - 'supabase/migrations/*_manual_sms_contact_access.sql'
+      - 'supabase/migrations/*_manual_sms_handoff.sql'
+      - 'supabase/tests/manual_sms_handoff.sql'
       - 'supabase/functions/twilio-sms-webhook/index.ts'
       - 'supabase/functions/_shared/notification-recipients.ts'
       - 'supabase/migrations/*_sms_preview_scope.sql'
@@ -58,5 +60,5 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
           "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Run worker and two-agency database rehearsal with simulated providers
+      - name: Run SMS and concurrent handoff checks on both isolated histories
         run: bash e2e/automations-local/run.sh sms-eligibility

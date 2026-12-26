@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { dispatch } from "./dispatch.ts";
+import { requireManualSession, verifyManualContact } from "../../twilio-sms/manualScope.ts";
 import { describeSender } from "./readiness.ts";
 import { affinityGuard } from "./affinity.ts";
 import type { Db } from "../a2p/types.ts";
@@ -12,7 +13,11 @@ const org="10000000-0000-4000-8000-000000000001",actor="20000000-0000-4000-8000-
 const originalFetch=globalThis.fetch;const posts:{from:string;account:string;service:string;body:string}[]=[];let mode="accepted";
 const transport:typeof fetch=async(input,init)=>{
  const address=typeof input==="string"?input:input instanceof URL?input.href:input.url;
- if(address.startsWith(url+"/")){const r=await originalFetch(input,init);if(!r.ok)console.error("LOCAL HTTP",r.status,await r.clone().text());return r;}
+ if(address.startsWith(url+"/")){
+  const response=await originalFetch(input,init);
+  if(!response.ok)console.error("LOCAL HTTP",response.status);
+  return response;
+ }
  if(address.includes("agentflow-consent")){const p=JSON.parse(String(init?.body));return Response.json({...p,checked_at:new Date().toISOString(),allowed:true,evidence:[{id:"80000000-0000-4000-8000-000000000001"}]});}
  if(address.startsWith("https://api.twilio.com/")&&address.endsWith("/Messages.json")){
   const payload=new URLSearchParams(String(init?.body));posts.push({from:payload.get("From")!,account:address.split('/Accounts/')[1].split('/')[0],service:payload.get("MessagingServiceSid")!,body:payload.get("Body")!});
@@ -24,7 +29,13 @@ const transport:typeof fetch=async(input,init)=>{
  if(address.startsWith("https://api.twilio.com/")||address.startsWith("https://messaging.twilio.com/")){const sid=address.match(/PN[0-9a-f]{32}/i)?.[0];return Response.json({sid,account_sid:"AC00000000000000000000000000000001",service_sid:"MG00000000000000000000000000000001",capabilities:{sms:true}});}
  throw Error("External transport refused: "+new URL(address).hostname);
 };
-const manual=(key=crypto.randomUUID())=>({org,key:`manual:${actor}:${key}`,actor,contactId,contactType:"lead",manual:true,expectedSenderId:number,to:"+12025550101",from:"+12025552222",body:"Synthetic text "+key,verifyRecipient:async()=>{const r=await actorDb.from("leads").select("id,phone").eq("id",contactId).maybeSingle();if(r.error||!r.data)throw Error("scope");}});
+const manual = (key = crypto.randomUUID()) => ({
+ org, key: `manual:${actor}:${key}`, actor, contactId, contactType: "lead", manual: true,
+ claims: requireManualSession(Deno.env.get("STICKY_ACTOR_TOKEN")!, actor, org, "Active"),
+ expectedSenderId: number, to: "+12025550101", from: "+12025551111", preferred: null as string | null,
+ body: "Synthetic text " + key,
+ verifyRecipient: () => verifyManualContact(actorDb, org, { type: "lead", id: contactId }, "+12025550101"),
+});
 type SmsHandler = (r: Request) => Promise<Response>;
 const handlers = new Map<string, SmsHandler>();
 async function loadSmsHandler(path: string) {
@@ -44,25 +55,40 @@ const smsRequest = (body: unknown) => new Request(url + "/functions/v1/twilio-sm
  method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("STICKY_ACTOR_TOKEN")}`, "Content-Type": "application/json" },
  body: JSON.stringify(body),
 });
-Deno.test({name:"native Edge: pure description, authoritative serialized From, replay and no retry",sanitizeResources:false,sanitizeOps:false,fn:async()=>{
+Deno.test({name:"native Edge: pure description, authoritative serialized From, replay and no retry",fn:async()=>{
  globalThis.fetch=transport;
  try{
   const before=posts.length;const preview=await describeSender(db,{org,actor,contactId,contactType:"lead"});assert.equal(preview.sms.id,number);assert.equal(posts.length,before);
   const input=manual();const r=await dispatch(db,input,transport);assert.equal(r?.success,true);assert.equal(posts.length,1);
   const saved=(await db.from("sms_dispatches").select("*").eq("organization_id",org).eq("request_key",input.key).maybeSingle()).data!;
   assert.deepEqual(posts[0],{from:saved.from_number,account:saved.affinity_account_sid,service:saved.affinity_service_sid,body:input.body});assert.equal(posts[0].from,"+12025551111");
-  const replay=await dispatch(db,{...input,from:"+12025551111"},transport);assert.equal(replay?.replayed,true);assert.equal(posts.length,1);
+  // A changed default can replay the original selection. An explicit change is a different intent.
+  const replay=await dispatch(db,{...input,from:"+12025552222"},transport);
+  assert.equal(replay?.replayed,true);
+  assert.equal(replay?.provider_message_id,r?.provider_message_id);
+  for(const preferred of ["+12025551111","+12025552222"]) {
+   await assert.rejects(dispatch(db,{...input,preferred},transport),{code:"SEND_REVIEW"});
+  }
+  assert.equal(posts.length,1);
   await db.from('sms_agency_policies').update({send_enabled:false}).eq('organization_id',org);
   assert.equal((await dispatch(db,input,transport))?.replayed,true);assert.equal(posts.length,1);
   await assert.rejects(()=>dispatch(db,{...input,overrideSenderId:'40000000-0000-4000-8000-000000000002'},transport));
   await db.from('sms_agency_policies').update({send_enabled:true}).eq('organization_id',org);
   await assert.rejects(()=>dispatch(db,{...input,body:"different"},transport));assert.equal(posts.length,1);
+  const alternate="40000000-0000-4000-8000-000000000002";
+  const override={...manual(),from:"+12025552222",preferred:"+12025552222",expectedSenderId:alternate,overrideSenderId:alternate};
+  const once=await dispatch(db,override,transport);
+  assert.equal(once?.replayed,false);
+  assert.equal(posts.at(-1)?.from,override.from);
+  assert.equal((await dispatch(db,override,transport))?.replayed,true);
+  assert.equal((await describeSender(db,{org,actor,contactId,contactType:"lead"})).sms.id,number);
+  assert.equal(posts.length,2);
   mode="timeout";const timeout=manual();await assert.rejects(()=>dispatch(db,timeout,transport));const attempted=posts.length;await assert.rejects(()=>dispatch(db,timeout,transport));assert.equal(posts.length,attempted);
-  await db.from('sms_agency_policies').update({send_enabled:false}).eq('organization_id',org);await assert.rejects(()=>dispatch(db,timeout,transport),/already has an attempt/);assert.equal(posts.length,attempted);await db.from('sms_agency_policies').update({send_enabled:true}).eq('organization_id',org);
+  await db.from('sms_agency_policies').update({send_enabled:false}).eq('organization_id',org);await assert.rejects(()=>dispatch(db,timeout,transport),{code:"SEND_REVIEW"});assert.equal(posts.length,attempted);await db.from('sms_agency_policies').update({send_enabled:true}).eq('organization_id',org);
   mode="rejected";const rejected=manual();await assert.rejects(()=>dispatch(db,rejected,transport));const d=(await db.from("sms_dispatches").select("state").eq("organization_id",org).eq("request_key",rejected.key).maybeSingle()).data;assert.equal(d?.state,"failed");
  }finally{globalThis.fetch=originalFetch;mode="accepted";}
 }});
-Deno.test({name:"native Edge: preview action returns before send even with body; View As and legacy bypass refused",sanitizeResources:false,sanitizeOps:false,fn:async()=>{
+Deno.test({name:"native Edge: preview action returns before send even with body; View As and legacy bypass refused",fn:async()=>{
  globalThis.fetch=transport;
  try{
   const handler=await loadSmsHandler("../../twilio-sms/index.ts");const before=posts.length;
@@ -72,7 +98,7 @@ Deno.test({name:"native Edge: preview action returns before send even with body;
  }finally{globalThis.fetch=originalFetch;}
 }});
 
-Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable sender, receipt, rejection and uncertainty", sanitizeResources: false, sanitizeOps: false, fn: async () => {
+Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable sender, receipt, rejection and uncertainty", fn: async () => {
  globalThis.fetch = transport;
  const alternate = "40000000-0000-4000-8000-000000000002";
  const snapshot = "+12025552222";
@@ -105,7 +131,7 @@ Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable s
   assert.equal(posts.length, before);
   const accepted = await send(input);
   const receipt = await accepted.json();
-  assert.equal(accepted.status, 200, JSON.stringify(receipt));
+  assert.equal(accepted.status, 200, receipt.code);
   assert.equal(receipt.replayed, false);
   assert.equal(posts.length, before + 1);
   assert.equal(posts.at(-1)?.from, snapshot);
@@ -116,6 +142,7 @@ Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable s
   assert.equal(replay.message_id, receipt.message_id);
   assert.equal(replay.replayed, true);
   assert.notEqual((await send({ ...input, first_use: { ...input.first_use, body: "changed request" } })).status, 200);
+  assert.equal((await (await send({ ...input, first_use: { ...input.first_use, generation: input.first_use.generation + 1 } })).json()).code, "SEND_REVIEW");
   assert.equal(posts.length, before + 1);
 
   mode = "rejected";
@@ -151,7 +178,7 @@ Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable s
   }
  } finally { mode = "accepted"; globalThis.fetch = originalFetch; }
 }});
-Deno.test({name:"native legacy packages: all four deployed outbound dispatchers, old hashes, stale candidates and internal exemption",sanitizeResources:false,sanitizeOps:false,fn:async()=>{
+Deno.test({name:"native legacy packages: all four deployed outbound dispatchers, old hashes, stale candidates and internal exemption",fn:async()=>{
  globalThis.fetch=transport;
  try {
   const root=Deno.env.get('STICKY_LEGACY_ROOT');assert.ok(root?.startsWith('/workspace/'));
@@ -173,7 +200,7 @@ Deno.test({name:"native legacy packages: all four deployed outbound dispatchers,
  } finally {globalThis.fetch=originalFetch;}
 }});
 
-Deno.test({name:"E09 E10 actual new and deployed confirmation workers share server binding with customer workflows",sanitizeResources:false,sanitizeOps:false,fn:async()=>{
+Deno.test({name:"E09 E10 actual new and deployed confirmation workers share server binding with customer workflows",fn:async()=>{
  globalThis.fetch=transport;
  const checked=<T>(r:{data:T,error:unknown})=>{if(r.error)throw r.error;return r.data;};
  try{

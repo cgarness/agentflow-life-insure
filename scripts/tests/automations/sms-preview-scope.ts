@@ -52,7 +52,7 @@ class Fixture {
       profile(21, "Admin"), profile(23, "Agent"),
     ],
     phone_numbers: [
-      { phone_number: to, organization_id: org, status: "Active" },
+      { id:id(60), phone_number: to, organization_id: org, status: "Active" },
       { phone_number: otherLine, organization_id: other, status: "Active" },
     ],
     phone_settings: [{ organization_id: org, account_sid: account, auth_token: credential }],
@@ -66,7 +66,9 @@ class Fixture {
   errors: unknown[] = [];
   fail = "";
   actor = owner;
-  claims: Row = { sub: owner, role: "authenticated", app_metadata: { organization_id: org } };
+  claims: Row = { sub: owner, role: "authenticated", exp: Math.floor(Date.now()/1000)+600,
+    app_metadata: { organization_id: org, role: "Agent" } };
+  intents = new Map<string,{signature:string,proof:string,outcome:Row}>();
   bearer = "";
   smsMode = "off";
   permission = true;
@@ -146,31 +148,55 @@ class Fixture {
       case "rpc/sms_describe_contact_sender":
         return Response.json({ sms: { id: id(60), number: to } });
       case "rpc/sticky_number_guard": return Response.json({ voice: "off", sms: this.smsMode });
-      case "rpc/sms_prepare_bound_dispatch":
-      case "rpc/sms_prepare_dispatch":
-      case "rpc/sms_prepare_first_contact_dispatch":
-        assert.equal(data.p_purpose, "manual");
-        assert.equal(data.p_actor, owner);
-        assert.equal(data.p_contact, contact.id);
-        assert.equal(data.p_type, "lead");
-        this.afterPrepare?.();
-        return Response.json({ state: "prepared", organization_id: org, request_key: data.p_key,
-          actor_id: owner, contact_id: data.p_contact, contact_type: data.p_type,
-          phone_e164: data.p_phone, body: data.p_body, purpose: data.p_purpose, affinity_number_id: id(60), from_number: to,
-          affinity_override: false, affinity_account_sid: account, affinity_service_sid: service });
-      case "rpc/sms_authorize_bound_dispatch":
-      case "rpc/sms_start_dispatch":
-      case "rpc/sms_start_first_contact_dispatch":
-      case "rpc/sms_cancel_prepared_dispatch":
-        return Response.json(true);
-      case "rpc/sms_finish_dispatch":
-        assert.equal(data.p_state, "accepted");
-        return Response.json({ state: "accepted", message_id: id(301), provider_sid: sid, provider_status: "queued" });
-      case "rpc/phone_number_setup_managed": return Response.json({ managed: false });
-      case "rpc/authorize_manual_sms_destination":
-        assert.deepEqual(data, { p_org: org, p_actor: owner, p_phone: from });
+      case "rpc/phone_number_setup_managed":
         this.afterPermission?.();
-        return Response.json(this.permission);
+        return Response.json({ managed: false });
+      case "rpc/manual_sms_resolve":
+      case "rpc/manual_sms_prepare":
+      case "rpc/manual_sms_begin":
+      case "rpc/manual_sms_finish":
+      case "rpc/manual_sms_cancel": {
+        assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
+        const p = data.p;
+        const key = "manual:" + p.actor + ":" + p.request;
+        assert.equal(p.org,org);
+        assert.equal(p.actor,this.actor);
+        assert.ok(!JSON.stringify(p).includes(this.bearer.slice(7)));
+        const signature = JSON.stringify([p.contact,p.type,p.body,p.preferred,p.expected,p.override,p.generation,p.to]);
+        const old = this.intents.get(key);
+        const result = (result:string) => Response.json({result});
+        if (this.tables.sms_dispatches.some(d=>d.request_key === key)) return result("review");
+        if (old && old.signature !== signature) return result("review");
+        if (path === "rpc/manual_sms_resolve") return old ? Response.json(old.outcome) : result("new");
+        assert.equal(p.claims.sub,this.actor);
+        assert.equal(p.contact,contact.id);
+        if (old && old.proof !== p.proof) return result("review");
+        if (path === "rpc/manual_sms_cancel") {
+          assert.equal(old?.outcome.result,"prepared");
+          old!.outcome = {result:"failed"};
+          return result("cancelled");
+        }
+        if (path !== "rpc/manual_sms_finish") {
+          if (!this.permission || !this.access) return result("denied");
+          const proof = old?.proof ?? crypto.randomUUID();
+          const prepared = path==="rpc/manual_sms_prepare";
+          if (prepared) this.afterPrepare?.();
+          if (!prepared && p.route==="managed") assert.equal(old?.outcome.result,"prepared");
+          this.intents.set(key,{proof,signature,outcome:{result:prepared?"prepared":"attempting"}});
+          return Response.json({result:prepared?"prepared":"granted",proof});
+        }
+        assert.equal(old?.outcome.result,"attempting");
+        const saved = p.state==="accepted" && !["messages","contact_activities"].includes(this.fail);
+        if (saved) {
+          this.messages.push({direction:"outbound",organization_id:p.org,body:p.body,created_by:p.actor,
+            contact_id:p.contact,contact_type:p.type,lead_id:p.type==="lead"?p.contact:undefined,provider_message_id:p.sid});
+          this.activities.push({activity_type:"sms",description:"Sent SMS",organization_id:p.org,agent_id:p.actor,
+            contact_id:p.contact,contact_type:p.type});
+          this.afterSave?.();
+        }
+        old!.outcome = {result:p.state,provider_sid:p.sid,provider_status:p.status,message_id:saved?id(301):null,error_code:p.error};
+        return result("recorded");
+      }
       case "rpc/resolve_inbound_contact":
         assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
         return Response.json(this.identity ?? this.resolve(data));
@@ -229,7 +255,7 @@ class Fixture {
     this.bearer = "Bearer " + encode({ alg: "HS256" }) + "." + encode(this.claims) + ".synthetic";
     return outbound(new Request(origin + "/functions/v1/twilio-sms", {
       method: "POST", headers: { Authorization: this.bearer, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: to, to: from, body: text, contact_id: contact.id, contact_type: "lead", ...changes }),
+      body: JSON.stringify({ from: to, to: from, body: text, request_id: crypto.randomUUID(), contact_id: contact.id, contact_type: "lead", ...changes }),
     }));
   }
 }
@@ -251,7 +277,7 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
       globalThis.fetch = async (input, init) => {
         try {
           const response = await f.request(new Request(input, init));
-          if (f.loseResponse && f.provider.length) return Promise.reject(new TypeError("Synthetic transport loss"));
+          if (f.loseResponse && new Request(input, init).url.endsWith("/Messages.json")) return Promise.reject(new TypeError("Synthetic transport loss"));
           return response;
         } catch (error) {
           f.errors.push(error); // The handlers deliberately swallow some notification failures.
@@ -452,7 +478,7 @@ scenario("suppressed destination reaches neither provider nor activity", async f
   f.permission = false;
   const reply = await f.send();
   assert.equal(reply.status, 403);
-  assert.equal((await reply.json()).code, "SMS_SUPPRESSED");
+  assert.equal((await reply.json()).code, "SEND_SCOPE");
   assert.deepEqual([f.provider, f.messages, f.activities, f.alerts], [[], [], [], []]);
 });
 
@@ -478,7 +504,7 @@ for (const type of ["client", "recruit", "lead"]) {
     const reply = await f.send({ contact_type: type, lead_id: id(888) });
     assert.equal(reply.status, 200, await reply.text());
     assert.equal(f.provider.length, 1);
-    assert.equal(f.calls.filter(c => c === "rpc/manual_sms_contact_access").length, 2);
+    assert.equal(f.calls.filter(c => c === "rpc/manual_sms_contact_access").length, 3);
     const saved = f.messages[0];
     assert.deepEqual([saved.contact_id, saved.contact_type, saved.created_by, saved.lead_id],
       [contact.id, type, owner, type === "lead" ? contact.id : undefined]);
@@ -493,12 +519,39 @@ scenario("only an absent current ID permits a legacy lead link", async f => {
   assert.equal(f.messages[0].contact_type, "lead");
   assert.equal(f.activities[0].contact_id, contact.id);
 });
-scenario("truly unlinked legacy requests remain separate for the Phase 2B decision", async f => {
-  const reply = await f.send({ contact_id: undefined, contact_type: undefined });
-  assert.equal(reply.status, 200, await reply.text());
-  assert.ok(f.calls.includes("rpc/authorize_manual_sms_destination"));
-  assert.equal(f.messages[0].contact_id, undefined);
-  assert.equal(f.activities.length, 0);
+scenario("unlinked and unkeyed sends fail before any submission",async f=>{
+  for(const request_id of [undefined,null,"",0,"bad","00000000-0000-0000-0000-000000000000"]) {
+    assert.equal((await f.send({request_id})).status,400);
+  }
+  assert.equal((await f.send({contact_id:undefined,contact_type:undefined,request_id:undefined})).status,403);
+  assert.equal(f.intents.size,0);
+  assert.equal(f.providerCalls,0);
+});
+scenario("preview with a body is read-only even without a request ID",async f=>{
+  assert.equal((await f.send({action:"preview",request_id:undefined})).status,200);
+  assert.equal(f.intents.size,0);
+  assert.equal(f.providerCalls,0);
+});
+scenario("a second direct request with the same canonical ID cannot submit again after enforcement",async f=>{
+  const request_id = crypto.randomUUID();
+  assert.equal((await f.send({request_id})).status,200);
+  const managed = f.enforce();
+  const again = await f.send({...managed,expected_sender_id:undefined,request_id:request_id.toUpperCase()});
+  assert.equal((await again.json()).replayed,true);
+  for(const change of [{body:"changed"},{from:otherLine},{expected_sender_id:id(60)}]) {
+    const res=await f.send({...managed,expected_sender_id:undefined,request_id,...change});
+    assert.equal((await res.json()).code,"SEND_REVIEW");
+  }
+  assert.equal(f.provider.length,1);
+  assert.equal(f.messages.length,1);
+});
+scenario("final receipt hidden when access changes while saving",async f=>{
+  f.afterSave=()=>f.access=false;
+  const reply=await f.send();
+  const result=await reply.json();
+  assert.equal(result.code,"SEND_REVIEW");
+  assert.ok(!result.message_id && !result.provider_message_id);
+  assert.equal(f.provider.length,1);
 });
 scenario("malformed or incomplete links never fall through to the old lead or bare path", async f => {
   for (const fields of [{ contact_id: "" }, { contact_id: false }, { contact_id: "bad" },
@@ -512,7 +565,7 @@ scenario("malformed or incomplete links never fall through to the old lead or ba
 });
 
 scenario("invalid session or asserted identity cannot be repaired by current Auth metadata", async f => {
-  for (const fields of [{ sub: peer }, { app_metadata: {} }, { app_metadata: null },
+  for (const fields of [{exp:1},{role:"service_role"},{ sub: peer }, { app_metadata: {} }, { app_metadata: null },
     { app_metadata: { organization_id: "" } }, { app_metadata: { organization_id: other } }]) {
     const saved = f.claims;
     f.claims = { ...saved, ...fields };
@@ -536,7 +589,7 @@ scenario("missing or malformed permission answers never grant access", async f =
   assert.equal((await f.send()).status, 503);
   assert.equal(f.providerCalls, 0);
 });
-scenario("direct rechecks access, phone and conversion after destination authorization", async f => {
+scenario("direct rechecks access, phone and conversion after sender selection", async f => {
   for (const change of ["transfer", "phone", "conversion"]) {
     f.afterPermission = () => {
       if (change === "transfer") f.access = false;
@@ -579,7 +632,7 @@ for (const route of ["assigned", "override", "first", "unbound"]) {
     assert.equal(f.providerCalls, 3); // registration and membership lookups plus one submission
     assert.equal(f.provider.length, 1);
     assert.deepEqual(Object.fromEntries(f.provider[0]), { From: to, To: from, Body: text, MessagingServiceSid: service });
-    assert.ok(f.calls.includes(route === "first" ? "rpc/sms_start_first_contact_dispatch" : "rpc/sms_start_dispatch"));
+    assert.ok(f.calls.includes("rpc/manual_sms_begin"));
     assert.ok(f.calls.indexOf("rpc/manual_sms_contact_access") < f.calls.indexOf("rpc/phone_number_setup_managed"));
     assert.ok(f.calls.lastIndexOf("rpc/manual_sms_contact_access") > f.calls.indexOf("rpc/phone_number_setup_managed"));
   });
@@ -589,8 +642,8 @@ scenario("transfer after preparation cancels the reservation before handoff", as
   f.afterPrepare = () => f.access = false;
   const res = await f.send(f.enforce());
   assert.equal(res.status, 403, await res.text());
-  assert.ok(f.calls.includes("rpc/sms_cancel_prepared_dispatch"));
-  assert.ok(!f.calls.includes("rpc/sms_start_dispatch"));
+  assert.ok(f.calls.includes("rpc/manual_sms_cancel"));
+  assert.ok(!f.calls.includes("rpc/manual_sms_begin"));
   assert.equal(f.providerCalls, 2);
   assert.equal(f.provider.length, 0);
 });
@@ -625,8 +678,9 @@ scenario("versioned or enforced sends cannot omit the link", async f => {
 scenario("a failed activity cannot negate a saved direct receipt", async f => {
   f.fail = "contact_activities";
   const res = await f.send();
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).message_id, id(301));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).code, "SEND_ACCEPTED_REVIEW");
+  assert.equal(f.messages.length,0);
   assert.equal(f.provider.length, 1);
 });
 

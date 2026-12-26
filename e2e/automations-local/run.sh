@@ -16,6 +16,12 @@ case "$mode" in
   synthetic-source) [[ $# -eq 2 && ! -e "$2" ]] || { echo 'synthetic-source needs a new output directory.' >&2; exit 2; } ;;
   *) echo 'Choose builder, sms-eligibility, release, backend-first, install-stops, release-full ARCHIVE RECEIPTS, or synthetic-source NEW_DIRECTORY.' >&2; exit 2 ;;
 esac
+# Recreate each SMS history in a separate disposable network, never in a shared schema.
+if [[ $mode == sms-eligibility && -z ${SMS_TEST_HISTORY:-} ]]; then
+  SMS_TEST_HISTORY=128 bash e2e/automations-local/run.sh sms-eligibility
+  SMS_TEST_HISTORY=136 bash e2e/automations-local/run.sh sms-eligibility
+  exit
+fi
 dir=$(mktemp -d)
 prefix="af-auto-test-$$"
 network="$prefix-net"
@@ -123,6 +129,72 @@ fingerprint() {
   docker exec -i -e PGPASSWORD "$db" psql -XqAt -U supabase_admin -d "$1" -v ON_ERROR_STOP=1 -f - \
     <e2e/automations-local/schema-fingerprint.sql >"$2"
 }
+# Verify the complete ordered file list before applying either draft. The 136-file
+# variant also exercises hierarchy maintenance, quick calls and provisioning.
+if [[ $mode == sms-eligibility ]]; then
+  export PGOPTIONS="-c agentflow.synthetic_channels=on"
+  sql=(docker exec -i -e PGPASSWORD -e PGOPTIONS "$db" psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1)
+  python3 - "$SMS_TEST_HISTORY" >"$dir/history" <<'PYHISTORY'
+import hashlib,pathlib,re,sys
+size=int(sys.argv[1])
+pinned={128: '10ad2a904ea50fe3ce3ae0dc7bcf8035e2cef5029ccd86e0518d47616d72346f', 136: '299717d27a9486aba3cfcfbccc4762a7efc07432b4a5e7cd3700c2fec2a550eb'}
+script=pathlib.Path('e2e/automations-local/upgrade.sh').read_text()
+groups=re.findall(r'ids=\(([0-9\s]+)\)',script)
+ids=groups[0].split()+groups[-1].split()
+ids += """20261129052751 20261129052901 20261129052927 20261129052929 20261129052931 20261129052933
+20261205120000 20261205230541 20261206004950 20261206033243 20261206033345""".split()
+if size==136:
+    ids += """20261019015242 20261019032157 20261020171244 20261023232435
+    20261024045812 20261202044344 20261213174637 20261215234500""".split()
+if len(set(ids))!=size or len(ids)!=size: sys.exit('Unexpected history')
+manifest=hashlib.sha256()
+for version in sorted(ids)+['20261224051000','20261224180000','20261224200000']:
+    path,=pathlib.Path('supabase/migrations').glob(version+'_*.sql')
+    manifest.update((str(path)+' '+hashlib.sha256(path.read_bytes()).hexdigest()+'\n').encode())
+    print(path)
+if manifest.hexdigest()!=pinned[size]: sys.exit('Changed migration inputs')
+PYHISTORY
+  handoff=supabase/migrations/20261224201000_manual_sms_handoff.sql
+  handoff_test=supabase/tests/manual_sms_handoff.sql
+  run_handoff() {
+    sha256sum "$handoff" "$handoff_test"
+    "${sql[@]}" -1 -f - < "$handoff"
+    "${sql[@]}" -f - < "$handoff_test"
+    "${sql[@]}" -c "notify pgrst,'reload schema'"
+    "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+      --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/manual-sms-handoff-native.ts
+  }
+  if [[ $SMS_TEST_HISTORY == 136 ]]; then
+    [[ $(docker inspect -f '{{index .Config.Labels "agentflow-test"}}' "$db") == automations ]]
+    [[ $(docker network inspect -f '{{.Internal}}' "$network") == true ]]
+    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    # Same empty storage schema as upgrade.sh. Only the migration fixture uses it.
+    docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE IF NOT EXISTS storage.buckets(id text PRIMARY KEY, name text NOT NULL, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+CREATE TABLE IF NOT EXISTS storage.objects(id uuid PRIMARY KEY, name text NOT NULL, bucket_id text NOT NULL, owner uuid);
+ALTER TABLE storage.objects OWNER TO postgres;
+ALTER TABLE storage.buckets OWNER TO postgres;
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+SQL
+    while read -r file; do
+      if [[ $file == */20261019015242_* ]]; then
+        # Reproduce only the inert scheduler metadata required by the next migration.
+        # Never activate a profile, load a credential or run a job.
+        python3 - <<'PYJOB' | "${sql[@]}" -1 -f -
+import hashlib,pathlib
+text=pathlib.Path('supabase/migrations/20261019013824_uv_agency_profile_activation.sql').read_text()
+command=text.split('$job$')[1]
+if hashlib.md5(command.encode()).hexdigest()!='00cc7e5adf58d661d709c2df08a07196': raise SystemExit('Unexpected schedule')
+print("SELECT cron.schedule('uv-profile-sync-every-minute','* * * * *',$job$"+command+"$job$);")
+PYJOB
+      fi
+      "${sql[@]}" -1 -f - < "$file"
+    done <"$dir/history"
+    "${sql[@]}" -f - < supabase/tests/ordinary_sms_contact_scope.sql
+    run_handoff
+    exit
+  fi
+fi
 if [[ $mode != release-full ]]; then
   echo 'Historical prerequisite fixture (105 migrations).'
   bash e2e/automations-local/upgrade.sh prerequisites
@@ -288,6 +360,7 @@ SQL
   grep -Fq 'Restore published workflows and resolve outstanding v4 workflow SMS' "$dir/active-sender-runs.log"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$with_sender_receipts" ]]
   echo 'PASS: rollback protects published sender choices and resulting receipts.'
+  run_handoff
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected
