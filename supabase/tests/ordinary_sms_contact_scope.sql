@@ -344,6 +344,122 @@ SELECT pg_temp.sms_manual('{102,111}','stale Admin claim');
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
 
+-- Exercise both app wrappers and the alternate operational entry point. Only
+-- an explicit scope refusal qualifies. A cast failure or stack error fails CI.
+CREATE FUNCTION pg_temp.sms_history_denied(n integer, kind text DEFAULT 'lead')
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE target uuid := pg_temp.sms_id(n); org uuid := pg_temp.sms_id(n/100);
+BEGIN
+  BEGIN
+    PERFORM public.get_contact_activity_page(target,kind);
+    RAISE EXCEPTION 'unexpected activity access for %',n;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM public.get_contact_conversation_page(target,kind,'sms');
+    RAISE EXCEPTION 'unexpected conversation access for %',n;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM public.contact_history_operational_page(org,target,kind,now(),'infinity','',30);
+    RAISE EXCEPTION 'unexpected operational history access for %',n;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.sms_expect(NOT EXISTS (
+      SELECT FROM public.contact_history_events WHERE contact_id=target AND organization_id=org
+    ),'direct event read must also deny');
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+SAVEPOINT session_read_checks;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(13,'Agent');
+SELECT pg_temp.sms_expect(EXISTS (
+  SELECT FROM public.contact_history_events WHERE contact_id=pg_temp.sms_id(101)
+),'owner can read the operational event before identity changes');
+DO $$
+DECLARE
+  original jsonb := auth.jwt();
+  changed jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub','',true);
+  FOREACH changed IN ARRAY ARRAY[
+    original - 'app_metadata', original #- '{app_metadata,organization_id}',
+    jsonb_set(original,'{app_metadata,organization_id}','null'),
+    jsonb_set(original,'{app_metadata,organization_id}','""'),
+    jsonb_set(original,'{app_metadata,organization_id}','"invalid"'),
+    jsonb_set(original,'{app_metadata,organization_id}',to_jsonb(pg_temp.sms_id(2))),
+    original - 'sub', original || '{"sub":"malformed"}'::jsonb,
+    original - 'role', original || '{"role":"service_role"}'::jsonb, '{}'::jsonb
+  ] LOOP
+    PERFORM set_config('request.jwt.claims',changed::text,true);
+    PERFORM pg_temp.sms_expect(NOT EXISTS (
+      SELECT FROM public.messages WHERE automation_message_id IS NULL
+    ),'no ordinary SMS with incomplete identity');
+    PERFORM pg_temp.sms_expect(NOT EXISTS (
+      SELECT FROM public.contact_activities WHERE id=pg_temp.sms_id(820)
+    ),'no control note with incomplete identity');
+    PERFORM pg_temp.sms_previews('{}','{}','invalid read session');
+    PERFORM pg_temp.sms_manual('{}','invalid read session');
+    PERFORM pg_temp.sms_history_denied(101);
+    PERFORM pg_temp.sms_history_denied(201);
+  END LOOP;
+  PERFORM set_config('request.jwt.claims',original::text,true);
+  PERFORM set_config('request.jwt.claim.sub',pg_temp.sms_id(14)::text,true);
+  PERFORM pg_temp.sms_rows('{}','conflicting scalar identity');
+  PERFORM pg_temp.sms_previews('{}','{}','conflicting scalar identity');
+  PERFORM pg_temp.sms_history_denied(101);
+END $$;
+SELECT pg_temp.sms_login(13,'Agent');
+SELECT pg_temp.sms_expect(EXISTS (
+  SELECT FROM jsonb_array_elements(public.get_contact_activity_page(pg_temp.sms_id(101),'lead')->'items') e
+  WHERE e->'payload'->>'id'=pg_temp.sms_id(820)::text
+),'restored Agent opens their own activity');
+SELECT pg_temp.sms_expect(EXISTS (
+  SELECT FROM jsonb_array_elements(public.get_contact_conversation_page(pg_temp.sms_id(101),'lead','sms')->'items') e
+  WHERE e->'payload'->>'id'=pg_temp.sms_id(301)::text
+),'restored Agent opens their own conversation');
+-- Automation validates its own session ID. Bad automation context never
+-- takes the ordinary owner's SMS away or returns an automated message.
+SELECT set_config('request.jwt.claims',jsonb_set(auth.jwt(),'{session_id}','"invalid"')::text,true);
+SELECT pg_temp.sms_rows(ARRAY[301,302,303,306,317],'invalid automation session');
+SELECT pg_temp.sms_login(14,'Agent');
+SELECT set_config('request.jwt.claims',(auth.jwt() || '{"is_super_admin":true}'::jsonb)::text,true);
+SELECT pg_temp.sms_history_denied(101);
+ROLLBACK TO SAVEPOINT session_read_checks;
+
+-- Retain the original claims across a real profile change in both agencies.
+SAVEPOINT open_admin_session;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(11,'Admin');
+SELECT pg_temp.sms_history(true);
+RESET ROLE;
+-- The installer sets the role. Reuse the original synthetic session ID and claims.
+SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
+UPDATE public.profiles SET role='Agent' WHERE id=pg_temp.sms_id(11);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(11,'Admin');
+SELECT pg_temp.sms_history_denied(101);
+SELECT pg_temp.sms_history_denied(111,'client');
+SELECT pg_temp.sms_history_denied(112,'recruit');
+SELECT pg_temp.sms_login(11,'Agent');
+SELECT pg_temp.sms_history_denied(101);
+SELECT pg_temp.sms_login(21,'Admin');
+SELECT pg_temp.sms_expect(public.contact_history_contact_visible(pg_temp.sms_id(2),pg_temp.sms_id(201),'lead'),
+  'agency B Admin can open agency B lead');
+RESET ROLE;
+-- The installer sets the role. Reuse the original synthetic session ID and claims.
+SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
+UPDATE public.profiles SET role='Agent' WHERE id=pg_temp.sms_id(21);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sms_login(21,'Admin');
+SELECT pg_temp.sms_history_denied(201);
+SELECT pg_temp.sms_login(21,'Agent');
+SELECT pg_temp.sms_history_denied(201);
+ROLLBACK TO SAVEPOINT open_admin_session;
+
 -- A searchable lead pool is deliberately wider than Conversations.
 INSERT INTO public.role_permissions(organization_id,role,permissions)
 SELECT pg_temp.sms_id(1),r,'{"contacts":{"contacts.leads.view_all":true,"contacts.leads.view_unassigned":true}}'::jsonb
@@ -447,6 +563,7 @@ SAVEPOINT leader_downgrade;
 UPDATE public.profiles SET role='Agent' WHERE id=pg_temp.sms_id(12);
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.sms_login(12,'Team Leader');
+SELECT pg_temp.sms_history_denied(101);
 SELECT pg_temp.sms_rows(ARRAY[308],'demoted leader retains only own conversation despite stale claim');
 SELECT pg_temp.sms_manual('{104}','demoted leader');
 SELECT pg_temp.sms_previews('{810}','{}','demoted leader retains only own conversation despite stale claim');
@@ -490,8 +607,8 @@ SELECT pg_temp.sms_previews('{}','{}','inactive account');
 SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
 SELECT pg_temp.sms_rows('{}','cleared identity');
 SELECT pg_temp.sms_manual('{}','cleared identity');
--- A signed-out browser uses anon. Keeping authenticated with empty claims
--- triggers the pre-existing get_org_id() fallback loop in the activity policy.
+SELECT pg_temp.sms_previews('{}','{}','cleared identity on authenticated connection');
+-- A signed-out browser uses anon.
 SET LOCAL ROLE anon;
 SELECT pg_temp.sms_previews('{}','{}','signed out');
 SET LOCAL ROLE authenticated;

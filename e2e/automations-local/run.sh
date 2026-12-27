@@ -160,11 +160,20 @@ PYHISTORY
   number_preview_test=supabase/tests/manual_sms_sender_preview.sql
   inbound_receipt=supabase/migrations/20261224203000_inbound_sms_receipt.sql
   inbound_receipt_test=supabase/tests/inbound_sms_receipt.sql
+  sms_scope_test=supabase/tests/ordinary_sms_contact_scope.sql
+  session_guards=supabase/migrations/20261224204000_sms_session_read_guards.sql
+  agreement_subject=supabase/migrations/20261224205000_communications_agreement_subject.sql
+  agreement_test=supabase/tests/communications_agreement.sql
   run_sms_receipts() {
     sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test" "$inbound_receipt" "$inbound_receipt_test"
     "${sql[@]}" -1 -f - < "$handoff"
     "${sql[@]}" -1 -f - < "$number_preview"
     "${sql[@]}" -1 -f - < "$inbound_receipt"
+    sha256sum "$session_guards" "$sms_scope_test" "$agreement_subject" "$agreement_test"
+    "${sql[@]}" -1 -f - < "$session_guards"
+    "${sql[@]}" -1 -f - < "$agreement_subject"
+    "${sql[@]}" -f - < "$agreement_test"
+    "${sql[@]}" -f - < "$sms_scope_test"
     "${sql[@]}" -f - < "$handoff_test"
     "${sql[@]}" -f - < "$number_preview_test"
     "${sql[@]}" -f - < "$inbound_receipt_test"
@@ -202,7 +211,6 @@ PYJOB
       fi
       "${sql[@]}" -1 -f - < "$file"
     done <"$dir/history"
-    "${sql[@]}" -f - < supabase/tests/ordinary_sms_contact_scope.sql
     run_sms_receipts
     exit
   fi
@@ -235,13 +243,12 @@ if [[ $mode == sms-eligibility ]]; then
   sms_scope=supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql
   sms_previews=supabase/migrations/20261224180000_sms_preview_scope.sql
   sms_manual=supabase/migrations/20261224200000_manual_sms_contact_access.sql
-  sms_scope_test=supabase/tests/ordinary_sms_contact_scope.sql
   python3 - "$forward" "$inverse" "$managed" "$managed_inverse" "$campaign_source" "$campaign_inverse" \
       "$sender_runtime" "$sender_runtime_inverse" "$sender_authoring" "$sender_authoring_inverse" "$sms_scope" "$sms_previews" "$sms_manual" "$sms_scope_test" <<'PYHASH'
 import hashlib,sys
 expected = {
     sys.argv[-2]: '77769943bc46deabb193f2ec5b43d16fb30447c694aa47bdce0c3c4b2df707cd',
-    sys.argv[-1]: '6f404d04ed32fa4f1ff1ae4dfc4154ed21ce691873a9e8f662e0f60ab5de17b8',
+    sys.argv[-1]: '54c041d55e558f29dc544bdaa2641e8d3736dc305c172d03db65ecb6ee2172d0',
 }
 for name in sys.argv[1:]:
     with open(name, 'rb') as source:
@@ -271,7 +278,6 @@ PYHASH
   "${sql[@]}" -1 -f - < "$sms_scope"
   "${sql[@]}" -1 -f - < "$sms_previews"
   "${sql[@]}" -1 -f - < "$sms_manual"
-  "${sql[@]}" -f - < "$sms_scope_test"
   "${sql[@]}" -c "notify pgrst,'reload schema'"
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
     --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340,127.0.0.1:54334 \

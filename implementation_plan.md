@@ -1,3 +1,36 @@
+# December 26, 2026 Pacific · V1 09 · Shared agreement input check · Local only
+
+Chris approved extending the local repair to the shared agreement check. Codex continues the single active build at local tree ff734ed2, based on draft #566 at 67dc49d8 on main afb67d58. The previously tested session migration remains unchanged. Item 01 remains in passive verification.
+
+## File plan
+
+- `supabase/migrations/20261224205000_communications_agreement_subject.sql` replaces only public.has_my_communications_agreement(), using PL/pgSQL to validate inputs before evaluating the agreement query. Validate the authenticated subject before looking up the profile. Missing, malformed or conflicting identity must produce false so the existing pre-request check can refuse cleanly. Preserve the function interface, privilege boundary, owner and existing grant list. Keep the agreement, refresh and active-profile rules intact.
+- `supabase/tests/communications_agreement.sql` extends the isolated agreement fixture for invalid identity and recovery. Retain acceptance, refresh, transfer, inactive user, Storage and published campaign assertions.
+- `e2e/automations-local/run.sh` and `.github/workflows/automation-sms-eligibility.yml` install and run this check in the same two disposable histories.
+- `implementation_plan.md`, `AGENT_RULES.md` and `WORK_LOG.md` record the decision and actual results.
+- `scripts/tests/communications-agreement/README.md` adds the new forward migration to the standalone test setup so the documented suite exercises the same guard.
+
+## Verification and boundaries
+
+Compare all prior synthetic role and session observations. Require explicit 403 refusals for the previous malformed subject responses with no change to valid reads or legitimate agreement access. Check missing, malformed, mismatched, valid legacy and valid current identities. Check agreement retry, agency refresh and database policies for Storage and the Realtime publication. Verify only the approved function changes in the new migration, test transaction rollback, the combined local application, sender and receipt regressions, TypeScript, frontend and handoff patch integrity. No shared hook replacement, change to agreement terms or acceptance, change to contact or request ID requirements, new grants, hosted changes, GitHub writes, S1, dispatch or paid rollout.
+
+# December 26, 2026 Pacific · V1 09 · Session read repair · local only
+
+Codex for Chris Garness on fix/09-ordinary-sms-visibility, draft #566 at 67dc49d8 (tree 12850693) on afb67d58. Chris approved the local repair, regression tests and #APPROVE_RLS_CHANGE for this increment. Item 09 remains the only active build. Item 01 stays in passive verification. Product freeze, mandatory contact and request IDs, and the pre-S1 hold continue.
+
+## Decision and boundaries
+
+The two isolated histories reproduced recursive profile reads without an agency claim and additional activity after a stored Admin downgrade. Validate identity before planning reads that depend on profiles. Reuse the existing typed parent check under caller RLS. Keep the legacy lead fallback only for absent current IDs and a compatible type. Check the current stored role before mixed history or its operational events, including converted records. A stale elevated role requires a fresh session for mixed history, including the viewer's own history. Preserve the current ordinary SMS rights of legitimate owners. Treat invalid identity as a controlled denial. Do not change global tenant resolution, profile policies, role issuance, automation viewer semantics, agreement requirements, note entitlements for valid sessions or any write path. A shared agreement input check requires its own decision.
+
+## Files in this review
+
+- `implementation_plan.md`, `AGENT_RULES.md` and `WORK_LOG.md` record the scope, session invariants and measured handoff.
+- `supabase/migrations/20261224204000_sms_session_read_guards.sql` guards the read policies and contact history entry points. Preserve invoker privileges, original grants and independent policies.
+- `supabase/tests/ordinary_sms_contact_scope.sql` extends the existing synthetic fixture with incomplete identities, downgraded profiles, event and page checks, and fresh recovery.
+- `e2e/automations-local/run.sh` installs the migration atomically and exercises the updated regression suite in both history paths. `.github/workflows/automation-sms-eligibility.yml` watches the new migration.
+
+Use the complete two-agency databases for the actual history RPCs. The standalone October history fixture lacks the real identity and agreement contracts. Leave its baseline and workflow intact. Confirm raw roles and loopback PostgREST, both app wrappers, current permissions and unrelated control records. Repeat the sender, receipt, transfer and replay suites, frontend checks, TypeScript and clean patch verification. Keep remaining cross-agency acceptance, recovery and lookup cost work visible. No GitHub writes, external provider calls, production changes, S1, merge, deployment or paid rollout.
+
 # December 26, 2026 Pacific · V1 09 · Phase 2D fixture correction
 
 Codex for Chris Garness · Only active build on fix/09-ordinary-sms-visibility at 7380d0f7 on main afb67d58. Item 09 remains blocked and Sheets 01 remains passive. The first Phase 2D commit and its proposed merge match the reviewed tree baddd8e2. Chris approved the test-only correction, draft publication and isolated CI.
