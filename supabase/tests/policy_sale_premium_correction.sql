@@ -352,7 +352,7 @@ SELECT test_assert(NOT has_function_privilege('authenticated', 'public.correct_p
 -- the ledger is empty again afterwards, so the empty-ledger rollback can return the database to the exact PKG-A state.
 -- The correction RPC's own paths are covered above on the verbatim sale writers; here ledger heads are written
 -- directly (as the table owner, through the insert guard) so the v3 readers are checked against hand-computed values.
--- Before: KPI 1 = 4,057.08 (October, O1), KPI 2 = 13, known 9, missing 3, invalid 1, one legacy fallback (W6).
+-- Before corrections at the fixed November 15 snapshot: KPI 1 = 4,057.08 (October, O1), KPI 2 = 13, known 9, missing 3, invalid 1, one legacy fallback (W6).
 -- =====================================================================================================
 SAVEPOINT pspc_v3;
 
@@ -409,17 +409,22 @@ SELECT rt.eq('choke point = v3 stub = effective reader for every sale',
     WHERE (n.monthly, n.premium_source, n.premium_state, n.revision) IS DISTINCT FROM (e.monthly, e.source, e.state, e.revision)
        OR n.monthly IS DISTINCT FROM private.performance_sale_monthly(w, c.premium)), 0::bigint);
 
--- KPI 1: 4,057.08 + 12 × (125 − 100) = 4,357.08; KPI 2 unchanged (13); KPI 4 = 4,357.08 ÷ 8 known.
+-- Fixed snapshot KPI 1: 4,057.08 + 12 × (125 − 100) = 4,357.08; KPI 2 unchanged (13); KPI 4 = 4,357.08 ÷ 8 known.
 SELECT rt.eq('production totals restated on the original seller and Sold Date',
   (SELECT concat_ws('|', t ->> 'policy_count', t ->> 'known_count', t ->> 'missing_count', t ->> 'invalid_count',
                     t ->> 'annual_premium', t -> 'premium_sources', t ->> 'corrections_applied')
      FROM (SELECT rt.prod() -> 'totals' AS t) x),
   '13|8|4|1|4357.08|{"none": 2, "correction": 3, "sale_snapshot": 7, "legacy_sale_event": 1, "legacy_record_fallback": 0}|3');
+-- Unlike rt.prod(), the public readers use the transaction time. W16 adds one
+-- known October sale for A1 ($60 × 12) from its November 20 recording instant.
 SELECT rt.eq('KPI 1, 2 and 4 values', concat_ws('|', rt.kpi(rt.v3r('ADM1', 'summary'), 1), rt.kpi(rt.v3r('ADM1', 'summary'), 2),
-  round(rt.kpi(rt.v3r('ADM1', 'summary'), 4)::numeric, 6)), '4357.08|13|' || round(4357.08 / 8, 6));
+  round(rt.kpi(rt.v3r('ADM1', 'summary'), 4)::numeric, 6)),
+  CASE WHEN now() >= '2026-11-20 00:00+00' THEN '5077.08|14|' || round(5077.08 / 9, 6)
+       ELSE '4357.08|13|' || round(4357.08 / 8, 6) END);
 SELECT rt.eq('KPI 1 detail: the frozen legacy fallback no longer counts',
   rt.kpi(rt.v3r('ADM1', 'summary'), 1, 'detail')::jsonb -> 'premium',
-  '{"known": 8, "invalid": 1, "missing": 4, "legacy_record_fallback": 0}'::jsonb);
+  jsonb_build_object('known', CASE WHEN now() >= '2026-11-20 00:00+00' THEN 9 ELSE 8 END,
+                     'invalid', 1, 'missing', 4, 'legacy_record_fallback', 0));
 SELECT rt.eq('KPI 1 moves by exactly 12 × the corrected difference',
   rt.kpi(rt.v3r('ADM1', 'summary'), 1)::numeric - rt.kpi((SELECT summary FROM rt.pspc_before), 1)::numeric, 300.00);
 SELECT rt.eq('by_agent: A1 restated (W1 +$25/mo, W2 unknown), A2 and A3 unchanged',
@@ -444,7 +449,7 @@ SELECT rt.eq('state AP: only the corrected buyer''s state moves (+$300.00); poli
 SELECT rt.eq('state reader still reconciles with the summary (Σ jurisdictions + Σ unmapped = KPI 1)', rt.st_recon('ADM1'), 'ok');
 SELECT rt.eq('personal scope: A1 restated, A2 unchanged',
   ARRAY[rt.kpi(rt.v3r('A1', 'summary', 'personal'), 1)::numeric, rt.kpi(rt.v3r('A2', 'summary', 'personal'), 1)::numeric],
-  ARRAY[2403.00, 508.08]);
+  ARRAY[CASE WHEN now() >= '2026-11-20 00:00+00' THEN 3123.00 ELSE 2403.00 END, 508.08]);
 SELECT rt.eq('organization isolation: O2 unchanged', rt.sf_wins('O2', NULL, NULL, NULL), 'WB1');
 
 ROLLBACK TO SAVEPOINT pspc_v3;

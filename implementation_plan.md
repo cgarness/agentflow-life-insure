@@ -1,3 +1,18 @@
+# December 26, 2026 Pacific · V1 item 09 · Reporting and TV test correction
+
+Chris approved this seven-file test and documentation change, publication to draft #566 and automated checks. Codex owns fix/09-ordinary-sms-visibility at 79351922 on main afb67d58. This continues the only active build. Item 01 remains in passive verification.
+
+## Approved files and changes
+
+- .github/workflows/policy-sale-recording.yml and .github/workflows/reports-backend.yml. Pin only the two jobs installing Playwright 1.56.1 to Ubuntu 24.04. Keep triggers, versions, assertions and other jobs intact.
+- supabase/tests/policy_sale_premium_correction.sql. Distinguish the current summary from the November 15 fixture snapshot. Include W16 in current agency and seller expectations from its November 20 recording time onward. Preserve the exact premium correction and historical totals.
+- supabase/tests/policy_sale_call_links.sql. Read only the three post-insert journey classifications at a shared time after link capture. Keep the earlier missing-link, historical, organization, immutability and rollback checks.
+- implementation_plan.md, AGENT_RULES.md and WORK_LOG.md. Record this scope, timing and browser constraints, verification and release hold.
+
+## Verification and handoff
+
+Verify workflow structure and the seven-file diff. Run the generated reporting fixture against isolated PostgreSQL, check time boundaries and verify TV evidence. Run root TypeScript and compare the application diagnostics with the parent. Publish one commit only if the draft and base still match. Verify the proposed merge, follow every workflow and update the draft and Notion. No application changes, migration, hosted tests, provider traffic, merge, deployment or S1. Keep 09 Blocked pending SMS recovery, lookup performance and remaining acceptance.
+
 # December 26, 2026 Pacific · Item 09 · Group privacy · Local only
 
 Chris approved the scoped local repair and #APPROVE_RLS_CHANGE. Codex owns the single active build on fix/09-ordinary-sms-visibility. The starting point is draft #566 at 414cb152, tree 313fa096 on afb67d58. The 25 passing GitHub jobs cover only that starting point. Item 01 remains passive under the previous exception.

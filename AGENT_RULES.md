@@ -722,6 +722,8 @@ Private receipt keys identify operations and survive client deletion. A changed 
 6. **Update `WORK_LOG.md`** — append entry (newest first).
 7. **Context snapshot** — decisions, migrations, deploys, blockers.
 
+**Test constraints for Reports and TV (December 26, 2026).** Use Ubuntu 24.04 for jobs installing Playwright 1.56.1 while that version is pinned. Its Chromium installer rejects Ubuntu 26.04. Keep historical Reports assertions tied to their specified snapshot. Public summaries use transaction time, so include a backdated sale only when its recorded time has arrived. For post-capture assertions, read after the synthetic links have been recorded and retain the earlier missing-link checks. Never move fixture timestamps or change a production clock to make a test pass.
+
 ### 8.1 Mandatory work completion and production synchronization
 
 **One active implementation across all AgentFlow chats, agents and tools.** Finish the active change before starting another. Read-only investigation, planning and work needed to finish or recover the same change may continue. A new thread or a different tool does not reset the rule. Existing freezes and approval requirements still apply.
