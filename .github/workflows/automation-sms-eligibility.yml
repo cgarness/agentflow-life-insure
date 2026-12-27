@@ -19,6 +19,10 @@ on:
       - 'supabase/tests/communications_agreement.sql'
       - 'supabase/migrations/*_agency_group_privacy.sql'
       - 'supabase/tests/agency_group_privacy.sql'
+      - 'supabase/migrations/*_sms_writer_recovery.sql'
+      - 'supabase/tests/sms_writer_recovery.sql'
+      - 'src/lib/sms-intent.ts'
+      - 'src/lib/sms-send/**'
       - 'supabase/functions/twilio-sms-webhook/index.ts'
       - 'supabase/functions/_shared/notification-recipients.ts'
       - 'supabase/migrations/*_sms_preview_scope.sql'
@@ -63,7 +67,7 @@ jobs:
       - name: Check signed inbound and simulated outbound SMS previews without network access
         run: |
           deno test --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-            scripts/tests/automations/sms-preview-scope.ts
+            scripts/tests/automations/sms-preview-scope.ts scripts/tests/automations/sms-cutover.test.ts
       - name: Install the fixture browser
         run: |
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1

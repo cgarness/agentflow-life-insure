@@ -25,6 +25,24 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// Legacy direct and shadow submissions have no durable request key. Even
+// rewrapping their UUIDv4 in a new envelope cannot establish non-delivery.
+function manualRequest(request: Record<string, unknown>): Record<string, unknown> {
+  const payload = request.manual_v2;
+  const id = request.request_id;
+  const priorId = typeof id === "string" && UUID.test(id) && !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id) &&
+    (id[14] !== "8" || !/[89ab]/i.test(id[19]));
+  if (
+    priorId || "body" in request || "first_use" in request ||
+    !payload || typeof payload !== "object" || Array.isArray(payload) ||
+    Object.keys(payload).length !== 1 || !("body" in payload || "first_use" in payload)
+  ) {
+    throw new SmsError("SEND_REVIEW", "Review the original request. Do not resend.", 409);
+  }
+  // Only unwrap the text variant. Actor, scope and sender stay top-level.
+  return "body" in payload ? { ...request, body: payload.body } : { ...request, first_use: payload.first_use };
+}
+
 function firstContactText(request: Record<string, unknown>): (FirstContactSender & { body: string }) | undefined {
   if (!("first_use" in request)) return;
   const value = request.first_use;
@@ -112,6 +130,7 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     const fromRaw = typeof bodyJson.from === "string" ? bodyJson.from.trim() : "";
     const caller = createClient(supabaseUrl, anonKey, { auth, global: { headers: { Authorization: authHeader } } });
     const preview = bodyJson.action === "preview";
+    if (!preview) bodyJson = manualRequest(bodyJson);
     const refuse = (error: unknown): Promise<never> =>
       preview ? Promise.reject(error) : refuseManual(supabase, organizationId, user.id, bodyJson.request_id, error);
     const { target, to, claims } = await (async () => {

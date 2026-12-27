@@ -133,14 +133,14 @@ describe("submit is synchronous", () => {
     expect(posts, "nothing is dispatched synchronously").toHaveLength(0);
   });
 
-  it("sends the existing request contract exactly once", async () => {
+  it("sends the versioned request contract exactly once", async () => {
     sender.submit(input());
     await time.advance(0);
     expect(posts).toHaveLength(1);
     expect(posts[0].token).toBe("token-a");
     expect(posts[0].body).toEqual({
       request_id: only().snapshot.requestId, actor_id: A, organization_id: ORG, view_as: false,
-      to: "+15125550123", body: "Hello", contact_id: C1, contact_type: "lead", lead_id: C1,
+      to: "+15125550123", manual_v2: { body: "Hello" }, contact_id: C1, contact_type: "lead", lead_id: C1,
     });
     sender.submit(input({ contactId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderPreference: "+15550001111" }));
     await time.advance(0);
@@ -293,6 +293,16 @@ describe("uncertain outcomes are never restored, resent or relabelled", () => {
     await time.advance(0);
     expect(posts.map((p) => p.body.request_id)).toEqual([posts[0].body.request_id, posts[0].body.request_id]);
     expect(only()).toMatchObject({ state: "uncertain", code: "SEND_UNCERTAIN" });
+    expect(c.restored).toEqual([]);
+  });
+
+  it("holds an earlier-version request without restoring the draft or retrying", async () => {
+    post = async () => ({ status: 409, text: coded("SEND_REVIEW", "Review the original request.") });
+    const c = composer();
+    sender.submit({ ...input(), origin: c.origin });
+    await time.advance(120_000);
+    expect(only()).toMatchObject({ state: "uncertain", reason: "attempt_exists", code: "SEND_REVIEW" });
+    expect(posts).toHaveLength(1);
     expect(c.restored).toEqual([]);
   });
 

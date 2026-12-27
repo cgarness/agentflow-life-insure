@@ -96,7 +96,7 @@ describe("begin: authority, View As and single flight", () => {
     expect(Object.isFrozen(r.snapshot)).toBe(true);
     // The server requires a UUID request ID; it comes from SmsIntent, not the store's local IDs.
     expect(r.snapshot).toMatchObject({
-      requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+      requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
       to: "+15125550123", body: "Hello", senderPreference: "+15550001111",
     });
     expect(r.deadlineAt).toBe(clock + SEND_DEADLINE_MS);

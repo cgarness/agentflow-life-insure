@@ -135,9 +135,10 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
     const payload = JSON.parse(String(init.body)) as Row; h.posts.push(payload);
+    const intent = payload.manual_v2 as Row;
     const messageId = `90000000-0000-4000-8000-${String(h.posts.length).padStart(12, "0")}`;
     const selected = h.options.find(option => option.id === (payload.override_sender_id ?? payload.expected_sender_id));
-    h.messages.push({ id: messageId, organization_id: h.org, created_by: h.actor, contact_id: payload.contact_id, contact_type: payload.contact_type, lead_id: null, direction: "outbound", body: (payload.first_use as Row | undefined)?.body ?? payload.body, to_number: payload.to, from_number: selected?.number ?? N_A, status: "queued", sent_at: "2026-11-21T00:00:00Z", created_at: "2026-11-21T00:00:00Z", provider_message_id: `SM${"1".repeat(31)}${h.posts.length}` });
+    h.messages.push({ id: messageId, organization_id: h.org, created_by: h.actor, contact_id: payload.contact_id, contact_type: payload.contact_type, lead_id: null, direction: "outbound", body: (intent.first_use as Row | undefined)?.body ?? intent.body, to_number: payload.to, from_number: selected?.number ?? N_A, status: "queued", sent_at: "2026-11-21T00:00:00Z", created_at: "2026-11-21T00:00:00Z", provider_message_id: `SM${"1".repeat(31)}${h.posts.length}` });
     return { status: 200, text: async () => JSON.stringify({ success: true, message_id: messageId, provider_message_id: `SM${"1".repeat(31)}${h.posts.length}`, status: "queued" }) } as Response;
   }));
 });
@@ -306,9 +307,10 @@ describe("Full contact shared FROM", () => {
     await send("Follow up");
     expect(h.posts).toHaveLength(1);
     expect(h.posts[0]).toMatchObject({
-      expected_sender_id: B, from: N_B, first_use: { sender_id: B, generation: 0, body: "Follow up" },
+      expected_sender_id: B, from: N_B, manual_v2: { first_use: { sender_id: B, generation: 0, body: "Follow up" } },
     });
     expect(h.posts[0]).not.toHaveProperty("body");
+    expect(h.posts[0]).not.toHaveProperty("first_use");
     expect(h.posts[0]).not.toHaveProperty("override_sender_id");
     await waitFor(() => expect(within(picker()).queryByRole("option", { name: "AI Local Presence" })).toBeNull());
     expect(picker()).toHaveValue(B);
@@ -354,6 +356,7 @@ describe("Full contact shared FROM", () => {
     await send("Keep agency number");
     expect(h.posts[0]).toMatchObject({ override_sender_id: B, expected_sender_id: B });
     expect(h.posts[0]).not.toHaveProperty("first_use");
+    expect(h.posts[0].manual_v2).toEqual({ body: "Keep agency number" });
     expect(screen.getByLabelText("Contact numbers")).toHaveTextContent("(555) 000-2222");
     expect(mutations()).toHaveLength(0);
   });
@@ -368,7 +371,7 @@ describe("Full contact shared FROM", () => {
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]).toMatchObject({ fromNumber: N_B, expectedCallerNumber: N_B, oneCallNumberId: B });
     await send("Personal sender");
-    expect(h.posts[0]).toMatchObject({ override_sender_id: B, expected_sender_id: B, body: "Personal sender" });
+    expect(h.posts[0]).toMatchObject({ override_sender_id: B, expected_sender_id: B, manual_v2: { body: "Personal sender" } });
     expect(h.posts[0]).not.toHaveProperty("first_use");
     expect(mutations()).toHaveLength(0);
   });

@@ -1,6 +1,7 @@
 // Loopback only. fixture.mjs verifies Docker isolation and synthetic keys before SQL is enabled.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { newManualSmsRequestId } from "../../../src/lib/sms-intent.ts";
 import { settings, sql } from "../../../e2e/automations-local/fixture.mjs";
 const origin = settings.API_URL;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -147,12 +148,12 @@ function payload(org: number, slot = 1, actor = org * 10 + 3) {
     contact_id: id(org * 100 + slot),
     actor_id: id(actor),
     organization_id: id(org),
-    request_id: crypto.randomUUID(),
+    request_id: newManualSmsRequestId(),
   };
   const body = "Synthetic handoff";
   return org === 3
-    ? { ...base, expected_sender_id: id(603), first_use: { sender_id: id(603), generation: 0, body } }
-    : { ...base, body };
+    ? { ...base, expected_sender_id: id(603), manual_v2: { first_use: { sender_id: id(603), generation: 0, body } } }
+    : { ...base, manual_v2: { body } };
 }
 async function send(data: Row, actor: number) {
   const res = await handler(
@@ -199,6 +200,13 @@ for (const org of [1, 2, 3, 4]) {
   refuse(await send({ ...action, contact_id: undefined, contact_type: undefined }, owner));
   refuse(await send({ ...action, contact_id: undefined, contact_type: undefined, request_id: undefined }, owner));
   refuse(await send({ ...action, to: "+12025550199" }, owner));
+  const { manual_v2, ...identity } = action;
+  const old = { ...identity, request_id: crypto.randomUUID(), ...manual_v2 };
+  for (const request of [old, { ...action, request_id: old.request_id }, { ...action, ...manual_v2 }]) {
+    const held = await send(request, owner);
+    assert.equal(held.status, 409);
+    assert.equal(held.json.code, "SEND_REVIEW");
+  }
   assert.equal(count("private.manual_sms_requests", org, 1), 0);
   assert.equal(count("public.messages", org, 1), 0);
   assert.equal(count("public.contact_activities", org, 1), 0);
@@ -232,9 +240,9 @@ for (const org of [1, 2, 3, 4]) {
   assert.equal(replay.json.message_id, winner.json.message_id);
   assert.match(replay.json.provider_message_id, /^SM[a-f0-9]{32}$/);
   refuse(await send({ ...action, from: "+12065550189" }, owner));
-  if ("first_use" in action && action.first_use) {
-    refuse(await send({ ...action, first_use: { ...action.first_use, generation: 1 } }, owner));
-  } else refuse(await send({ ...action, body: "Changed" }, owner));
+  if (manual_v2.first_use) {
+    refuse(await send({ ...action, manual_v2: { first_use: { ...manual_v2.first_use, generation: 1 } } }, owner));
+  } else refuse(await send({ ...action, manual_v2: { body: "Changed" } }, owner));
   assert.equal(count("private.manual_sms_requests", org, 1), 1);
   assert.equal(count("public.messages", org, 1), 1);
   assert.ok(count("public.contact_activities", org, 1) <= 1);
@@ -376,7 +384,7 @@ const single = payload(1, 6);
 provider = () => Response.json({ code: "21610" }, { status: 400 });
 refuse(await send(single, 13));
 provider = accepted;
-refuse(await send({ ...single, request_id: crypto.randomUUID() }, 13));
+refuse(await send({ ...single, request_id: newManualSmsRequestId() }, 13));
 assert.equal(
   sql(
     "select count(*) from private.communications_local_sms_restrictions where organization_id='" + id(1) +
@@ -390,7 +398,7 @@ const blocked = payload(2, 6);
 provider = () => Response.json({ code: 21610 }, { status: 400 });
 refuse(await send(blocked, 23));
 provider = accepted;
-refuse(await send({ ...blocked, request_id: crypto.randomUUID() }, 23));
+refuse(await send({ ...blocked, request_id: newManualSmsRequestId() }, 23));
 assert.equal(
   sql(
     "select count(*) from public.sms_suppressions where organization_id='" + id(2) + "' and phone_e164='" +

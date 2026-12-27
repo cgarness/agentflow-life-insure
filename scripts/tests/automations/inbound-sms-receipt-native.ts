@@ -111,9 +111,9 @@ globalThis.fetch = async (input, init) => {
   if (rpc) calls.push(rpc);
   if (rpc === "store_inbound_sms") beforeWrite();
   const res = await realFetch(req);
-  if (rpc === "observe_contact_inbound_sms" || rpc === "store_inbound_sms") {
+  if (rpc === "observe_receipted_inbound_sms" || rpc === "store_inbound_sms") {
     const value = await res.clone().json();
-    (rpc === "observe_contact_inbound_sms" ? observations : outcomes).push(res.ok ? value : value.message);
+    (rpc === "observe_receipted_inbound_sms" ? observations : outcomes).push(res.ok ? value : value.message);
     if (rpc === "store_inbound_sms" && res.ok && dropReply) {
       dropReply = false;
       throw new TypeError("Synthetic loss after commit");
@@ -174,7 +174,7 @@ for (const field of ["MessageSid", "AccountSid"]) {
   await deliver(4, 503, { To: legacy, [field]: null });
   assert.equal(observations.at(-1), "affinity_inbound_provenance");
 }
-assert.deepEqual(calls, ["observe_contact_inbound_sms", "observe_contact_inbound_sms"]);
+assert.deepEqual(calls, ["observe_receipted_inbound_sms", "observe_receipted_inbound_sms"]);
 await deliver(4, 403, { AccountSid: "AC" + "e".repeat(32) });
 await deliver(4, 403, { MessagingServiceSid: "MG" + "e".repeat(32) });
 assert.equal(calls.length, 2);
@@ -193,7 +193,7 @@ console.log("PASS two overlapping backend sessions, one stored message, activity
 // A duplicate observation returning false must not prevent a successful retry.
 calls.length = 0;
 await deliver(2, 503);
-assert.deepEqual(calls, ["sms_record_suppression", "observe_contact_inbound_sms", "store_inbound_sms"]);
+assert.deepEqual(calls, ["sms_record_suppression", "observe_receipted_inbound_sms", "store_inbound_sms"]);
 assert.equal(outcomes.at(-1), "Synthetic alert failure");
 const suppression = `SELECT
   (SELECT count(*) FROM public.sms_suppressions WHERE organization_id='${org}' AND phone_e164='${from(2)}') suppressions,

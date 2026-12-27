@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { GoTrueClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { newManualSmsRequestId } from "../../../src/lib/sms-intent.ts";
 
 type Row = Record<string, unknown>;
 type Handler = (req: Request) => Promise<Response>;
@@ -195,7 +196,7 @@ class Fixture {
         assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
         assert.deepEqual(data, { p_org: org, p_phone: from, p_reason: "stop", p_source: "inbound:" + sid });
         return new Response(null, { status: 204 });
-      case "rpc/observe_contact_inbound_sms":
+      case "rpc/observe_receipted_inbound_sms":
         assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
         this.observations.push(data);
         return Response.json(this.observed);
@@ -240,7 +241,7 @@ class Fixture {
       brand_status: "APPROVED", identity_status: "VERIFIED", campaign_status: "VERIFIED", last_synced_at: new Date().toISOString() }];
     this.tables.a2p_numbers = [{ organization_id: org, phone_number_id: id(60), phone_sid: numberId,
       messaging_service_sid: service, status: "registered" }];
-    return { actor_id: this.actor, organization_id: org, request_id: crypto.randomUUID(), expected_sender_id: id(60) };
+    return { actor_id: this.actor, organization_id: org, request_id: newManualSmsRequestId(), expected_sender_id: id(60) };
   }
 
   send(changes: Row = {}) {
@@ -248,7 +249,7 @@ class Fixture {
     this.bearer = "Bearer " + encode({ alg: "HS256" }) + "." + encode(this.claims) + ".synthetic";
     return outbound(new Request(origin + "/functions/v1/twilio-sms", {
       method: "POST", headers: { Authorization: this.bearer, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: to, to: from, body: text, request_id: crypto.randomUUID(), contact_id: contact.id, contact_type: "lead", ...changes }),
+      body: JSON.stringify({ from: to, to: from, manual_v2: { body: text }, request_id: newManualSmsRequestId(), contact_id: contact.id, contact_type: "lead", ...changes }),
     }));
   }
 }
@@ -293,7 +294,7 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
 
 // The native receipt suite verifies the actual contact, owner, activity, alerts and
 // deduplication in PostgreSQL. Only the signed HTTP contract is mocked here.
-const observe = "rpc/observe_contact_inbound_sms", write = "rpc/store_inbound_sms";
+const observe = "rpc/observe_receipted_inbound_sms", write = "rpc/store_inbound_sms";
 const suppression = "rpc/sms_record_suppression";
 const signed = { p_org: org, p_from: from, p_to: to, p_sid: sid, p_account: account, p_body: text };
 const reference = createHash("sha256").update(sid).digest("hex").slice(0, 16);
@@ -435,7 +436,25 @@ for (const [rpc, phase] of [[suppression, "suppression"], [observe, "observation
   });
 }
 
-scenario("legacy direct sender keeps the original body only in the send and history", async f => {
+scenario("legacy, mixed and rewrapped requests stay unconfirmed without a submission", async f => {
+  const first_use = { sender_id: id(60), generation: 0, body: text };
+  const request_id = crypto.randomUUID();
+  for (const invalid of [
+    { manual_v2: undefined, request_id, body: text }, { manual_v2: undefined, request_id, first_use },
+    { request_id }, { request_id, manual_v2: { first_use } }, { manual_v2: undefined, body: text },
+    { body: text }, { first_use }, { manual_v2: { body: text, first_use } },
+    { manual_v2: { body: text, actor_id: peer } }, { manual_v2: null }, { manual_v2: [text] },
+  ]) {
+    const res = await f.send(invalid);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, "SEND_REVIEW");
+  }
+  assert.equal(f.intents.size, 0);
+  assert.equal(f.providerCalls, 0);
+  assert.equal(f.messages.length, 0);
+});
+
+scenario("direct sender keeps the original body only in the send and history", async f => {
   const reply = await f.send();
   assert.equal(reply.status, 200, await reply.text());
   assert.equal(f.provider.length, 1);
@@ -466,7 +485,7 @@ for (const route of ["direct", "preview", "enforced", "first"]) {
     f.claims.sub = peer;
     f.access = false;
     const params: Row = route === "direct" ? {} : route === "preview" ? { action: "preview" } : f.enforce();
-    if (route === "first") Object.assign(params, { body: undefined, first_use: { sender_id: id(60), generation: 0, body: text } });
+    if (route === "first") params.manual_v2 = { first_use: { sender_id: id(60), generation: 0, body: text } };
     const reply = await f.send(params);
     assert.equal(reply.status, 403);
     assert.equal((await reply.json()).code, "CONTACT_SCOPE");
@@ -506,17 +525,17 @@ scenario("unlinked and unkeyed sends fail before any submission",async f=>{
   assert.equal(f.providerCalls,0);
 });
 scenario("preview with a body is read-only even without a request ID",async f=>{
-  assert.equal((await f.send({action:"preview",request_id:undefined})).status,200);
+  assert.equal((await f.send({action:"preview",request_id:undefined,body:text,manual_v2:undefined})).status,200);
   assert.equal(f.intents.size,0);
   assert.equal(f.providerCalls,0);
 });
 scenario("a second direct request with the same canonical ID cannot submit again after enforcement",async f=>{
-  const request_id = crypto.randomUUID();
+  const request_id = newManualSmsRequestId();
   assert.equal((await f.send({request_id})).status,200);
   const managed = f.enforce();
   const again = await f.send({...managed,expected_sender_id:undefined,request_id:request_id.toUpperCase()});
   assert.equal((await again.json()).replayed,true);
-  for(const change of [{body:"changed"},{from:otherLine},{expected_sender_id:id(60)}]) {
+  for(const change of [{manual_v2:{body:"changed"}},{from:otherLine},{expected_sender_id:id(60)}]) {
     const res=await f.send({...managed,expected_sender_id:undefined,request_id,...change});
     assert.equal((await res.json()).code,"SEND_REVIEW");
   }
@@ -603,7 +622,7 @@ for (const route of ["assigned", "override", "first", "unbound"]) {
   scenario(route + " requires current access and submits exactly once", async f => {
     const params: Row = f.enforce();
     if (route === "unbound") f.smsMode = "off";
-    if (route === "first") Object.assign(params, { body: undefined, first_use: { sender_id: id(60), generation: 0, body: text } });
+    if (route === "first") params.manual_v2 = { first_use: { sender_id: id(60), generation: 0, body: text } };
     if (route === "override") params.override_sender_id = id(60);
     const res = await f.send(params);
     assert.equal(res.status, 200, await res.text());
@@ -647,7 +666,7 @@ scenario("manual preview checks again before returning the sender, without sendi
 
 scenario("versioned or enforced sends cannot omit the link", async f => {
   const bare = { contact_id: undefined, contact_type: undefined };
-  assert.equal((await f.send({ ...bare, actor_id: owner, organization_id: org, request_id: id(1001) })).status, 403);
+  assert.equal((await f.send({ ...bare, actor_id: owner, organization_id: org, request_id: newManualSmsRequestId() })).status, 403);
   f.enforce();
   assert.equal((await f.send(bare)).status, 403);
   assert.equal(f.providerCalls, 0);
@@ -669,7 +688,7 @@ scenario("a lost sender on a prior unbound intent cannot prove non-send", async 
   f.tables.sms_dispatches.push({ organization_id: org, actor_id: owner, request_key: "manual:" + owner + ":" + params.request_id,
     state: "attempting" });
   assert.equal((await (await f.send(params)).json()).code, "SEND_REVIEW");
-  assert.equal((await (await f.send({ ...params, request_id: id(555) })).json()).code, "SENDER_NOT_SELECTED");
+  assert.equal((await (await f.send({ ...params, request_id: newManualSmsRequestId() })).json()).code, "SENDER_NOT_SELECTED");
   assert.equal(f.providerCalls, 0);
 });
 

@@ -505,7 +505,7 @@ describe("manual SMS composer", () => {
   it("sends with no website enrollment, purpose or selected voice number and shows the saved row", async () => {
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const payload = JSON.parse(String(init.body));
-      tableData.messages = [savedRow(payload.body, payload.to)];
+      tableData.messages = [savedRow(payload.manual_v2.body, payload.to)];
       return respond(200, { success: true, message_id: SAVED_ID, provider_message_id: "SM11111111111111111111111111111111", status: "queued" });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -526,7 +526,7 @@ describe("manual SMS composer", () => {
     expect(screen.getAllByText("Manual message")).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledOnce();
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1].body));
-    expect(payload).toMatchObject({ body: "Manual message", to: "+15125550123", contact_id: CONTACT.id, contact_type: "lead", actor_id: "user-1", organization_id: "org-1", view_as: false });
+    expect(payload).toMatchObject({ manual_v2: { body: "Manual message" }, to: "+15125550123", contact_id: CONTACT.id, contact_type: "lead", actor_id: "user-1", organization_id: "org-1", view_as: false });
     expect(payload).not.toHaveProperty("purpose");
     expect(payload).not.toHaveProperty("from");
     fireEvent.click(screen.getByRole("button", { name: "SMS details" }));
@@ -615,7 +615,7 @@ describe("pending manual SMS on the contact record", () => {
 
   it("refreshes history after acceptance only while Activity is open", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
-      tableData.messages = [savedRow(JSON.parse(String(init.body)).body)];
+      tableData.messages = [savedRow(JSON.parse(String(init.body)).manual_v2.body)];
       return respond(200, RECEIPT);
     }));
     renderView();
@@ -679,7 +679,7 @@ describe("pending manual SMS on the contact record", () => {
     let answer!: () => void;
     const fetchMock = vi.fn((_u: string, init: RequestInit) => new Promise<Response>((resolve) => {
       answer = () => {
-        tableData.messages = [savedRow(JSON.parse(String(init.body)).body)];
+        tableData.messages = [savedRow(JSON.parse(String(init.body)).manual_v2.body)];
         resolve(respond(200, RECEIPT));
       };
     }));

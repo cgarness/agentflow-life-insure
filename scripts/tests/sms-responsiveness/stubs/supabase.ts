@@ -205,9 +205,11 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   sendRequests += 1;
   probe()?.mark("requestStart");
   const body = JSON.parse(String(init?.body ?? "{}")) as Row;
-  if (body.organization_id !== FIXTURE.org || body.actor_id !== FIXTURE.actor || body.view_as !== false ||
+  const intent = body.manual_v2 as Row | undefined;
+  if (typeof intent?.body !== "string" || "body" in body || "first_use" in body ||
+      body.organization_id !== FIXTURE.org || body.actor_id !== FIXTURE.actor || body.view_as !== false ||
       body.contact_id !== FIXTURE.contact || body.contact_type !== "lead" || body.lead_id !== FIXTURE.contact ||
-      typeof body.request_id !== "string" || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(body.request_id) ||
+      typeof body.request_id !== "string" || !/^[a-f\d]{8}-[a-f\d]{4}-8[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(body.request_id) ||
       requestIds.has(body.request_id)) {
     throw new Error("Synthetic send must carry the scoped actor, typed contact and a unique request ID");
   }
@@ -215,7 +217,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   await sleep(FIXTURE.receiptMs);
   const at = new Date().toISOString();
   const row = {
-    id: uuid(), direction: "outbound", body: body.body, from_number: FIXTURE.agencySender, to_number: body.to, status: "queued",
+    id: uuid(), direction: "outbound", body: intent.body, from_number: FIXTURE.agencySender, to_number: body.to, status: "queued",
     sent_at: at, created_at: at, contact_id: FIXTURE.contact, lead_id: FIXTURE.contact, contact_type: "lead", created_by: FIXTURE.actor,
     organization_id: FIXTURE.org, provider_message_id: syntheticSid(idSeq),
   };

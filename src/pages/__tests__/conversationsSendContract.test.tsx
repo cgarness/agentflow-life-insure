@@ -597,7 +597,8 @@ describe("manual SMS request contract", () => {
     await clickSend();
     expect(composer().value).toBe("");
     expect(sendState.smsRequests).toHaveLength(1);
-    expect(sendState.smsRequests[0]).toMatchObject({ body: DRAFT, contact_id: CONTACT_A, contact_type: "lead", actor_id: AGENT, organization_id: ORG, view_as: false });
+    expect(sendState.smsRequests[0]).toMatchObject({ manual_v2: { body: DRAFT }, contact_id: CONTACT_A, contact_type: "lead", actor_id: AGENT, organization_id: ORG, view_as: false });
+    expect(sendState.smsRequests[0]).not.toHaveProperty("body");
     expect(sendState.smsRequests[0]).not.toHaveProperty("purpose");
     expect(sendState.smsRequests[0]).not.toHaveProperty("from");
     expect(sendState.smsRequests[0].request_id).toEqual(expect.any(String));

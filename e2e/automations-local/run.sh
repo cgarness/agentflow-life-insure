@@ -166,6 +166,8 @@ PYHISTORY
   agreement_test=supabase/tests/communications_agreement.sql
   group_privacy=supabase/migrations/20261226204500_agency_group_privacy.sql
   group_privacy_test=supabase/tests/agency_group_privacy.sql
+  recovery=supabase/migrations/20261227090000_sms_writer_recovery.sql
+  recovery_test=supabase/tests/sms_writer_recovery.sql
   run_sms_receipts() {
     sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test" "$inbound_receipt" "$inbound_receipt_test"
     "${sql[@]}" -1 -f - < "$handoff"
@@ -176,6 +178,9 @@ PYHISTORY
     "${sql[@]}" -1 -f - < "$agreement_subject"
     sha256sum "$group_privacy" "$group_privacy_test"
     "${sql[@]}" -1 -f - < "$group_privacy"
+    sha256sum "$recovery" "$recovery_test"
+    "${sql[@]}" -1 -f - < "$recovery"
+    "${sql[@]}" -f - < "$recovery_test"
     "${sql[@]}" -f - < "$group_privacy_test"
     "${sql[@]}" -f - < "$agreement_test"
     "${sql[@]}" -f - < "$sms_scope_test"

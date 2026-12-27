@@ -170,7 +170,7 @@ Deno.serve(async (req) => {
 
     // Observe before history. Either boolean is valid, including on a replay.
     phase = "observation";
-    const observed = await supabase.rpc("observe_contact_inbound_sms", signed);
+    const observed = await supabase.rpc("observe_receipted_inbound_sms", signed);
     if (observed.error || typeof observed.data !== "boolean" ||
         !signedSid || !/^AC[0-9a-fA-F]{32}$/.test(signed.p_account ?? "")) {
       throw new Error("Inbound observation unavailable");

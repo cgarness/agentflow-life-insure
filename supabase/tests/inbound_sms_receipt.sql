@@ -130,7 +130,7 @@ BEGIN
     ('invalid',pg_temp.account(1)),(pg_temp.sid(801),NULL),(pg_temp.sid(802),''),(pg_temp.sid(803),'invalid')
     ) bad(provider,account) LOOP
     BEGIN
-      PERFORM public.observe_contact_inbound_sms(pg_temp.rid(1),'+15045550101','+15045550191',
+      PERFORM public.observe_receipted_inbound_sms(pg_temp.rid(1),'+15045550101','+15045550191',
         r.provider,r.account,'synthetic');
       RAISE EXCEPTION 'Observer accepted invalid provenance';
     EXCEPTION WHEN raise_exception THEN
@@ -143,7 +143,7 @@ BEGIN
     EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
   END LOOP;
   FOR r IN SELECT * FROM pg_temp.receipt_cases() LOOP
-    seen:=public.observe_contact_inbound_sms(pg_temp.rid(r.org),r.src,r.dst,pg_temp.sid(r.seq),
+    seen:=public.observe_receipted_inbound_sms(pg_temp.rid(r.org),r.src,r.dst,pg_temp.sid(r.seq),
       pg_temp.account(r.org),r.content);
     PERFORM pg_temp.check_inbound(seen=false,'off-mode observation does not imply duplicate');
     actual:=public.store_inbound_sms(pg_temp.rid(r.org),r.src,r.dst,pg_temp.sid(r.seq),pg_temp.account(r.org),r.content);
@@ -237,7 +237,7 @@ INSERT INTO public.messages(id,organization_id,provider_message_id,direction,fro
   VALUES(pg_temp.rid(810),pg_temp.rid(1),pg_temp.sid(810),'inbound','+15045550101','+15045550191',
     'Historical entry','received',pg_temp.rid(14));
 SET LOCAL ROLE service_role;
-SELECT public.observe_contact_inbound_sms(pg_temp.rid(1),'+15045550102','+15045550191',
+SELECT public.observe_receipted_inbound_sms(pg_temp.rid(1),'+15045550102','+15045550191',
   pg_temp.sid(811),pg_temp.account(1),'observed');
 SELECT pg_temp.check_inbound(public.store_inbound_sms(pg_temp.rid(1),'+15045550101','+15045550191',
   pg_temp.sid(811),pg_temp.account(1),'incoming')='review','unverified observation mismatch');

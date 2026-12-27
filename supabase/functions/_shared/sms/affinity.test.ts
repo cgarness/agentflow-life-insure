@@ -109,17 +109,22 @@ Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable s
   const preview = await describeSender(db, { org, actor, contactId: id, contactType: "lead" });
   assert.equal(preview.sms.state, "unassigned");
   assert.equal(preview.sms.id, number);
-  return { actor_id: actor, organization_id: org, contact_id: id, contact_type: "lead", request_id: crypto.randomUUID(),
+  const random = crypto.randomUUID();
+  return { actor_id: actor, organization_id: org, contact_id: id, contact_type: "lead", request_id: random.slice(0, 14) + "8" + random.slice(15),
    to, from: snapshot, expected_sender_id: alternate,
-   first_use: { sender_id: alternate, generation: preview.generation, body: "Synthetic selected agency sender " + id } };
+   manual_v2: { first_use: { sender_id: alternate, generation: preview.generation, body: "Synthetic selected agency sender " + id } } };
  };
  try {
   const handler = await loadSmsHandler("../../twilio-sms/index.ts");
   const send = (body: unknown) => handler(smsRequest(body));
   const before = posts.length;
   const input = await firstText("+12025550191");
-  for (const invalid of [{ ...input, body: "mixed legacy body" }, { ...input, expected_sender_id: number },
-   { ...input, override_sender_id: alternate }, { ...input, first_use: { ...input.first_use, generation: -1 } }]) {
+  const first = input.manual_v2.first_use;
+  const mixed = await send({ ...input, body: "mixed legacy body" });
+  assert.equal(mixed.status, 409);
+  assert.equal((await mixed.json()).code, "SEND_REVIEW");
+  for (const invalid of [{ ...input, expected_sender_id: number },
+   { ...input, override_sender_id: alternate }, { ...input, manual_v2: { first_use: { ...first, generation: -1 } } }]) {
    assert.equal((await send(invalid)).status, 400);
   }
   const denied = await send({ ...input, view_as: true });
@@ -141,8 +146,9 @@ Deno.test({ name: "full contact first selected SMS: actual endpoint, immutable s
   const replay = await (await send(input)).json();
   assert.equal(replay.message_id, receipt.message_id);
   assert.equal(replay.replayed, true);
-  assert.notEqual((await send({ ...input, first_use: { ...input.first_use, body: "changed request" } })).status, 200);
-  assert.equal((await (await send({ ...input, first_use: { ...input.first_use, generation: input.first_use.generation + 1 } })).json()).code, "SEND_REVIEW");
+  assert.notEqual((await send({ ...input, manual_v2: { first_use: { ...first, body: "changed request" } } })).status, 200);
+  const changed = await send({ ...input, manual_v2: { first_use: { ...first, generation: first.generation + 1 } } });
+  assert.equal((await changed.json()).code, "SEND_REVIEW");
   assert.equal(posts.length, before + 1);
 
   mode = "rejected";
