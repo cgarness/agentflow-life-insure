@@ -1,3 +1,16 @@
+# December 26, 2026 Pacific · V1 item 09 · Phone dialog keyboard test
+
+Chris approved this three-file test follow-up, publication to draft #566 and automated checks. Codex continues the single active build on fix/09-ordinary-sms-visibility at 8a24d299 on main afb67d58. Item 01 remains in passive verification.
+
+## Approved files
+
+- scripts/tests/phone-number-purchases/browser/check.mjs. After the Purchase number dialog becomes visible, wait for its Local button to be actionable using a Playwright trial. The trial performs no click. Keep one Escape press, the original detachment assertion, all layouts, recovery checks and timeouts.
+- implementation_plan.md and WORK_LOG.md. Record the scope, test evidence, publication and release holds.
+
+## Verification and handoff
+
+Verify against the saved failure and the isolated delayed setup. Run the unmodified test command on the candidate with synthetic fixtures, focused unit tests and both TypeScript checks. Confirm only the three listed files changed and publish one commit to the existing draft after checking the base and branch. Follow the GitHub checks and update the draft and Notion. No application, migration or provider changes. No live purchase, hosted test, release, merge, deployment or S1. Keep 09 Blocked for mixed-version SMS recovery, lookup performance and remaining acceptance.
+
 # December 26, 2026 Pacific · V1 item 09 · Reporting and TV test correction
 
 Chris approved this seven-file test and documentation change, publication to draft #566 and automated checks. Codex owns fix/09-ordinary-sms-visibility at 79351922 on main afb67d58. This continues the only active build. Item 01 remains in passive verification.

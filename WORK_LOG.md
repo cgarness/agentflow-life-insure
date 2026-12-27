@@ -1,3 +1,13 @@
+## December 26, 2026 Pacific · TEST · V1 09 · Phone dialog keyboard check
+
+**Scope.** Chris approved the three-file follow-up and automated checks on [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) after the [phone settings browser job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52072516189/job/161013919990) timed out three times on 8a24d299. Codex owns fix/09-ordinary-sms-visibility on main afb67d58. Item 09 remains the only active build. Item 01 remains in passive verification.
+
+**Files and decision.** In scripts/tests/phone-number-purchases/browser/check.mjs, wait for the Local button in the visible Purchase number dialog to be actionable using a Playwright trial. The trial performs no click. Keep the original single Escape, detachment assertion, timeouts and desktop and mobile scenarios. The only other changes are implementation_plan.md and WORK_LOG.md.
+
+**Local verification.** Delaying setup by 115 ms reproduced the prior 30-second timeout. The candidate passed all 12 combinations of three delays and four display and theme settings, the full delayed replay at 350 ms and the ordinary browser flow. Each of the 16 instrumented openings recorded only the opening click, one Escape and successful removal. Zero external requests. Local Playwright 1.62.1 with Chromium 149 differs from the pinned CI browser. All 104 focused tests, the syntax check and root npx tsc --noEmit passed. The separate application typecheck retained the same 71 diagnostics byte for byte.
+
+**Handoff.** Publish only this test and documentation correction to the draft. Verify the pinned browser and remaining checks and record the result on the draft and in Notion. No application or database changes, provider actions, merge, deployment or S1. Mixed-version SMS recovery, lookup performance and remaining acceptance stay open. Paid rollout remains on hold.
+
 ## December 26, 2026 Pacific · TEST · V1 09 · Reports and TV checks · Local verification passed
 
 **Scope.** Chris approved a seven-file follow-up to [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at 79351922 on main afb67d58. Codex continues the only active build on fix/09-ordinary-sms-visibility. The earlier revision passed group privacy on both isolated histories. Two reporting jobs stopped at the same premium assertion and TV stopped during setup. Item 01 remains in passive verification.

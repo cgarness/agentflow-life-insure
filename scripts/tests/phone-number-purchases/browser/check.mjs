@@ -121,6 +121,7 @@ try {
     assert.ok(await search.evaluate(input => input === document.activeElement), 'Search receives the click');
     await buy.click();
     await page.getByRole('dialog', { name: 'Purchase number' }).waitFor();
+    await page.getByRole('dialog', { name: 'Purchase number' }).getByRole('button', { name: 'Local', exact: true }).click({ trial: true });
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'detached' });
     if (width < 1024) {
