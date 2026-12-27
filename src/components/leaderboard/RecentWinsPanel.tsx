@@ -20,7 +20,7 @@ interface RecentWinsPanelProps {
   wins: Win[];
   agents: RecentWinsAgent[];
   flashingWinId: string | null;
-  title?: string;
+  groupView?: boolean;
   variant?: "default" | "tv";
   /**
    * Load state of `wins`. "No wins yet" is only shown after a successful empty
@@ -47,11 +47,12 @@ const RecentWinsPanel: React.FC<RecentWinsPanelProps> = ({
   wins,
   agents,
   flashingWinId,
-  title = "Recent Wins",
+  groupView = false,
   variant = "default",
   status,
 }) => {
   const isTv = variant === "tv";
+  const title = groupView ? "Recent Wins · My Agency" : "Recent Wins";
   const { formatDate, formatTime } = useBranding();
   const listRef = useRef<HTMLDivElement>(null);
   const prevTopWinIdRef = useRef<string | null>(null);

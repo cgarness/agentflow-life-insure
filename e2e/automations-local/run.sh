@@ -164,6 +164,8 @@ PYHISTORY
   session_guards=supabase/migrations/20261224204000_sms_session_read_guards.sql
   agreement_subject=supabase/migrations/20261224205000_communications_agreement_subject.sql
   agreement_test=supabase/tests/communications_agreement.sql
+  group_privacy=supabase/migrations/20261226204500_agency_group_privacy.sql
+  group_privacy_test=supabase/tests/agency_group_privacy.sql
   run_sms_receipts() {
     sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test" "$inbound_receipt" "$inbound_receipt_test"
     "${sql[@]}" -1 -f - < "$handoff"
@@ -172,6 +174,9 @@ PYHISTORY
     sha256sum "$session_guards" "$sms_scope_test" "$agreement_subject" "$agreement_test"
     "${sql[@]}" -1 -f - < "$session_guards"
     "${sql[@]}" -1 -f - < "$agreement_subject"
+    sha256sum "$group_privacy" "$group_privacy_test"
+    "${sql[@]}" -1 -f - < "$group_privacy"
+    "${sql[@]}" -f - < "$group_privacy_test"
     "${sql[@]}" -f - < "$agreement_test"
     "${sql[@]}" -f - < "$sms_scope_test"
     "${sql[@]}" -f - < "$handoff_test"

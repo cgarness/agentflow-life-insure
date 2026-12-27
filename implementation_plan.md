@@ -1,3 +1,23 @@
+# December 26, 2026 Pacific · Item 09 · Group privacy · Local only
+
+Chris approved the scoped local repair and #APPROVE_RLS_CHANGE. Codex owns the single active build on fix/09-ordinary-sms-visibility. The starting point is draft #566 at 414cb152, tree 313fa096 on afb67d58. The 25 passing GitHub jobs cover only that starting point. Item 01 remains passive under the previous exception.
+
+## Scope
+
+Keep the approved server-calculated group standings. Group membership alone cannot authorize individual calls, recording paths, sale events, coaching notes, contacts or policy details. Retain same-agency and hierarchy rules and authorized home-agency Recent Wins, including sale corrections. Preserve group membership checks for existing callers. Isolate UI state and updates. No changes to writes, call flow, grants, telephony, mandatory contact or request IDs, group membership, Super Admin, migrations already published or unrelated access.
+
+## Files under review
+
+- implementation_plan.md, AGENT_RULES.md and WORK_LOG.md for the decision, invariant and handoff.
+- supabase/migrations/20261226204500_agency_group_privacy.sql and supabase/tests/agency_group_privacy.sql for the forward change and two-agency regression. Use the existing isolated runner and workflow path filters in e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml if needed for automated coverage.
+- src/hooks/useLeaderboardData.ts, src/lib/performanceQueries.ts and src/components/leaderboard/LeaderboardBoard.tsx, TVBoard.tsx, TVMode.tsx, TVTicker.tsx, RecentWinsPanel.tsx, AgentScorecardModal.tsx and src/pages/Leaderboard.tsx for scope, labels and rendering. Limit edits to the required components and their focused tests under src/hooks/__tests__, src/components/leaderboard/__tests__, src/pages/__tests__ or src/lib/__tests__.
+
+The group dashboard and page use the same request gate, which currently treats a permission denial as a temporary availability issue. Include src/lib/leaderboardRequestGate.ts, src/hooks/useLeaderboardWidgetStandings.ts, src/lib/__tests__/leaderboardRequestGate.test.ts, src/components/dashboard/__tests__/leaderboardWidget.test.tsx and the TVAgencyTotalsStrip.tsx group label. A denied group request must invalidate that snapshot immediately. Preserve established retry behavior for temporary errors.
+
+## Acceptance
+
+Repeat the existing extended 128 and 136 synthetic histories and six browser replays. Compare all 1,444 results including the 96 failed checks on each history. Verify authorized aggregate standings, same-agency controls, membership removal, reports, exports, recording paths and file restrictions, role changes, stale updates and View As. Test scorecards, migration rollback, repeat refusal and grants. Verify the existing SMS and performance behavior, TypeScript, frontend tests, scoped lint, build and private patch round trip. No live traffic, GitHub publication, hosted changes, S1, merge or rollout. Keep SMS recovery and lookup review open.
+
 # December 26, 2026 Pacific · V1 09 · Shared agreement input check · Local only
 
 Chris approved extending the local repair to the shared agreement check. Codex continues the single active build at local tree ff734ed2, based on draft #566 at 67dc49d8 on main afb67d58. The previously tested session migration remains unchanged. Item 01 remains in passive verification.

@@ -17,6 +17,8 @@ on:
       - 'supabase/migrations/*_sms_session_read_guards.sql'
       - 'supabase/migrations/*_communications_agreement_subject.sql'
       - 'supabase/tests/communications_agreement.sql'
+      - 'supabase/migrations/*_agency_group_privacy.sql'
+      - 'supabase/tests/agency_group_privacy.sql'
       - 'supabase/functions/twilio-sms-webhook/index.ts'
       - 'supabase/functions/_shared/notification-recipients.ts'
       - 'supabase/migrations/*_sms_preview_scope.sql'

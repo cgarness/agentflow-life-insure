@@ -1,3 +1,36 @@
+## December 26, 2026 Pacific · SECURITY · V1 09 · Group privacy passed locally · Blocked
+
+**Decision.** Chris approved the local group repair and #APPROVE_RLS_CHANGE. Codex continued the only active build on fix/09-ordinary-sms-visibility from [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at 414cb152, tree 313fa096 on main afb67d58. Item 01 stays in passive verification. The 25 passing automated jobs belong to the unchanged draft.
+
+**Database.** The pending 20261226204500 migration removes two group read policies, scopes individual wins to the home organization and validates any supplied group before selecting the latest 20 home wins. It preserves the existing call hierarchy, scorecard permissions, grants, group standings, calendars and correction logic. This also closes incidental visibility of a coworker’s call for an unrelated home Agent. Writes, contact and request ID requirements, call flow and SMS delivery are unchanged.
+
+**Application.** Both views request the home feed, including on older servers. The Group board and TV identify it as My Agency and the Group ticker omits client and campaign names. A permission denial invalidates the affected snapshot, export and pending celebrations. Temporary failure handling remains in place. The unused scorecard modal remains disconnected.
+
+**Files.** Updated AGENT_RULES.md, WORK_LOG.md, implementation_plan.md, e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml. Added supabase/migrations/20261226204500_agency_group_privacy.sql and supabase/tests/agency_group_privacy.sql. Frontend files follow.
+
+- src/components/dashboard/__tests__/leaderboardWidget.test.tsx
+- src/components/leaderboard/LeaderboardBoard.tsx
+- src/components/leaderboard/RecentWinsPanel.tsx
+- src/components/leaderboard/TVAgencyTotalsStrip.tsx
+- src/components/leaderboard/TVBoard.tsx
+- src/components/leaderboard/TVMode.tsx
+- src/components/leaderboard/__tests__/correctedPremiumSurfaces.test.tsx
+- src/hooks/__tests__/useLeaderboardData.test.tsx
+- src/hooks/useLeaderboardData.ts
+- src/hooks/useLeaderboardWidgetStandings.ts
+- src/lib/__tests__/leaderboardRequestGate.test.ts
+- src/lib/__tests__/performanceContract.test.ts
+- src/lib/leaderboardRequestGate.ts
+- src/lib/performanceQueries.ts
+- src/pages/Leaderboard.tsx
+- src/pages/__tests__/leaderboardPage.test.tsx
+
+**Database verification.** In both isolated PostgreSQL 17.6 histories the original failed the new regression. Standard, browser-seeded and reporting runs then passed for both histories. Eight authenticated actors verified both directions, home roles, departure, current and legacy standings and the corrected premium where available. Transaction rollback, grant comparison, repeat refusal, a populated upgrade and the home feed limit passed. Each extended history rose from 1,348 to 1,444 passing observations. All 96 failures cleared. All six compared group rosters and metrics stayed identical. Both histories passed all 39 same-version simulated manual send cases and the inbound concurrency, STOP, rollback and retry suite.
+
+**Frontend verification.** 1,337 tests in 66 files passed with no skips, including the two synthetic correction payload cases. Twelve desktop replays used prior and updated database responses. Six mobile cases and six denial cases passed. No new diagnostics. Scoped ESLint, npx tsc --noEmit and Vite build passed. The root TypeScript check covers no source files. The separate tsconfig.app.json check reproduced all 71 existing errors byte for byte.
+
+**Handoff.** No publication, merge, deployment, remote migration, provider traffic or S1. The primary aliases remain at 93fcf667, the secondary at d47ecc8e and main is staged. Supabase remains at 422 migrations through 20261216012548. Local tests used synthetic authentication and responses. Hosted Auth, Realtime delivery, file retrieval, advisors and CI for the patch remain unverified. Obtain separate approval to update the draft. Keep 09 Blocked for mixed-version SMS recovery, lookup performance and remaining acceptance. Paid rollout stays on hold.
+
 ## December 26, 2026 Pacific · SECURITY · V1 09 · Agreement input check verified locally
 
 **Scope.** Chris approved the local correction to the shared agreement predicate. Codex continued the session repair from local tree ff734ed2 on [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at 67dc49d8, base afb67d58. The shared-input decision below is resolved. The earlier session migration and its tests remain unchanged. Item 01 remains in passive verification.

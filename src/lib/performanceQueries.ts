@@ -67,8 +67,9 @@ const winSchema = z.object({
   premiumSold: amount.nullable(), premium_known: z.boolean(),
   sold_date: isoDate.nullable(), entered_at: z.string().datetime({ offset: true }),
 });
-export async function loadPerformanceWins(groupId: string | null, signal: AbortSignal): Promise<LeaderboardLoadResult<Win[]>> {
-  const { data, error } = await (supabase as any).rpc("get_leaderboard_recent_wins", { p_group_id: groupId }).abortSignal(signal);
+// Group standings are aggregate-only. Ask even older servers for the caller's own feed.
+export async function loadPerformanceWins(signal: AbortSignal): Promise<LeaderboardLoadResult<Win[]>> {
+  const { data, error } = await (supabase as any).rpc("get_leaderboard_recent_wins", { p_group_id: null }).abortSignal(signal);
   if (error) return { data: null, error };
   const parsed = z.array(winSchema).max(20).safeParse(data);
   if (!parsed.success) return { data: null, error: new Error("Recent Wins returned invalid data. Retry.") };

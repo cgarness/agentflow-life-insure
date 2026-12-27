@@ -67,15 +67,16 @@ describe('performance contract',()=>{
  it('uses server feed premium without any client record lookup',async()=>{
   io.data=[{id:agent,agent_id:agent,agent_name:'Seller',contact_id:org,contact_name:'Client',campaign_name:null,policy_type:'Term',premium_amount:0,premium_snapshot:false,created_at:'2026-09-28T12:00:00Z',celebrated:true,premiumSold:900,premium_known:true,
    sold_date:'2026-09-25',entered_at:'2026-09-28T12:00:00Z'}];
-  const {data,error}=await loadPerformanceWins(null,new AbortController().signal);expect(error).toBeNull();expect(data![0]).toMatchObject({premiumSold:900,celebrated:true});expect(io.rpc).toHaveBeenCalledTimes(1);
+  const {data,error}=await loadPerformanceWins(new AbortController().signal);expect(error).toBeNull();expect(data![0]).toMatchObject({premiumSold:900,celebrated:true});expect(io.rpc).toHaveBeenCalledTimes(1);
+  expect(io.rpc).toHaveBeenCalledWith('get_leaderboard_recent_wins',{p_group_id:null});
   expect(data![0]).toMatchObject({sold_date:'2026-09-25',entered_at:'2026-09-28T12:00:00Z',created_at:'2026-09-28T12:00:00Z'});
  });
  it('keeps an unknown Sold Date as null and rejects a feed without the Sold Date fields',async()=>{
   const win={id:agent,agent_id:agent,agent_name:'Seller',contact_id:null,contact_name:'Client',campaign_name:null,policy_type:'Term',premium_amount:75,premium_snapshot:true,created_at:'2026-10-16T19:48:00+00:00',celebrated:false,premiumSold:900,premium_known:true};
   io.data=[{...win,sold_date:null,entered_at:'2026-10-16T19:48:00+00:00'}];
-  expect((await loadPerformanceWins(null,new AbortController().signal)).data![0].sold_date).toBeNull();
+  expect((await loadPerformanceWins(new AbortController().signal)).data![0].sold_date).toBeNull();
   for(const bad of [{...win},{...win,sold_date:'10/15/2026',entered_at:'2026-10-16T19:48:00+00:00'},{...win,sold_date:'2026-10-15'}]){
-   io.data=[bad];const r=await loadPerformanceWins(null,new AbortController().signal);expect(r.data).toBeNull();expect(r.error).toBeTruthy();
+   io.data=[bad];const r=await loadPerformanceWins(new AbortController().signal);expect(r.data).toBeNull();expect(r.error).toBeTruthy();
   }
  });
  it('ranks by the RPC AP as delivered (never re-annualized), then Policies, Calls, name and id',async()=>{

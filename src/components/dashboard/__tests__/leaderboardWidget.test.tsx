@@ -155,6 +155,7 @@ const GROUP_ROWS = [
 ];
 
 const rpcOk = (rows: unknown[]) => () => ({ data: rows, error: null });
+const transientFailure = () => ({ data: null, error: { message: "unavailable", code: "500" } });
 const rpcFail = () => () => ({
   data: null,
   error: { message: "permission denied", code: "42501" },
@@ -432,7 +433,7 @@ describe("zero-activity month", () => {
 
     // The Dashboard's Refresh (a bounded manual run) fails 30 s later.
     vi.setSystemTime(new Date(Date.now() + 31_000));
-    h.autoResult = rpcFail();
+    h.autoResult = transientFailure;
     rerender(<LeaderboardWidget organizationId={ORG} userId={AG1} refreshSignal={1} />);
     await waitFor(() => expect(screen.getByText(/Refresh failed — showing results from/i)).toBeInTheDocument());
     // "No sales" is only known as of the snapshot, not now.
@@ -576,6 +577,24 @@ describe("agency group view", () => {
     expect(second).not.toHaveClass("bg-primary/5");
   });
 
+  it("removes the Group snapshot when a refresh reports lost membership", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    h.agencyGroup = GROUP;
+    h.autoResult = byRpc(rpcOk(THREE_ROWS), rpcOk(GROUP_ROWS));
+    const view = (n: number) => <LeaderboardWidget organizationId={ORG} userId={AG1} refreshSignal={n} />;
+    const { rerender } = render(view(0));
+    await waitFor(() => expect(screen.getByText("Avery Adams")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Group" }));
+    await waitFor(() => expect(screen.getByText("Gale Grant")).toBeInTheDocument());
+    vi.setSystemTime(new Date(Date.now() + 31_000));
+    h.autoResult = byRpc(rpcOk(THREE_ROWS), rpcFail());
+    rerender(view(1));
+    await waitFor(() => expect(screen.getByText("Couldn't load standings")).toBeInTheDocument());
+    expect(screen.queryByText("Gale Grant")).not.toBeInTheDocument();
+    expect(screen.queryByText("North Agency")).not.toBeInTheDocument();
+    expect(screen.queryByText("Avery Adams")).not.toBeInTheDocument();
+  });
+
   it("stays on Group with a truthful error when the group RPC fails (D-12) — no silent switch to the org endpoint — and Retry re-requests the group", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     h.agencyGroup = GROUP;
@@ -655,7 +674,7 @@ describe("truthful failure states", () => {
     await waitFor(() => expect(screen.getByText("Avery Adams")).toBeInTheDocument());
 
     vi.setSystemTime(new Date(Date.now() + 31_000));
-    h.autoResult = rpcFail();
+    h.autoResult = transientFailure;
     rerender(<LeaderboardWidget organizationId={ORG} userId={AG1} refreshSignal={1} />);
     await waitFor(() => expect(screen.getByText(/Refresh failed — showing results from/i)).toBeInTheDocument());
     // Never blanked into "No sales data yet" or fake zeros, and no skeleton flash.
@@ -1090,7 +1109,7 @@ describe("rev 1.3: the month is part of the snapshot identity", () => {
     const { rerender } = render(view(0));
     await waitFor(() => expect(screen.getByText("Avery Adams")).toBeInTheDocument());
     vi.setSystemTime(new Date(2026, 9, 1, 9, 1));
-    h.autoResult = rpcFail();
+    h.autoResult = transientFailure;
     rerender(view(1));
     await waitFor(() => expect(screen.getByText(/Refresh failed — showing results from/)).toBeInTheDocument());
     expect(screen.getByText("Avery Adams")).toBeInTheDocument();
