@@ -1,7 +1,7 @@
 // Run with the automation import map and no network permission. Use the real entry points,
 // Supabase client, signature verifier and dispatch guards. Only the HTTP boundary is synthetic.
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { GoTrueClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 type Row = Record<string, unknown>;
@@ -32,7 +32,7 @@ const env: Record<string, string> = {
 const from = "+12025550101", to = "+12025550110", otherLine = "+12025550120";
 const text = "PRIVATE-SMS-" + "x".repeat(90);
 const id = (n: number) => "09000000-12ab-4abc-8def-" + String(n).padStart(12, "0");
-const org = id(1), other = id(2), owner = id(13), peer = id(14), admin = id(11);
+const org = id(1), other = id(2), owner = id(13), peer = id(14);
 const contact = { id: id(101), organization_id: org, phone: from, first_name: "Private", last_name: "Contact" };
 const profile = (n: number, role: string, status = "Active") =>
   ({ id: id(n), role, status, organization_id: n < 20 ? org : other });
@@ -78,8 +78,12 @@ class Fixture {
   providerReply = () => Response.json({ sid, status: "queued" });
   afterPermission?: () => void;
   afterPrepare?: () => void;
-  identity?: Row;
-  inboundSid = sid;
+  observations: Row[] = [];
+  writes: Row[] = [];
+  logs: unknown[][] = [];
+  observed: unknown = false;
+  receipt: unknown = "stored";
+  loseReceipt = false;
   afterSave?: () => void;
 
   // Project exactly the fields requested, so omitting a required owner cannot pass.
@@ -97,16 +101,6 @@ class Fixture {
     if (query.has("limit")) rows = rows.slice(0, Number(query.get("limit")));
     return Response.json(!fields || fields === "*" ? rows :
       rows.map(r => Object.fromEntries(fields.split(",").map(k => [k, r[k]]))));
-  }
-
-  // Model the existing resolver's last-ten candidate count, including cross-type collisions.
-  resolve(args: Row) {
-    const digits = (v: unknown) => String(v).replace(/\D/g, "").slice(-10);
-    const matches = ["lead", "client", "recruit"].flatMap(type =>
-      this.tables[type + "s"].filter(r => r.organization_id === args.p_org_id && digits(r.phone) === digits(args.p_phone))
-        .map(r => ({ contact_type: type, contact_id: r.id, contact_name: "Private Contact" })));
-    if (matches.length === 1) return { ...matches[0], resolution: "unique", match_count: 1 };
-    return { resolution: matches.length ? "ambiguous" : "not_found", match_count: matches.length, contact_id: null, contact_type: null };
   }
 
   async request(req: Request): Promise<Response> {
@@ -197,45 +191,44 @@ class Fixture {
         old!.outcome = {result:p.state,provider_sid:p.sid,provider_status:p.status,message_id:saved?id(301):null,error_code:p.error};
         return result("recorded");
       }
-      case "rpc/resolve_inbound_contact":
-        assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
-        return Response.json(this.identity ?? this.resolve(data));
       case "rpc/sms_record_suppression":
+        assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
         assert.deepEqual(data, { p_org: org, p_phone: from, p_reason: "stop", p_source: "inbound:" + sid });
-        break;
+        return new Response(null, { status: 204 });
       case "rpc/observe_contact_inbound_sms":
-        assert.equal(data.p_org, data.p_to === otherLine ? other : org);
-        assert.equal(data.p_from, from);
-        break;
-      case "messages":
-        this.messages.push(data);
-        this.afterSave?.();
-        return Response.json({ id: id(300 + this.messages.length) }, { status: 201 });
-      case "contact_activities": this.activities.push(data); break;
-      case "notifications":
-        // Model the real unique constraint only when the handler explicitly requests it.
-        assert.equal(url.searchParams.get("on_conflict"), "user_id,event_key");
-        assert.match(req.headers.get("prefer") ?? "", /resolution=ignore-duplicates/);
-        for (const row of data) {
-          assert.equal(row.event_key, "inbound_sms:" + (this.inboundSid || "msg:" + id(300 + this.messages.length)));
-          if (!this.alerts.some(a => a.user_id === row.user_id && a.event_key === row.event_key)) this.alerts.push(row);
-        }
-        break;
+        assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
+        this.observations.push(data);
+        return Response.json(this.observed);
+      case "rpc/store_inbound_sms": {
+        assert.equal(req.headers.get("authorization"), "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY);
+        const observed = this.observations.at(-1);
+        assert.ok(observed);
+        assert.deepEqual(data, observed);
+        this.writes.push(data);
+        return Response.json(this.receipt);
+      }
       default: assert.fail("Unexpected write " + path);
     }
-    return new Response(null, { status: 204 });
   }
 
-  async receive({ body = text, line = to, status = 200, tamper = false } = {}) {
+  async receive({ body = text, line = to, status = 200, tamper = false, fields = {} as Record<string, string>, omit = "" } = {}) {
     const url = origin + "/functions/v1/twilio-sms-webhook";
-    const form = new URLSearchParams({ From: from, To: line, Body: body, AccountSid: account, MessageSid: this.inboundSid });
+    const form = new URLSearchParams({ From: from, To: line, Body: body, AccountSid: account, MessageSid: sid, ...fields });
+    if (omit) form.delete(omit);
     const payload = url + [...form.keys()].sort().map(k => k + form.get(k)).join("");
     const signature = createHmac("sha1", credential).update(payload).digest("base64");
     if (tamper) form.set("Body", "STOP");
-    const reply = await inbound(new Request(url, { method: "POST", body: form, headers: { "X-Twilio-Signature": signature } }));
-    assert.equal(reply.status, status);
-    assert.match(await reply.text(), /<Response\/>$/);
-    assert.equal(this.provider.length, 0);
+    const { log, warn, error } = console;
+    try {
+      console.log = console.warn = console.error = (...args) => { this.logs.push(args); };
+      const reply = await inbound(new Request(url, { method: "POST", body: form, headers: { "X-Twilio-Signature": signature } }));
+      assert.equal(reply.status, status);
+      assert.equal(reply.headers.get("content-type"), "text/xml");
+      assert.equal(await reply.text(), '<?xml version="1.0" encoding="UTF-8"?><Response/>');
+      assert.equal(this.providerCalls, 0);
+    } finally {
+      Object.assign(console, { log, warn, error });
+    }
   }
 
   enforce() {
@@ -277,10 +270,13 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
       globalThis.fetch = async (input, init) => {
         try {
           const response = await f.request(new Request(input, init));
+          if (f.loseReceipt && new Request(input, init).url.endsWith("/rpc/store_inbound_sms")) {
+            return Promise.reject(new TypeError("Synthetic transport loss " + text));
+          }
           if (f.loseResponse && new Request(input, init).url.endsWith("/Messages.json")) return Promise.reject(new TypeError("Synthetic transport loss"));
           return response;
         } catch (error) {
-          f.errors.push(error); // The handlers deliberately swallow some notification failures.
+          f.errors.push(error); // HTTP errors may be converted to ordinary failure responses.
           throw error;
         }
       };
@@ -295,131 +291,101 @@ function scenario(name: string, run: (f: Fixture) => Promise<void>) {
   });
 }
 
-for (const type of ["lead", "client", "recruit"]) {
-  scenario(type + " selects its current owner and emits only generic copies", async f => {
-    if (type !== "lead") {
-      f.tables.leads.shift();
-      f.tables[type + "s"].push({ ...contact, phone: "(202) 555-0101", assigned_agent_id: owner });
-    }
+// The native receipt suite verifies the actual contact, owner, activity, alerts and
+// deduplication in PostgreSQL. Only the signed HTTP contract is mocked here.
+const observe = "rpc/observe_contact_inbound_sms", write = "rpc/store_inbound_sms";
+const suppression = "rpc/sms_record_suppression";
+const signed = { p_org: org, p_from: from, p_to: to, p_sid: sid, p_account: account, p_body: text };
+const reference = createHash("sha256").update(sid).digest("hex").slice(0, 16);
+
+for (const observed of [false, true]) {
+  scenario(`observer ${observed} still forwards signed fields to the writer on delivery and replay`, async f => {
+    f.observed = observed;
     await f.receive();
-    const link = { contact_id: contact.id, contact_type: type };
-    assert.equal(f.messages.length, 1);
-    assert.equal(f.messages[0].body, text);
-    assert.equal(f.messages[0].direction, "inbound");
-    assert.equal(f.messages[0].organization_id, org);
-    assert.equal(f.messages[0].provider_message_id, sid);
-    assert.equal(f.messages[0].contact_id, contact.id);
-    assert.equal(f.messages[0].contact_type, type);
-    assert.equal(f.messages[0].lead_id, type === "lead" ? contact.id : undefined);
-    assert.deepEqual(f.alerts, [{
-      organization_id: org, user_id: owner, type: "inbound_sms", event_key: "inbound_sms:" + sid,
-      title: "New Text Message", body: "Open the conversation to read the message.", read: false,
-      action_url: `/${type}s/${contact.id}`, action_label: "View Contact", metadata: link,
-    }]);
-    assert.deepEqual(f.activities, [{ ...link, organization_id: org, activity_type: "sms", description: "Received SMS" }]);
-    assert.ok(f.calls.indexOf("rpc/observe_contact_inbound_sms") >= 0);
-    assert.ok(f.calls.indexOf("rpc/observe_contact_inbound_sms") < f.calls.indexOf("messages"));
+    f.tables.leads[0].user_id = peer;
+    f.receipt = "replay";
+    await f.receive();
+    const calls = ["phone_numbers", "sms_agency_policies", observe, write];
+    assert.deepEqual(f.calls, [...calls, ...calls]);
+    assert.deepEqual(f.writes, [signed, signed]);
+    assert.deepEqual(f.logs, []);
   });
 }
 
-scenario("shared phone in grouped agency follows the receiving line", async f => {
+scenario("a different destination selects its agency and a new message passes through unchanged", async f => {
   await f.receive({ line: otherLine });
-  assert.deepEqual(f.alerts.map(a => [a.organization_id, a.user_id]), [[other, id(23)]]);
-  assert.equal(f.messages[0].contact_id, id(201));
+  const next = messageSid();
+  await f.receive({ body: "", fields: { MessageSid: next } });
+  assert.deepEqual(f.writes, [{ ...signed, p_org: other, p_to: otherLine }, { ...signed, p_sid: next, p_body: "" }]);
 });
 
-scenario("duplicate signed delivery leaves a single owner alert", async f => {
-  await f.receive();
-  f.alerts[0].read = true;
-  await f.receive();
-  assert.deepEqual(f.alerts.map(a => [a.user_id, a.read]), [[owner, true]]);
+scenario("additional signed fields cannot supply an agency, recipient or contact to storage", async f => {
+  await f.receive({ fields: { organization_id: other, contact_id: contact.id, user_id: peer, p_body: "other" } });
+  assert.deepEqual(f.writes, [signed]);
 });
 
-scenario("a new signed text follows a transfer in the same handler instance", async f => {
-  await f.receive();
-  f.tables.leads[0].user_id = peer;
-  f.inboundSid = messageSid();
-  await f.receive();
-  assert.deepEqual(f.alerts.map(a => a.user_id), [owner, peer]);
-});
+for (const omit of ["MessageSid", "AccountSid"]) {
+  scenario(`signed callback missing ${omit} cannot use a permissive observer to bypass provenance`, async f => {
+    await f.receive({ omit, status: 503 });
+    assert.deepEqual(f.observations, [{ ...signed, ...(omit === "MessageSid" ? { p_sid: "" } : { p_account: null }) }]);
+    assert.equal(f.calls.at(-1), observe);
+    assert.deepEqual(f.writes, []);
+  });
 
-scenario("transfer during message storage routes the alert to the new owner", async f => {
-  f.tables.leads[0].assigned_agent_id = owner;
-  f.afterSave = () => { f.tables.leads[0].user_id = peer; };
-  await f.receive();
-  assert.equal(f.messages[0].contact_id, contact.id);
-  assert.deepEqual(f.alerts.map(a => a.user_id), [peer]);
-});
-
-for (const change of ["phone change", "owner lookup error"]) {
-  scenario(change + " during storage keeps history but suppresses the alert", async f => {
-    f.afterSave = () => {
-      if (change === "phone change") f.tables.leads[0].phone = "+12025550199";
-      else f.fail = "leads";
-    };
-    await f.receive();
-    assert.equal(f.messages[0].contact_id, contact.id);
-    assert.equal(f.messages[0].body, text);
-    assert.deepEqual(f.alerts, []);
+  scenario(`STOP with missing ${omit} fails the existing account gate`, async f => {
+    await f.receive({ body: "STOP", omit, status: 403 });
+    assert.deepEqual(f.calls, ["phone_numbers", "sms_agency_policies"]);
   });
 }
 
-scenario("legacy callback without a SID keeps the saved message key", async f => {
-  f.inboundSid = "";
-  await f.receive();
-  assert.equal(f.alerts[0].event_key, "inbound_sms:msg:" + id(301));
-});
-
-scenario("only active same-agency Admins receive an explicitly unassigned lead", async f => {
-  f.tables.leads[0].user_id = null;
-  f.tables.leads[0].assigned_agent_id = null;
-  f.tables.profiles.push(profile(17, "Admin"));
-  await f.receive();
-  assert.deepEqual(f.alerts.map(a => a.user_id).sort(), [admin, id(17)]);
-});
-
-for (const [label, user] of Object.entries({ inactive: id(16), foreign: id(23), missing: id(18), omitted: undefined })) {
-  scenario(label + " owner never falls back to Admins", async f => {
-    f.tables.leads[0].user_id = user;
-    await f.receive();
-    assert.equal(f.messages[0].body, text);
-    assert.deepEqual(f.alerts, []);
+for (const field of ["MessageSid", "AccountSid"]) {
+  scenario(`invalid signed ${field} cannot be used for a receipt`, async f => {
+    await f.receive({ fields: { [field]: "malformed" }, status: 503 });
+    assert.equal(f.calls.at(-1), observe);
+    assert.deepEqual(f.writes, []);
   });
 }
 
-for (const reason of ["shared lead", "shared client", "suffix", "unknown", "resolver error", "typed error", "stale ID", "bad count"]) {
-  scenario(reason + " stores unlinked history without previews", async f => {
-    switch (reason) {
-      case "shared lead": f.tables.leads.push({ ...contact, id: id(102), user_id: peer }); break;
-      case "shared client": f.tables.clients.push({ ...contact, id: id(111), assigned_agent_id: peer }); break;
-      case "suffix": f.tables.leads[0].phone = "+442025550101"; break;
-      case "unknown": f.tables.leads.shift(); break;
-      case "resolver error": f.fail = "rpc/resolve_inbound_contact"; break;
-      case "typed error": f.fail = "leads"; break;
-      case "stale ID": f.identity = { resolution: "unique", match_count: 1, contact_id: id(201), contact_type: "lead" }; break;
-      case "bad count": f.identity = { resolution: "unique", match_count: 2, contact_id: contact.id, contact_type: "lead" }; break;
-    }
-    await f.receive();
-    assert.equal(f.messages[0].body, text);
-    for (const key of ["contact_id", "contact_type", "lead_id"]) assert.equal(f.messages[0][key] ?? null, null);
-    assert.deepEqual(f.activities, []);
-    assert.deepEqual(f.alerts, []);
+scenario("signed STOP for another account cannot record suppression or history", async f => {
+  await f.receive({ body: "STOP", fields: { AccountSid: "AC" + "3".repeat(32) }, status: 403 });
+  assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), []);
+});
+
+scenario("enrolled agency requires its account and messaging service before any writes", async f => {
+  f.enforce();
+  await f.receive({ fields: { MessagingServiceSid: service, AccountSid: "AC" + "3".repeat(32) }, status: 403 });
+  await f.receive({ fields: { MessagingServiceSid: "MG" + "4".repeat(32) }, status: 403 });
+  assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), []);
+  await f.receive({ fields: { MessagingServiceSid: service } });
+  assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), [observe, write]);
+  assert.deepEqual(f.writes, [signed]);
+});
+
+scenario("a missing observation result cannot be confused with false", async f => {
+  f.observed = null;
+  await f.receive({ status: 503 });
+  assert.equal(f.calls.at(-1), observe);
+  assert.deepEqual(f.writes, []);
+});
+
+for (const result of ["review", null, "unknown", { result: "stored" }, false]) {
+  scenario(`unconfirmed receipt ${JSON.stringify(result)} needs reconciliation`, async f => {
+    f.receipt = result;
+    await f.receive({ status: 503 });
+    assert.deepEqual(f.writes, [signed]);
+    const phase = result === "review" ? "review" : "write";
+    assert.deepEqual(f.logs, [[`[twilio-sms-webhook] ${phase} failed`, reference]]);
   });
 }
 
-scenario("profile lookup failure suppresses the notification", async f => {
-  f.fail = "profiles";
+scenario("response loss after a write leaves a safe diagnostic and accepts replay", async f => {
+  f.loseReceipt = true;
+  await f.receive({ status: 503 });
+  f.loseReceipt = false;
+  f.receipt = "replay";
   await f.receive();
-  assert.ok(f.calls.includes("profiles"));
-  assert.deepEqual(f.alerts, []);
-});
-
-scenario("history insert failure cannot emit an alert or activity", async f => {
-  f.fail = "messages";
-  await f.receive();
-  assert.ok(f.calls.includes("messages"));
-  assert.deepEqual(f.alerts, []);
-  assert.deepEqual(f.activities, []);
+  assert.deepEqual(f.writes, [signed, signed]);
+  assert.deepEqual(f.logs, [["[twilio-sms-webhook] write failed", reference]]);
 });
 
 scenario("unknown receiving line is ignored before any writes", async f => {
@@ -438,22 +404,34 @@ scenario("tampered STOP fails signature validation before writes", async f => {
   assert.deepEqual(f.calls, ["phone_numbers", "sms_agency_policies", "a2p_accounts", "phone_settings"]);
 });
 
-scenario("signed STOP is recorded before observation or contact lookup, even for ambiguous phones", async f => {
-  f.tables.clients.push({ ...contact, assigned_agent_id: peer });
-  await f.receive({ body: "STOP" });
-  assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), [
-    "rpc/sms_record_suppression", "rpc/observe_contact_inbound_sms", "rpc/resolve_inbound_contact",
-  ]);
-  assert.equal(f.messages[0].body, "STOP");
-  assert.deepEqual(f.alerts, []);
-});
+const stops: Record<string, string>[] = [{ Body: "STOP" }, { Body: "  revoke " }, { Body: text, OptOutType: "STOP" }];
+for (const fields of stops) {
+  scenario(`signed ${fields.OptOutType ? "OptOutType" : fields.Body.trim()} records the opt-out before observation and history`, async f => {
+    await f.receive({ fields });
+    assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), [suppression, observe, write]);
+    assert.deepEqual(f.writes, [{ ...signed, p_body: fields.Body }]);
+  });
+}
 
-for (const rpc of ["sms_record_suppression", "observe_contact_inbound_sms"]) {
-  scenario(rpc + " failure stays retryable without a partial alert", async f => {
-    f.fail = "rpc/" + rpc;
+for (const body of ["HELP", "START"]) {
+  scenario(`${body} preserves the signed message without changing suppression`, async f => {
+    await f.receive({ body });
+    assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), [observe, write]);
+    assert.deepEqual(f.writes, [{ ...signed, p_body: body }]);
+  });
+}
+
+for (const [rpc, phase] of [[suppression, "suppression"], [observe, "observation"], [write, "write"]]) {
+  scenario(rpc + " failure stays retryable with no subsequent write", async f => {
+    f.fail = rpc;
     await f.receive({ body: "STOP", status: 503 });
-    assert.equal(f.calls.at(-1), f.fail);
-    assert.deepEqual([f.messages, f.activities, f.alerts], [[], [], []]);
+    const ordered = [suppression, observe, write];
+    assert.deepEqual(f.calls.filter(c => c.startsWith("rpc/")), ordered.slice(0, ordered.indexOf(rpc) + 1));
+    assert.deepEqual(f.logs, [[`[twilio-sms-webhook] ${phase} failed`, reference]]);
+    f.fail = "";
+    await f.receive({ body: "STOP" });
+    assert.deepEqual(f.calls.slice(-3), ordered);
+    assert.deepEqual(f.writes, [{ ...signed, p_body: "STOP" }]);
   });
 }
 

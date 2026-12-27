@@ -3,7 +3,7 @@
 Run from the repository root with Node 22+, Deno 2.5.6, PostgreSQL 17 and PostgREST 13. Install the repository dependencies with `npm ci`. The HTTP suite creates synthetic organizations, users, leads and workflows and updates the test database’s automation session cutover. Use a fresh disposable database for each run.
 
 1. Prepare the synthetic PostgreSQL fixture from `e2e/automations-local/upgrade.sh` through its `prerequisites`, `pilot` and `v2` stages. Create a disposable copy named `agentflow_communications_test`. Its Supabase roles, auth tables and schema migrations through `20261128222736` must be present. Use local authentication, disable scheduled jobs, and leave Twilio provisioning unconfigured. The test uses no real provider credentials.
-2. If the fixture does not already include it, apply the scoped scheduler migration `20261129052751_automation_organization_sweep.sql` to the copy. Apply the communications migrations below in the listed order.
+2. If the fixture does not already include it, apply the scoped scheduler migration `20261129052751_automation_organization_sweep.sql` to the copy. Apply the communications migrations and inbound receipt migration below in order. The signed STOP check needs both the number observer and the service-only receipt writer available to local PostgREST.
 3. Start PostgREST against that same database as the local `authenticator` role. It must have membership in `anon`, `authenticated` and `service_role`. Leave its database configuration enabled so the agreement pre-request hook loads.
 4. Run the SQL and HTTP checks. The HTTP suite uses a synthetic JWT, sends a signed STOP to the real inbound handler on loopback, and runs the real organization worker. Provider handoffs are isolated.
 
@@ -19,6 +19,7 @@ export COMMUNICATIONS_TEST_REST_URL="http://127.0.0.1:${PGRST_SERVER_PORT}/"
 for version in 20261129052901 20261129052927 20261129052929 20261129052931 20261129052933; do
   psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/"${version}"_*.sql || exit 1
 done
+psql -X -1 -v ON_ERROR_STOP=1 -f supabase/migrations/20261224203000_inbound_sms_receipt.sql || exit 1
 for suite in communications_agreement manual_contact_channels communications_automation_channels; do
   psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/${suite}.sql" || exit 1
 done

@@ -1,3 +1,28 @@
+# December 26, 2026 Pacific · V1 09 · Phase 2D · Local review
+
+Codex continues the one active build for Chris on fix/09-ordinary-sms-visibility, draft #566 at 85b09a5b on afb67d58. All 25 GitHub jobs passed on Phase 2C. Supabase Preview skipped separately. Chris approved continuing Phase 2D for repeated inbound SMS. Work locally only. Keep 09 blocked and Sheets 01 passive. No hosted changes or live communications, publication, merge, S1 or rollout.
+
+## Plan and change boundary
+
+- Preserve line lookup, account and signature checks, durable STOP and independent number observation in order. Keep failed STOP and observation retryable. Use the same signed fields in a service-only transaction. Protect a new private receipt with RLS, without changing any existing policy or browser privilege. Keep account and normalized endpoint consistency, with no extra body copy. Never accept an existing user-writable provider ID as proof.
+- Resolve the scoped typed contact in the database. Recheck the phone, current owner and active profile. Commit exactly one history entry, a generic activity for a verified contact and existing generic alerts together. Retain valid unlinked history. Only a confirmed null owner permits active agency Admin fallback. A replay must leave contact linkage, audience, read and dismissal unchanged.
+- A verified write or replay earns empty TwiML 200. A failed or indeterminate write, including alert failure, returns empty 503 with a redacted diagnostic. This is a local candidate requiring release review. Provider retry is not guaranteed. Keep STOP independent of history rollback. Keep outbound status, automation runtime and calls unchanged.
+- Exercise both disposable histories with real observation, synthetic signed callbacks, interruption on either side of commit, concurrent sessions, legacy collisions, ownership changes and trigger counts. Keep provider handoffs isolated. Verify root and application TypeScript, tests, build, lint baseline and reversible diff. Record verification, limitations and the next gate.
+
+## Phase 2D file list
+
+- `.github/workflows/automation-sms-eligibility.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/automations/inbound-sms-receipt-native.ts`
+- `scripts/tests/automations/sms-preview-scope.ts`
+- `scripts/tests/communications-agreement/README.md`
+- `supabase/functions/twilio-sms-webhook/index.ts`
+- `supabase/migrations/20261224203000_inbound_sms_receipt.sql`
+- `supabase/tests/inbound_sms_receipt.sql`
+
 # December 26, 2026 Pacific · V1 09 · Phase 2C · Local review
 
 Continue the single active build on draft #566 at c9d77895 on afb67d58. All 16 prior jobs passed. Chris approved continuing Phase 2C for receipts and mobile Send. Follow the December 24 Phase 2 plan for the three manual SMS composers. Work locally only with simulated providers and disposable records. This step grants no approval to publish, change hosted settings or data, apply migrations, alter RLS policies or deploy. Active 09 remains blocked. Sheets 01 remains passive.

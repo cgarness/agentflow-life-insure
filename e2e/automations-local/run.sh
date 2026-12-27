@@ -129,7 +129,7 @@ fingerprint() {
   docker exec -i -e PGPASSWORD "$db" psql -XqAt -U supabase_admin -d "$1" -v ON_ERROR_STOP=1 -f - \
     <e2e/automations-local/schema-fingerprint.sql >"$2"
 }
-# Verify the complete ordered file list before applying either draft. The 136-file
+# Verify the complete ordered file list before applying the drafts. The 136-file
 # variant also exercises hierarchy maintenance, quick calls and provisioning.
 if [[ $mode == sms-eligibility ]]; then
   export PGOPTIONS="-c agentflow.synthetic_channels=on"
@@ -158,15 +158,23 @@ PYHISTORY
   handoff_test=supabase/tests/manual_sms_handoff.sql
   number_preview=supabase/migrations/20261224202000_manual_sms_number_preview.sql
   number_preview_test=supabase/tests/manual_sms_sender_preview.sql
-  run_handoff() {
-    sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test"
+  inbound_receipt=supabase/migrations/20261224203000_inbound_sms_receipt.sql
+  inbound_receipt_test=supabase/tests/inbound_sms_receipt.sql
+  run_sms_receipts() {
+    sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test" "$inbound_receipt" "$inbound_receipt_test"
     "${sql[@]}" -1 -f - < "$handoff"
     "${sql[@]}" -1 -f - < "$number_preview"
+    "${sql[@]}" -1 -f - < "$inbound_receipt"
     "${sql[@]}" -f - < "$handoff_test"
     "${sql[@]}" -f - < "$number_preview_test"
+    "${sql[@]}" -f - < "$inbound_receipt_test"
     "${sql[@]}" -c "notify pgrst,'reload schema'"
-    "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-      --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/manual-sms-handoff-native.ts
+    # Run inbound last. Its trigger probe lives only in this disposable database.
+    local suite
+    for suite in manual-sms-handoff-native inbound-sms-receipt-native; do
+      "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+        --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 "scripts/tests/automations/$suite.ts"
+    done
   }
   if [[ $SMS_TEST_HISTORY == 136 ]]; then
     [[ $(docker inspect -f '{{index .Config.Labels "agentflow-test"}}' "$db") == automations ]]
@@ -195,7 +203,7 @@ PYJOB
       "${sql[@]}" -1 -f - < "$file"
     done <"$dir/history"
     "${sql[@]}" -f - < supabase/tests/ordinary_sms_contact_scope.sql
-    run_handoff
+    run_sms_receipts
     exit
   fi
 fi
@@ -364,7 +372,7 @@ SQL
   grep -Fq 'Restore published workflows and resolve outstanding v4 workflow SMS' "$dir/active-sender-runs.log"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$with_sender_receipts" ]]
   echo 'PASS: rollback protects published sender choices and resulting receipts.'
-  run_handoff
+  run_sms_receipts
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected
