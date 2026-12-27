@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SEND_DEADLINE_MS, SLOW_AFTER_MS, createPendingSmsStore, type BeginInput, type PendingSmsStore } from "../pendingSmsStore";
-import { REFUSAL_MESSAGES, createManualSmsSender, type ManualSmsRequestBody } from "../sendManualSms";
+import { SEND_DEADLINE_MS, SLOW_AFTER_MS, createPendingSmsStore, pendingSmsStore, type BeginInput, type PendingSmsStore } from "../pendingSmsStore";
+import { REFUSAL_MESSAGES, createManualSmsSender, type ManualSmsRequestBody, type ManualSmsSenderDeps } from "../sendManualSms";
+import { checkManualSmsAccess } from "../manualSmsSender";
 
+const client = vi.hoisted(() => ({ rpc: vi.fn(), auth: { getSession: vi.fn() } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: client }));
+
+const SID = "SM0123456789abcdef0123456789abcdef";
 const ORG = "11111111-1111-4111-8111-111111111111";
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -9,7 +14,7 @@ const C1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const MSG = "6f2c1a8e-7d3b-4c5a-9e1f-0a2b3c4d5e6f";
 
 const flush = async () => {
-  for (let i = 0; i < 25; i += 1) await Promise.resolve();
+  for (let i = 0; i < 50; i += 1) await Promise.resolve();
 };
 
 /** Deterministic timers: nothing fires until the test advances the clock. */
@@ -47,12 +52,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const receipt = (messageId = MSG) => JSON.stringify({ success: true, message_id: messageId, provider_message_id: "SM1", status: "queued" });
+const receipt = (messageId = MSG) => JSON.stringify({ success: true, message_id: messageId, provider_message_id: SID, status: "queued" });
 const coded = (code: string, error: string) => JSON.stringify({ success: false, code, error });
 const savedRow = (over: Record<string, unknown> = {}) => ({
   id: MSG, direction: "outbound", body: "Hello", from_number: "+15550002222", to_number: "+15125550123", status: "queued",
   sent_at: "2026-10-14T15:00:00Z", created_at: "2026-10-14T15:00:00Z", contact_id: C1, lead_id: null,
-  contact_type: "lead", created_by: A, organization_id: ORG, provider_message_id: "SM1", ...over,
+  contact_type: "lead", created_by: A, organization_id: ORG, provider_message_id: SID, ...over,
 });
 
 let time: ReturnType<typeof fakeTime>;
@@ -62,6 +67,7 @@ let reads: [string, string][];
 let errors: string[];
 let warnings: string[];
 let online: boolean;
+let checkAccess: ManualSmsSenderDeps["checkAccess"];
 let session: () => Promise<{ accessToken: string; userId: string } | null>;
 let post: (signal: AbortSignal) => Promise<{ status: number; text: string }>;
 let read: () => Promise<unknown>;
@@ -97,12 +103,14 @@ beforeEach(() => {
   errors = [];
   warnings = [];
   online = true;
+  checkAccess = async () => true;
   session = async () => ({ accessToken: "token-a", userId: A });
   post = async () => ({ status: 200, text: receipt() });
   read = async () => savedRow();
   sender = createManualSmsSender({
     store,
     getSession: () => session(),
+    checkAccess: (scope) => checkAccess(scope),
     post: (body, token, signal) => { posts.push({ body, token, signal }); return post(signal); },
     readRow: (id, org) => { reads.push([id, org]); return read(); },
     notify: { error: (m) => errors.push(m), warning: (m) => warnings.push(m) },
@@ -240,15 +248,16 @@ describe("proven non-sending", () => {
     expect(only()).toMatchObject({ state: "not_sent", hidden: false });
   });
 
-  it("a missing session is not sent and restores", async () => {
+  it("a missing session is not sent and cannot restore text into an unverified view", async () => {
     const c = composer();
     session = async () => null;
     sender.submit({ ...input(), origin: c.origin });
     await time.advance(0);
     expect(posts).toHaveLength(0);
     expect(only()).toMatchObject({ state: "not_sent", reason: "session" });
-    expect(c.restored).toEqual(["Hello"]);
-    expect(errors[0]).toMatch(/session expired/i);
+    expect(only().invalidated).toBe(true);
+    expect(c.restored).toEqual([]);
+    expect(errors).toEqual([]);
   });
 
   it("a session read that throws synchronously cannot strand a sending record", async () => {
@@ -372,6 +381,8 @@ describe("authority changes before dispatch", () => {
     await time.advance(0);
     expect(posts).toHaveLength(0);
     expect(only()).toMatchObject({ state: "not_sent", reason: "authority" });
+    expect(only().invalidated).toBe(true);
+    expect(errors).toEqual([]);
   });
 
   it("once dispatched, a later View As neither resends nor reports the late result", async () => {
@@ -412,5 +423,308 @@ describe("toasts never misattribute a contact", () => {
     sender.submit(input());
     await time.advance(0);
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("typed permission throughout a manual send", () => {
+  it("checks only the captured identity before POST, before revealing a receipt, and on both sides of the saved row read", async () => {
+    const sequence: string[] = [];
+    checkAccess = async (scope) => {
+      expect(scope).toEqual({ actorId: A, viewerId: A, organizationId: ORG, contactId: C1, contactType: "lead" });
+      sequence.push("access");
+      return true;
+    };
+    post = async () => { sequence.push("post"); return { status: 200, text: receipt() }; };
+    read = async () => { sequence.push("read"); return savedRow(); };
+    sender.submit(input());
+    await time.advance(0);
+    expect(sequence).toEqual(["access", "post", "access", "access", "read", "access"]);
+    expect(only().canonical?.row.id).toBe(MSG);
+  });
+
+  it.each(["denied", "error"])("fails closed on %s before POST without restoring into a revoked contact", async (failure) => {
+    const c = composer();
+    const events: string[] = [];
+    store.subscribeScope(`${ORG}|${A}|${A}|lead|${C1}`, (event) => events.push(event));
+    checkAccess = async () => {
+      if (failure === "error") throw new Error("Unavailable");
+      return false;
+    };
+    sender.submit({ ...input(), origin: c.origin });
+    await time.advance(0);
+    expect(posts).toEqual([]);
+    expect(events).toEqual(["access_lost"]);
+    expect(only()).toMatchObject({ state: "not_sent", hidden: true, invalidated: true });
+    expect(c.restored).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a grant from a previous visit cannot dispatch after the scope is invalidated", async () => {
+    const gate = deferred<boolean>();
+    checkAccess = () => gate.promise;
+    sender.submit(input());
+    await time.advance(0);
+    store.invalidateScope(only().scopeKey);
+    gate.resolve(true);
+    await time.advance(0);
+    expect(posts).toEqual([]);
+    expect(only().snapshot.body).toBe("");
+  });
+
+  it("losing access before a receipt suppresses all details, callbacks and duplicate submissions", async () => {
+    const returned = deferred<{ status: number; text: string }>();
+    post = () => returned.promise;
+    const c = composer();
+    const events: string[] = [];
+    store.subscribeScope(`${ORG}|${A}|${A}|lead|${C1}`, (e) => events.push(e));
+    sender.submit({ ...input(), origin: c.origin });
+    await time.advance(0);
+    checkAccess = async () => false;
+    returned.resolve({ status: 200, text: receipt() });
+    await time.advance(0);
+    expect(events).toEqual(["access_lost"]);
+    expect(only()).toMatchObject({ invalidated: true, state: "accepted", receipt: null, canonical: null });
+    expect(reads).toHaveLength(0);
+    expect(c.restored).toEqual([]);
+    expect([...errors, ...warnings]).toEqual([]);
+    checkAccess = async () => true;
+    expect(sender.submit(input())).toEqual({ ok: false, refusal: "duplicate_unresolved" });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("does not toast or restore a refusal if permission was revoked while sending", async () => {
+    const c = composer();
+    post = async () => {
+      checkAccess = async () => false;
+      return { status: 409, text: coded("PHONE", "private server reason") };
+    };
+    sender.submit({ ...input(), origin: c.origin });
+    await time.advance(0);
+    expect(c.restored).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(only().message).toBeNull();
+  });
+
+  it.each([
+    [200, receipt(), "accepted"],
+    [503, coded("SEND_ACCEPTED_REVIEW", "Review history"), "accepted_review"],
+  ] as const)("retains a private %i acceptance after another screen revokes and reopens the contact", async (status, text, state) => {
+    const response = deferred<{ status: number; text: string }>();
+    post = () => response.promise;
+    const events: string[] = [];
+    sender.submit(input());
+    await time.advance(0);
+    const r = only();
+    expect(r.dispatched).toBe(true);
+    store.invalidateScope(r.scopeKey);
+    expect(only()).toMatchObject({ invalidated: true, state: "uncertain" });
+    store.subscribeScope(r.scopeKey, (e) => events.push(e));
+    checkAccess = async () => true;
+    response.resolve({ status, text });
+    await time.advance(20_000);
+    expect(only()).toMatchObject({
+      state, invalidated: true, hidden: true, receipt: null, canonical: null, message: null,
+      snapshot: { requestId: r.snapshot.requestId, body: "", to: "", contactLabel: null, senderPreference: null },
+    });
+    expect([...events, ...errors, ...warnings, ...reads]).toEqual([]);
+    expect(sender.submit(input())).toEqual({ ok: false, refusal: "duplicate_unresolved" });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("a late success across View As never emits an acceptance or starts a read", async () => {
+    const returned = deferred<{ status: number; text: string }>();
+    post = () => returned.promise;
+    const events: string[] = [];
+    store.subscribeScope(`${ORG}|${A}|${A}|lead|${C1}`, (e) => events.push(e));
+    sender.submit(input());
+    await time.advance(0);
+    store.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: true });
+    store.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: false });
+    returned.resolve({ status: 200, text: receipt() });
+    await time.advance(0);
+    expect(only().receipt).toBeNull();
+    expect(reads).toEqual([]);
+    expect(events).toEqual([]);
+    expect(store.isAuthorityCurrent(only())).toBe(false);
+  });
+
+  it("a saved row cannot reappear if permission is revoked while reading it", async () => {
+    const pending = deferred<unknown>();
+    read = () => pending.promise;
+    sender.submit(input());
+    await time.advance(0);
+    expect(only().state).toBe("accepted");
+    checkAccess = async () => false;
+    pending.resolve(savedRow());
+    await time.advance(20_000);
+    expect(only()).toMatchObject({ state: "accepted", invalidated: true, canonical: null, receipt: null });
+    expect(reads).toHaveLength(1);
+  });
+
+  it("a pending read cannot attach across an authority switch", async () => {
+    const pending = deferred<unknown>();
+    read = () => pending.promise;
+    sender.submit(input());
+    await time.advance(0);
+    store.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: true });
+    pending.resolve(savedRow());
+    await time.advance(20_000);
+    expect(only().canonical).toBeNull();
+    expect(reads).toHaveLength(1);
+  });
+
+  it("reads remain anchored to acceptance and never overlap or stop when one screen has observed the ID", async () => {
+    const pending = deferred<unknown>();
+    read = () => pending.promise;
+    sender.submit(input());
+    await time.advance(0);
+    store.markObserved([only().localId]);
+    await time.advance(3_000);
+    expect(reads).toHaveLength(1);
+    read = async () => null;
+    pending.resolve(null);
+    await time.advance(0);
+    expect(reads).toHaveLength(2);
+    await time.advance(6_999);
+    expect(reads).toHaveLength(2);
+    read = async () => savedRow();
+    await time.advance(1);
+    expect(reads).toHaveLength(3);
+    expect(only().canonical?.row.id).toBe(MSG);
+    expect(posts).toHaveLength(1);
+  });
+
+  it("a POST that ignores cancellation times out without accepting a later completion", async () => {
+    const pending = deferred<{ status: number; text: string }>();
+    post = () => pending.promise;
+    sender.submit(input());
+    await time.advance(SEND_DEADLINE_MS);
+    expect(only()).toMatchObject({ state: "uncertain", reason: "deadline" });
+    pending.resolve({ status: 200, text: receipt() });
+    await time.advance(0);
+    expect(only().receipt).toBeNull();
+    expect(posts).toHaveLength(1);
+  });
+});
+
+describe("recovery under a current session", () => {
+  it("does not disclose a deadline result when contact access has since been lost", async () => {
+    post = () => new Promise(() => {});
+    sender.submit(input());
+    await time.advance(0);
+    checkAccess = async () => false;
+    await time.advance(SEND_DEADLINE_MS);
+    expect(only()).toMatchObject({ invalidated: true, hidden: true, state: "uncertain", message: null });
+    expect(errors).toEqual([]);
+  });
+
+  it("takes a server scope refusal as denial even if an earlier check was granted", async () => {
+    const c = composer();
+    post = async () => ({ status: 403, text: coded("CONTACT_SCOPE", "Restricted") });
+    sender.submit({ ...input(), origin: c.origin });
+    await time.advance(0);
+    expect(only().invalidated).toBe(true);
+    expect(errors).toEqual([]);
+    expect(c.restored).toEqual([]);
+  });
+
+  it.each([["CONTACT_CONVERTED", 409], ["CONTACT_CHANGED", 403]] as const)(
+    "%s restores to the same authorized draft only after another check", async (code, status) => {
+      const c = composer();
+      const gate = deferred<boolean>();
+      post = async () => {
+        checkAccess = () => gate.promise;
+        return { status, text: coded(code, "Review this contact.") };
+      };
+      sender.submit({ ...input(), origin: c.origin });
+      await time.advance(0);
+      expect(c.restored).toEqual([]);
+      gate.resolve(true);
+      await time.advance(0);
+      expect(c.restored).toEqual(["Hello"]);
+      expect(only()).toMatchObject({ state: "not_sent", code, invalidated: false });
+    });
+
+  it("an Edit must verify again and cannot recover an inaccessible draft", async () => {
+    const c = composer();
+    post = async () => ({ status: 409, text: coded("PHONE", "Refused") });
+    sender.submit(input());
+    await time.advance(0);
+    c.state.text = "";
+    checkAccess = async () => false;
+    expect(await sender.editIntoComposer(only().localId, "sink-1")).toBe(false);
+    expect(only().invalidated).toBe(true);
+    expect(c.restored).toEqual([]);
+  });
+
+  it("an Edit can only fill an empty draft after the check finishes", async () => {
+    const c = composer();
+    post = async () => ({ status: 409, text: coded("PHONE", "Refused") });
+    sender.submit(input());
+    await time.advance(0);
+    c.state.text = "";
+    const gate = deferred<boolean>();
+    checkAccess = () => gate.promise;
+    const edit = sender.editIntoComposer(only().localId, "sink-1");
+    c.state.text = "Other draft";
+    gate.resolve(true);
+    expect(await edit).toBe(false);
+    expect(c.state.text).toBe("Other draft");
+    c.state.text = "";
+    expect(await sender.editIntoComposer(only().localId, "sink-1")).toBe(true);
+    expect(c.restored).toEqual(["Hello"]);
+  });
+});
+
+describe("authenticated contact check", () => {
+  beforeEach(() => {
+    pendingSmsStore.reset();
+    pendingSmsStore.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: false });
+    client.auth.getSession.mockReset().mockResolvedValue({ data: { session: { access_token: "synthetic", user: { id: A } } } });
+    client.rpc.mockReset().mockResolvedValue({ data: true, error: null });
+  });
+  afterEach(() => pendingSmsStore.reset());
+
+  it("passes only the organization and typed parent to the caller-side predicate", async () => {
+    expect(await checkManualSmsAccess(input({ contactType: "client" }))).toBe(true);
+    expect(client.rpc).toHaveBeenCalledWith("manual_sms_contact_access", { p_org: ORG, p_id: C1, p_type: "client" });
+  });
+
+  it.each([false, null, "true", [true], { allowed: true }])("rejects malformed or denied access %j", async (data) => {
+    client.rpc.mockResolvedValue({ data, error: null });
+    expect(await checkManualSmsAccess(input())).toBe(false);
+  });
+
+  it("denies unavailable checks even if data accompanies the error", async () => {
+    client.rpc.mockResolvedValueOnce({ data: true, error: new Error("unavailable") }).mockRejectedValueOnce(new Error("failed"));
+    expect(await checkManualSmsAccess(input())).toBe(false);
+    expect(await checkManualSmsAccess(input())).toBe(false);
+  });
+
+  it("does not read credentials for another agency, View As or an unbound scope", async () => {
+    expect(await checkManualSmsAccess(input({ organizationId: B }))).toBe(false);
+    pendingSmsStore.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: true });
+    expect(await checkManualSmsAccess(input())).toBe(false);
+    pendingSmsStore.reset();
+    expect(await checkManualSmsAccess(input())).toBe(false);
+    expect(client.auth.getSession).not.toHaveBeenCalled();
+    expect(client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("refuses another actor's session without calling the RPC", async () => {
+    client.auth.getSession.mockResolvedValue({ data: { session: { access_token: "synthetic", user: { id: B } } } });
+    expect(await checkManualSmsAccess(input())).toBe(false);
+    expect(client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("refuses an old approval across a sign-out and sign-in", async () => {
+    const gate = deferred<unknown>();
+    client.rpc.mockReturnValue(gate.promise);
+    const approval = checkManualSmsAccess(input());
+    await flush();
+    pendingSmsStore.handleAuthEvent("SIGNED_OUT", null);
+    pendingSmsStore.handleAuthEvent("SIGNED_IN", A);
+    gate.resolve({ data: true, error: null });
+    expect(await approval).toBe(false);
   });
 });

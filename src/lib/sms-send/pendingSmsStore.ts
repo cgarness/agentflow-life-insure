@@ -68,6 +68,8 @@ export interface PendingSmsRecord {
   readonly observed: boolean;
   /** Presentation only: dismissed, or its text returned to the composer. Identity is kept. */
   readonly hidden: boolean;
+  /** Revocation is permanent for this attempt, including after a later access grant. */
+  readonly invalidated: boolean;
   readonly origin: { readonly sinkId: string; readonly revision: number } | null;
 }
 
@@ -93,7 +95,7 @@ export interface DraftSink {
 
 export type BeginRefusal = "authority" | "view_as" | "in_flight" | "duplicate_unresolved" | "capacity";
 export type DispatchBlock = "stale" | "authority" | "deadline";
-export type ScopeEvent = "recovery" | "accepted";
+export type ScopeEvent = "recovery" | "accepted" | "access_lost";
 
 export interface BeginInput extends SmsIdentityScope {
   to: string;
@@ -118,7 +120,8 @@ export function smsScopeKey(scope: SmsIdentityScope): string {
 /** Sending, or no acceptance evidence yet. Never pruned, never forgotten while the tab lives. */
 export function isUnresolved(record: PendingSmsRecord): boolean {
   return record.state === "sending" || record.state === "uncertain" ||
-    (record.state === "not_sent" && !(record.snapshot.firstUse && record.code === FIRST_CONTACT_REJECTED));
+    (!record.invalidated &&
+      record.state === "not_sent" && !(record.snapshot.firstUse && record.code === FIRST_CONTACT_REJECTED));
 }
 
 /** The pre-existing SmsIntent identity, field for field: actor, org, type, contact, to, sender, body. */
@@ -138,6 +141,9 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
   const now = options.now ?? (() => Date.now());
   const uuid = options.uuid ?? (() => crypto.randomUUID());
   const intents = new SmsIntent();
+  // Only a possibly dispatched or accepted, revoked request needs duplicate suppression. Never put its
+  // comparison text back into a record, toast, draft, or POST. Cleared with the signed-in user.
+  const suppressed = new Map<string, string>();
   const listeners = new Set<() => void>();
   const sinks = new Map<string, DraftSink>();
   const scopeListeners = new Map<string, Set<(event: ScopeEvent) => void>>();
@@ -154,12 +160,18 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
   };
   const clearAll = () => {
     intents.clear();
-    if (records.length) {
-      records = EMPTY;
-      emit();
-    }
+    suppressed.clear();
+    records = EMPTY;
+    emit();
   };
   const completeIntent = (r: PendingSmsRecord) => intents.accepted(intentPayload(r.snapshot), r.snapshot.requestId);
+  const isScopeCurrent = (scope: SmsIdentityScope) => !!authority.realUserId && !!authority.organizationId &&
+    !authority.impersonating && authority.realUserId === scope.actorId &&
+    authority.organizationId === scope.organizationId && scope.viewerId === scope.actorId;
+  const current = (r: PendingSmsRecord) => {
+    const live = find(r.localId);
+    return live?.attemptId === r.attemptId && !live.invalidated && generation === r.authorityGen && isScopeCurrent(r.snapshot);
+  };
 
   /** Free only resolved slots: list-reconciled or dismissed ones first, then the oldest others. */
   const prune = () => {
@@ -172,6 +184,7 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
     for (const r of ordered) {
       if (records.length - drop.size < MAX_RECORDS) break;
       drop.add(r.localId);
+      suppressed.delete(r.snapshot.requestId);
     }
     if (drop.size) records = records.filter((r) => !drop.has(r.localId));
   };
@@ -194,9 +207,14 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
       const prev = authority;
       const userChanged = prev.realUserId !== next.realUserId;
       const orgReplaced = prev.organizationId !== null && next.organizationId !== null && prev.organizationId !== next.organizationId;
-      if (userChanged || orgReplaced) clearAll();
-      if (userChanged || prev.organizationId !== next.organizationId || prev.impersonating !== next.impersonating) generation += 1;
+      const changed = userChanged || prev.organizationId !== next.organizationId || prev.impersonating !== next.impersonating;
+      if (changed) generation += 1;
       authority = { ...next };
+      if (userChanged || orgReplaced) clearAll();
+      else if (changed) {
+        records = [...records];
+        emit();
+      }
     },
 
     /**
@@ -207,9 +225,36 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
      */
     handleAuthEvent(event: string, userId: string | null) {
       if (event === "SIGNED_OUT" || (userId !== null && authority.realUserId !== null && userId !== authority.realUserId)) {
-        clearAll();
         generation += 1;
+        clearAll();
       }
+    },
+
+    /** Forget display data synchronously. Stale promises cannot repopulate these records. */
+    invalidateScope(scopeKey: string, reason: "authority" | "deadline" | "session" = "authority",
+      completed?: { attemptId: string; state: SmsSendOutcome["state"] }) {
+      if (records.some((r) => r.scopeKey === scopeKey && !r.invalidated)) {
+        records = records.map((r): PendingSmsRecord => {
+          if (r.scopeKey !== scopeKey || r.invalidated) return r;
+          const { organizationId, actorId, viewerId, contactType, contactId, requestId } = r.snapshot;
+          let state = r.state;
+          if (state === "sending") {
+            const result = completed?.attemptId === r.attemptId ? completed.state : null;
+            if (result === "accepted" || result === "accepted_review") state = result;
+            else state = r.uncertainty || (r.dispatched && result !== "not_sent") ? "uncertain" : "not_sent";
+          }
+          if (state !== "not_sent") suppressed.set(requestId, r.snapshot.body);
+          completeIntent(r);
+          return {
+            ...r, state, invalidated: true, hidden: true, receipt: null, canonical: null, reconcile: "none",
+            origin: null, code: null, message: null, uncertainty: null, reason,
+            snapshot: Object.freeze({ organizationId, actorId, viewerId, contactType, contactId,
+              requestId, to: "", body: "", senderPreference: null, contactLabel: null }),
+          };
+        });
+        emit();
+      }
+      api.emitScope(scopeKey, "access_lost");
     },
 
     begin(input: BeginInput): { ok: true; record: PendingSmsRecord } | { ok: false; refusal: BeginRefusal } {
@@ -220,6 +265,9 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
       if (a.impersonating || input.viewerId !== input.actorId) return { ok: false, refusal: "view_as" };
       const scopeKey = smsScopeKey(input);
       if (records.some((r) => r.scopeKey === scopeKey && r.state === "sending")) return { ok: false, refusal: "in_flight" };
+      if (records.some((r) => r.scopeKey === scopeKey && r.invalidated && suppressed.get(r.snapshot.requestId) === input.body)) {
+        return { ok: false, refusal: "duplicate_unresolved" };
+      }
 
       const payload = intentPayload(input);
       const existingId = intents.peek(payload);
@@ -304,6 +352,7 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
         reconcile: "none",
         observed: false,
         hidden: false,
+        invalidated: false,
         origin: null,
       };
       records = [...records, record];
@@ -347,7 +396,17 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
     /** Apply one attempt's outcome. Returns the updated record, or null for a stale or cleared attempt. */
     settle(localId: string, attemptId: string, outcome: SmsSendOutcome): PendingSmsRecord | null {
       const r = find(localId);
-      if (!r || r.attemptId !== attemptId || r.state !== "sending") return null;
+      if (!r || r.attemptId !== attemptId) return null;
+      if (r.invalidated) {
+        // Revocation can land between POST and response. Preserve definitive acceptance in
+        // the redacted record, without exposing the receipt or reactivating the old scope.
+        if (r.dispatched && r.state === "uncertain" &&
+          (outcome.state === "accepted" || outcome.state === "accepted_review")) {
+          replace({ ...r, state: outcome.state });
+        }
+        return null;
+      }
+      if (r.state !== "sending") return null;
       let next: PendingSmsRecord;
       if (outcome.state === "accepted") {
         next = { ...r, state: "accepted", receipt: outcome.receipt, reconcile: "pending", reason: null, code: null, message: null };
@@ -371,22 +430,21 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
       return next;
     },
 
-    isAuthorityCurrent(r: PendingSmsRecord) {
-      return generation === r.authorityGen && !authority.impersonating && authority.realUserId === r.snapshot.actorId;
-    },
+    isAuthorityCurrent: current,
+    isScopeCurrent,
 
     nextReadSeq: () => ++readSeq,
 
     attachCanonical(localId: string, row: CanonicalSmsRow, seq: number) {
       const r = find(localId);
-      if (!r || r.state !== "accepted" || r.receipt?.messageId !== row.id) return;
+      if (!r || !current(r) || r.state !== "accepted" || r.receipt?.messageId !== row.id) return;
       if (r.canonical && r.canonical.readSeq > seq) return;
       replace({ ...r, canonical: { row, readSeq: seq }, reconcile: "done" });
     },
 
     markReconcile(localId: string, state: "unavailable" | "mismatch") {
       const r = find(localId);
-      if (r && r.state === "accepted" && !r.canonical) replace({ ...r, reconcile: state });
+      if (r && current(r) && r.state === "accepted" && !r.canonical) replace({ ...r, reconcile: state });
     },
 
     markObserved(localIds: readonly string[]) {
@@ -415,7 +473,7 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
      */
     tryRestore(localId: string): boolean {
       const r = find(localId);
-      if (!r || r.state !== "not_sent" || r.uncertainty || !r.origin || r.authorityGen !== generation) return false;
+      if (!r || !current(r) || r.state !== "not_sent" || r.uncertainty || !r.origin) return false;
       const sink = sinks.get(r.origin.sinkId);
       if (!sink || sink.scopeKey !== r.scopeKey) return false;
       const state = sink.getState();
@@ -428,7 +486,7 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
     /** The Edit action: proven non-sending only, into an empty SMS composer of the same identity. */
     editIntoComposer(localId: string, sinkId: string | null): boolean {
       const r = find(localId);
-      if (!r || !sinkId || r.state !== "not_sent" || r.uncertainty) return false;
+      if (!r || !current(r) || !sinkId || r.state !== "not_sent" || r.uncertainty) return false;
       const sink = sinks.get(sinkId);
       if (!sink || sink.scopeKey !== r.scopeKey) return false;
       const state = sink.getState();
@@ -458,11 +516,11 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
 
     /** Tests and identity resets only. */
     reset() {
-      clearAll();
       sinks.clear();
       scopeListeners.clear();
       authority = { realUserId: null, organizationId: null, impersonating: false };
       generation += 1;
+      clearAll();
     },
     get intentCount() {
       return intents.size;
@@ -473,5 +531,5 @@ export function createPendingSmsStore(options: PendingSmsStoreOptions = {}) {
 
 export type PendingSmsStore = ReturnType<typeof createPendingSmsStore>;
 
-/** The one store shared by both SMS surfaces in this application instance. */
+/** The one store shared by all three SMS surfaces in this application instance. */
 export const pendingSmsStore: PendingSmsStore = createPendingSmsStore();

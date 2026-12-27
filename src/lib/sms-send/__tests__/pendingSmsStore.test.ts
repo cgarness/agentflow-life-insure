@@ -12,6 +12,7 @@ import {
 import { noResponse, notStarted, type SmsSendOutcome } from "../smsSendResult";
 import { SmsIntent } from "@/lib/sms-intent";
 
+const SID = "SM0123456789abcdef0123456789abcdef";
 const ORG = "11111111-1111-4111-8111-111111111111";
 const ORG_2 = "22222222-2222-4222-8222-222222222222";
 const A = "00000000-0000-4000-8000-00000000000a";
@@ -37,7 +38,7 @@ function begin(over: Partial<BeginInput> = {}): PendingSmsRecord {
 }
 
 const accepted = (messageId = MSG): SmsSendOutcome => ({
-  state: "accepted", receipt: { messageId, providerMessageId: "SM1", status: "queued", replayed: false },
+  state: "accepted", receipt: { messageId, providerMessageId: SID, status: "queued", replayed: false },
 });
 const refused = (code = "PHONE"): SmsSendOutcome => ({ state: "not_sent", reason: "refused", code, message: "Refused." });
 const uncertain = (code = "PROVIDER_REJECTED"): SmsSendOutcome => ({ state: "uncertain", reason: "provider_rejected", code, message: "Provider did not confirm." });
@@ -387,7 +388,7 @@ describe("draft restore (D3)", () => {
 describe("saved-row reconciliation", () => {
   const row = (status: string) => ({
     id: MSG, direction: "outbound" as const, body: "Hello", from_number: "+15550002222", to_number: "+15125550123", status,
-    sent_at: null, created_at: null, contact_id: C1, lead_id: null, contact_type: "lead", created_by: A, organization_id: ORG, provider_message_id: "SM1",
+    sent_at: null, created_at: null, contact_id: C1, lead_id: null, contact_type: "lead", created_by: A, organization_id: ORG, provider_message_id: SID,
   });
 
   it("attaches only the receipt's row, and a newer read wins over an older one", () => {
@@ -412,5 +413,51 @@ describe("memory only", () => {
     store.handleAuthEvent("SIGNED_OUT", null);
     expect(local).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("permission invalidation", () => {
+  it("notifies the bound identity even for an empty store", () => {
+    const generations: number[] = [];
+    const first = store.generation;
+    store.subscribe(() => generations.push(store.generation));
+    store.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: true });
+    store.bindAuthority({ realUserId: A, organizationId: ORG, impersonating: false });
+    store.handleAuthEvent("SIGNED_OUT", null);
+    expect(generations).toEqual([first + 1, first + 2, first + 3]);
+  });
+
+  it("scrubs display and restore data for this typed scope only and discards late results", () => {
+    const a = begin();
+    const b = begin({ contactType: "client" });
+    store.markDispatched(a.localId, a.attemptId);
+    const s = sink(a.scopeKey, { channel: "sms", text: "", revision: 1 });
+    store.setOrigin(a.localId, "sink-1", 1);
+    store.invalidateScope(a.scopeKey);
+    expect(store.isAuthorityCurrent(a)).toBe(false);
+    expect(store.isAuthorityCurrent(b)).toBe(true);
+    expect(store.get(a.localId)).toMatchObject({
+      invalidated: true, hidden: true, state: "uncertain", origin: null, canonical: null, receipt: null,
+      snapshot: { requestId: a.snapshot.requestId, contactLabel: null, senderPreference: null, body: "", to: "" },
+    });
+    expect(store.settle(a.localId, a.attemptId, accepted())).toBeNull();
+    expect(store.tryRestore(a.localId)).toBe(false);
+    expect(store.editIntoComposer(a.localId, "sink-1")).toBe(false);
+    expect(s.restored).toEqual([]);
+    expect(store.begin(input({ senderPreference: null }))).toEqual({ ok: false, refusal: "duplicate_unresolved" });
+    expect(begin({ body: "A different message" }).snapshot.requestId).not.toBe(a.snapshot.requestId);
+    store.handleAuthEvent("SIGNED_OUT", null);
+    store.handleAuthEvent("SIGNED_IN", A);
+    expect(begin().snapshot.requestId).not.toBe(a.snapshot.requestId);
+  });
+
+  it("invalidates a previously accepted ID without downgrading the outcome", () => {
+    const r = begin();
+    settle(r, accepted());
+    store.invalidateScope(r.scopeKey);
+    expect(store.get(r.localId)).toMatchObject({ invalidated: true, state: "accepted", receipt: null, canonical: null });
+    expect(store.get(r.localId)?.snapshot.requestId).toBe(r.snapshot.requestId);
+    expect(JSON.stringify(store.get(r.localId))).not.toContain(SID);
+    expect(store.begin(input())).toEqual({ ok: false, refusal: "duplicate_unresolved" });
   });
 });

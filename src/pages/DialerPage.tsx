@@ -4505,8 +4505,7 @@ export default function DialerPage() {
             numbers={contactNumbers} from={contactFrom} blockReason={contactChannels.sms} onChannelChange={handleSmsTabChange}
             name={[currentLead?.first_name, currentLead?.last_name].filter(Boolean).join(" ")}
             text={messageText} onChange={setMessageText} onTemplates={handleOpenTemplates}
-            onRefresh={() => { if (masterLeadId) void fetchHistory(masterLeadId, { campaignLeadId: currentLead.id }); }}
-            savedIds={history.filter(item => item.type === "sms").map(item => item.id)} />}
+            onRefresh={() => { if (masterLeadId) void fetchHistory(masterLeadId, { campaignLeadId: currentLead.id }); }} />}
           onSmsTabChange={handleSmsTabChange}
           onOpenTemplates={handleOpenTemplates}
           onSendMessage={handleSendMessage}

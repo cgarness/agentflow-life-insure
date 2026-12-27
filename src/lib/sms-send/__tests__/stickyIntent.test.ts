@@ -81,3 +81,15 @@ describe("first selected SMS sender", () => {
     expect(store.begin(first)).toEqual({ ok: false, refusal: "duplicate_unresolved" });
   });
 });
+
+describe("typed wire links", () => {
+  it.each(["client", "recruit"] as const)("does not mirror a %s ID into the legacy lead field", (contactType) => {
+    const store = createPendingSmsStore();
+    store.bindAuthority({ realUserId: actor, organizationId: org, impersonating: false });
+    const result = store.begin({ ...base, contactType });
+    if (!("record" in result)) throw Error(result.refusal);
+    const wire = manualSmsRequestBody(result.record.snapshot);
+    expect(wire).toMatchObject({ contact_id: contact, contact_type: contactType, request_id: result.record.snapshot.requestId });
+    expect(wire).not.toHaveProperty("lead_id");
+  });
+});

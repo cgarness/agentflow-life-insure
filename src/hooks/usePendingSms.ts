@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { manualSmsSender } from "@/lib/sms-send/manualSmsSender";
 import {
   pendingSmsStore,
   type PendingSmsRecord,
@@ -16,7 +17,7 @@ export function usePendingSmsRecords(scopeKey: string | null): readonly PendingS
   const all = useSyncExternalStore(pendingSmsStore.subscribe, pendingSmsStore.getSnapshot, pendingSmsStore.getSnapshot);
   const previous = useRef<readonly PendingSmsRecord[]>(NONE);
   return useMemo(() => {
-    const next = scopeKey ? all.filter((r) => r.scopeKey === scopeKey) : NONE;
+    const next = scopeKey ? all.filter((r) => r.scopeKey === scopeKey && pendingSmsStore.isAuthorityCurrent(r)) : NONE;
     const prev = previous.current;
     if (next.length === prev.length && next.every((r, i) => r === prev[i])) return prev;
     previous.current = next.length ? next : NONE;
@@ -53,6 +54,8 @@ export interface ComposerDraft {
   sinkId: string | null;
   /** Marks the composer cleared by a send and returns the draft revision after clearing. */
   clearForSend: () => number;
+  /** Recheck current visibility before placing a proven refusal in this draft. */
+  edit: (localId: string) => Promise<boolean>;
 }
 
 let sinkSeq = 0;
@@ -101,5 +104,6 @@ export function useComposerDraftSink(
     return live.current.revision;
   }, []);
 
-  return { sinkId, clearForSend };
+  const edit = useCallback((localId: string) => manualSmsSender.editIntoComposer(localId, sinkId), [sinkId]);
+  return { sinkId, clearForSend, edit };
 }

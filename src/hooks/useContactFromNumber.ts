@@ -52,7 +52,8 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
     ? { groupId, localPresenceEnabled } : undefined, [groupId, localPresenceEnabled]);
   const campaignChecking = campaign === null;
   const routing = useContext(ContactCallerRoutingContext);
-  const scope = JSON.stringify([profile?.organization_id, user?.id, profile?.id,
+  const smsAccess = model.smsAccess === true && model.data?.sms_access === true && !model.isError && !model.isPending && !isImpersonating && !model.readOnly;
+  const scope = JSON.stringify([model.visit, smsAccess, profile?.organization_id, user?.id, profile?.id,
     model.contactId, model.type, toE164Plus(phone ?? ""), !!isImpersonating, visitKey, activeCampaign, campaignChecking]);
   const visitRef = useRef({ scope, sequence: 0 });
   if (visitRef.current.scope !== scope) visitRef.current = { scope, sequence: visitRef.current.sequence + 1 };
@@ -67,7 +68,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
   const [busyVisit, setBusyVisit] = useState<string | null>(null);
   const submitting = useRef<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const preview = saved?.visit === visit && saved.data.generation > (model.data?.generation ?? -1) ? saved.data : model.data;
+  const preview = smsAccess && saved?.visit === visit && saved.data.generation > (model.data?.generation ?? -1) ? saved.data : model.data;
   const unassigned = hasUnassignedContactNumbers(preview);
   const enabled = unassigned || stickyFromEnabled(preview);
   const readOnly = !!isImpersonating || model.readOnly;
@@ -104,7 +105,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
   // history-review block. Ordinary dialer voice and SMS each retain their own path.
   const ordinary = !!activeCampaign && !!preview && !unassigned && !temporary;
   const ordinaryCall = ordinary && (preview.voice_mode === "off" || preview.voice_mode === "shadow");
-  const ordinaryText = ordinary && (preview.sms_mode === "off" || preview.sms_mode === "shadow");
+  const ordinaryText = smsAccess && ordinary && (preview.sms_mode === "off" || preview.sms_mode === "shadow");
   const manualFirstUse = unassigned && temporary;
   const role = manualFirstUse && sender?.id && sender.number
     ? routing?.getContactCallerRole(sender.id, sender.number, activeCampaign) : null;
@@ -112,7 +113,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
     ? { ...requested, sender: latestSender(requested.sender) } : null;
   const pendingAgency = !!pending?.sender.id && !!pending.sender.number &&
     routing?.getContactCallerRole(pending.sender.id, pending.sender.number, activeCampaign) === "agency";
-  const canAssignPending = canAssign && !readOnly && pendingAgency;
+  const canAssignPending = smsAccess && canAssign && !readOnly && pendingAgency;
   const assignableId = canAssignPending ? pending.sender.id : null;
   const busy = busyVisit === visit;
   const identity = JSON.stringify([visit, revision, callSender?.id, callSender?.number, !!temporary, role]);
@@ -138,11 +139,12 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
   }
   if (ordinaryCall) readiness.call = "ready";
   if (ordinaryText) readiness.sms = model.canText ? "ready" : "unavailable";
-  const nextText = activeCampaign ? model.override : null;
+  const nextText = smsAccess && activeCampaign ? model.override : null;
   if (nextText) {
     const fresh = [...rows, preview?.reply].find(row => row?.id === nextText.id && row?.number === nextText.number);
     readiness.sms = fresh?.id && fresh.number ? fresh.readiness : "unavailable";
   }
+  if (!smsAccess) readiness.sms = "unavailable";
   current.current = { visit, identity, revision, assignableId, pending: !!pending,
     blocked: (ordinaryCall ? actionBlocked : disabled) || (enabled && readiness.call !== "ready") };
 
@@ -183,6 +185,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
     const owner = visit;
     const stillHere = () => mounted.current && current.current.visit === owner;
     if (current.current.revision !== pending.revision) return;
+    if (assign && (!smsAccess || !model.isSmsCurrent())) return;
     if (assign && current.current.assignableId !== pending.sender.id) {
       setFailure({ visit, message: canAssign ? "This number can only be used for this visit." : "You do not have permission to change this assignment." });
       return;
@@ -196,6 +199,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
         const updated = await changeContactNumber(model.contactId, model.type, "both", input.data.number,
           pending.generation, "Agent confirmed reassignment from the contact FROM selector.");
         if (!stillHere()) return;
+        if (updated.sms_access !== true) { model.revokeSms(); return; }
         if (updated.voice.id !== input.data.number || updated.sms.id !== input.data.number ||
             updated.voice.state !== "established" || updated.sms.state !== "established") {
           throw new Error("The assignment could not be verified. Refresh the contact before continuing.");
@@ -205,7 +209,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
         if (activeCampaign) {
           const refreshed = await model.refetch();
           if (!stillHere()) return;
-          if (refreshed.isError || refreshed.data?.voice.id !== input.data.number ||
+          if (refreshed.isError || refreshed.data?.sms_access !== true || refreshed.data?.voice.id !== input.data.number ||
               refreshed.data?.sms.id !== input.data.number || refreshed.data.generation < updated.generation) {
             throw new Error("Refresh the contact to verify the saved number.");
           }
@@ -229,7 +233,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
   };
   const ready = !disabled && !pending;
   const canCall = !pending && (ordinaryCall ? !actionBlocked : !disabled && (!enabled || readiness.call === "ready"));
-  const canText = !pending && (ordinaryText && !nextText ? !actionBlocked && model.canText :
+  const canText = smsAccess && !pending && (ordinaryText && !nextText ? !actionBlocked && model.canText :
     !disabled && (enabled || nextText ? readiness.sms === "ready" : model.canText));
   const overrides = useRef({ visit, identity, options, ready });
   overrides.current = { visit, identity, options, ready };
@@ -259,7 +263,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
   const firstUse = manualFirstUse && role === "agency" && preview?.sms_mode === "enforced" && sender?.id
     ? { senderId: sender.id, generation: preview.generation } : null;
   const oneTextOverride = temporary && (!manualFirstUse || (preview?.sms_mode === "enforced" && role === "personal"));
-  return { enabled, preview, sender, unassigned, automatic, automaticLabel: activeCampaign?.localPresenceEnabled === false ? "Campaign rotation" : "AI Local Presence",
+  return { enabled, preview, smsAccess, sender, unassigned, automatic, automaticLabel: activeCampaign?.localPresenceEnabled === false ? "Campaign rotation" : "AI Local Presence",
     campaignFallback: campaign !== undefined && (campaignChecking || !enabled || model.isError || model.isPending),
     fallbackLabel: model.isError ? "Numbers unavailable" : disabled ? "Checking numbers…" : "Existing caller selection",
     ordinaryCall, ordinaryText, voiceOnlyAutomatic, voiceOnlyDefault,
@@ -269,7 +273,7 @@ export function useContactFromNumber({ model, phone, canAssign, legacyNumber, ca
     error: failure?.visit === visit ? failure.message : campaign !== undefined && model.isError
       ? "Contact numbers could not be verified." : loaded?.visit === visit ? loaded.error : undefined,
     retry: () => { setRetry(value => value + 1); void model.refetch(); },
-    smsSelection: nextText ? { senderPreference: nextText.number, expectedSenderId: nextText.id, overrideSenderId: nextText.id } :
+    smsSelection: !smsAccess ? { senderPreference: null, expectedSenderId: null, overrideSenderId: null } : nextText ? { senderPreference: nextText.number, expectedSenderId: nextText.id, overrideSenderId: nextText.id } :
       enabled && !ordinaryText ? { senderPreference: (smsSender ?? sender)?.number ?? null, expectedSenderId: (smsSender ?? sender)?.id ?? null,
       overrideSenderId: oneTextOverride ? sender?.id ?? null : null, ...(firstUse ? { firstUse } : {}) } : {
       senderPreference: model.sender?.number ?? (legacyNumber ? toE164Plus(legacyNumber) : null),

@@ -7,14 +7,23 @@ on:
       - 'src/components/messaging/**'
       - 'src/components/conversations/**'
       - 'src/components/contacts/**'
+      - 'src/components/dialer/DialerSmsComposer.tsx'
+      - 'src/components/dialer/__tests__/dialerSmsComposer.test.tsx'
       - 'src/components/settings/**'
       - 'src/App.tsx'
       - 'src/hooks/useSmsConsentStatus.ts'
       - 'src/hooks/useScopedDraft.ts'
       - 'src/hooks/usePendingSms.ts'
+      - 'src/hooks/useContactNumberAffinity.ts'
+      - 'src/hooks/useContactFromNumber.ts'
+      - 'src/hooks/__tests__/useContactNumberAffinity.test.tsx'
+      - 'src/hooks/__tests__/useContactFromNumber.test.tsx'
+      - 'src/lib/number-affinity.ts'
+      - 'src/lib/contact-from-number.ts'
       - 'src/lib/sms-*'
       - 'src/lib/sms-send/**'
       - 'src/pages/Conversations.tsx'
+      - 'src/pages/DialerPage.tsx'
       - 'src/pages/__tests__/conversations*'
       - 'scripts/test-sms-consent.mjs'
       - 'scripts/*deno-ci*'
@@ -60,7 +69,22 @@ jobs:
       - run: node scripts/verify-deno-ci-dependency.mjs
       - run: npm install --prefix "$RUNNER_TEMP/sms-tools" --no-package-lock deno@2.5.2 @electric-sql/pglite@0.3.14 playwright@1.56.1
       - name: Manual SMS composer and request contracts
-        run: npx vitest run src/components/messaging/smsConsent.test.tsx src/pages/__tests__/conversationsSendContract.test.tsx src/pages/__tests__/conversationsViewAs.test.tsx src/components/conversations/__tests__/conversationThreadIsolation.test.tsx src/components/contacts/__tests__/fullScreenContactViewConversation.test.tsx src/lib/sms-send/__tests__ src/components/messaging/__tests__/pendingSmsStatus.test.tsx src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx src/components/messaging/__tests__/pendingSmsBridgeMount.test.ts
+        run: >-
+          npx vitest run
+          src/lib/sms-send/__tests__
+          src/hooks/__tests__/useContactNumberAffinity.test.tsx
+          src/hooks/__tests__/useContactFromNumber.test.tsx
+          src/components/messaging/smsConsent.test.tsx
+          src/components/messaging/__tests__/pendingSmsStatus.test.tsx
+          src/components/messaging/__tests__/pendingSmsBridgeMount.test.ts
+          src/pages/__tests__/conversationsSendContract.test.tsx
+          src/pages/__tests__/conversationsViewAs.test.tsx
+          src/components/conversations/__tests__/conversationThreadIsolation.test.tsx
+          src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx
+          src/components/contacts/__tests__/fullScreenContactViewConversation.test.tsx
+          src/components/contacts/__tests__/fullScreenContactViewFromNumber.test.tsx
+          src/components/contacts/__tests__/dialerNumberManagement.test.tsx
+          src/components/dialer/__tests__/dialerSmsComposer.test.tsx
       - name: Real native PostgreSQL integration and concurrent dispatch
         env:
           SMS_NATIVE_PG: postgres://postgres:synthetic-test-password@127.0.0.1:55440/postgres
@@ -93,9 +117,7 @@ jobs:
           SMS_BUILD_LABEL: candidate
           SMS_EXPECT_PENDING: '1'
           SMS_SENDS: '5'
-          # Pre-existing desktop-only layouts (identical on main): reported as BLOCKED with a warning,
-          # a screenshot and geometry. Any other block or failure fails this step.
-          SMS_EXPECT_BLOCKED: 'conversations@390x844,contact@390x844'
+          SMS_VIEWPORTS: '1440x900,390x844,375x812'
         run: |
           node node_modules/vite/bin/vite.js build --config scripts/tests/sms-responsiveness/vite.config.mts
           python3 -m http.server 4189 --bind 127.0.0.1 --directory /tmp/cg-sms-responsiveness-dist &

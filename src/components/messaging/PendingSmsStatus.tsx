@@ -11,8 +11,8 @@ function pendingSmsLabel(view: PendingSmsView): string | null {
       return "Not confirmed";
     case "accepted_review":
       return "Accepted · history not saved";
-    default:
-      return view.reconcile === "unavailable" || view.reconcile === "mismatch" ? "Accepted · history pending" : null;
+    case "accepted":
+      return view.reconcile === "done" ? "Accepted" : "Accepted · history pending";
   }
 }
 
@@ -33,7 +33,7 @@ interface PendingSmsStatusProps {
 export function PendingSmsStatus({ view, canEdit = false, onEdit, onDismiss, className }: PendingSmsStatusProps) {
   const label = pendingSmsLabel(view);
   const reason = view.state === "not_sent" || view.state === "uncertain" ? view.message : null;
-  const dismissable = !!label && view.state !== "sending" && !!onDismiss;
+  const dismissable = !!label && view.state !== "sending" && view.reconcile !== "pending" && !!onDismiss;
   return (
     <div
       role="status"

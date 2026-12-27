@@ -1,7 +1,8 @@
 // Drives the synthetic SMS fixture with Playwright and reports send-feedback timings.
 //
 // Rules (2026-10-15 correction):
-// - Only a real, actionable click on Send is used: never Enter, a forced click or DOM insertion.
+// - Only a real, actionable click on Send is timed: never Enter, a forced click or DOM insertion.
+//   The separate short-height check uses a touch tap and is excluded from the timing sample.
 // - A latency counts as user-visible only when the text is VISIBLE (see main.tsx): non-zero size,
 //   CSS-visible, at least half inside the viewport and every clipping ancestor, and not covered.
 //   RENDERED-only times are reported separately and are never a user-visible pass.
@@ -10,25 +11,24 @@
 //
 // Env: SMS_PLAYWRIGHT_MODULE (playwright index.mjs), SMS_FIXTURE_URL, SMS_BUILD_LABEL (base|candidate),
 // SMS_SENDS (default 50), SMS_CPU_THROTTLE (default 1), SMS_EXPECT_PENDING (1 = candidate assertions),
-// SMS_SURFACES (conversations,contact), SMS_VIEWPORTS (1440x900,390x844), SMS_RESPONSIVENESS_OUT,
-// SMS_DEFERRED_HISTORY_MS (default 4000; blank = default; 0 = off, reported as a warning), SMS_DEFERRED_SENDS (default 3),
-// SMS_EXPECT_BLOCKED (default "conversations@390x844,contact@390x844": both surfaces' desktop-only
-// layouts, the same on base — Conversations covers Send with its 300 px contact pane; the contact
-// record leaves its message column, and all but a 29 px sliver of Send, off-screen inside
-// overflow-hidden ancestors, so a sent text never becomes visible).
+// SMS_SURFACES (conversations,contact), SMS_VIEWPORTS (1440x900,390x844,375x812), SMS_RESPONSIVENESS_OUT,
+// SMS_DEFERRED_HISTORY_MS (default 4000; blank = default; 0 = off, reported as a warning), SMS_DEFERRED_SENDS (default 3).
+import assert from "node:assert/strict";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const { chromium } = await import(pathToFileURL(process.env.SMS_PLAYWRIGHT_MODULE).href);
 const url = process.env.SMS_FIXTURE_URL || "http://127.0.0.1:4189";
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url)) throw new Error("Loopback fixture required");
 const out = process.env.SMS_RESPONSIVENESS_OUT || "/tmp/sms-responsiveness-evidence";
 const label = process.env.SMS_BUILD_LABEL || "candidate";
 const sends = Number(process.env.SMS_SENDS || 50);
+if (!Number.isSafeInteger(sends) || sends < 1) throw new Error("SMS_SENDS must be a positive integer");
 const throttle = Number(process.env.SMS_CPU_THROTTLE || 1);
 const expectPending = process.env.SMS_EXPECT_PENDING !== "0";
 const surfaces = (process.env.SMS_SURFACES || "conversations,contact").split(",");
-const viewports = (process.env.SMS_VIEWPORTS || "1440x900,390x844").split(",").map((v) => v.split("x").map(Number));
-const expectBlocked = new Set((process.env.SMS_EXPECT_BLOCKED ?? "conversations@390x844,contact@390x844").split(",").filter(Boolean));
+const viewports = (process.env.SMS_VIEWPORTS || "1440x900,390x844,375x812").split(",").map((v) => v.split("x").map(Number));
+const cases = viewports.flatMap(([width, height]) => ["light", "dark"].map((theme) => ({ width, height, theme })));
 // The scroll containers holding each surface's messages (unchanged between base and candidate).
 const REGION = { conversations: ".flex-1.overflow-y-auto.p-6", contact: ".flex-col-reverse.overflow-y-auto" };
 const INPUT = 'textarea[placeholder="Type SMS message…"]';
@@ -60,8 +60,16 @@ function summary(values) {
   return { n: v.length, p50: +rank(50).toFixed(1), p95: +rank(95).toFixed(1), max: +v[v.length - 1].toFixed(1) };
 }
 
-async function openSurface(page, surface) {
-  await page.goto(`${url}/?surface=${surface}`, { waitUntil: "networkidle" });
+async function fixturePage(browser, viewport) {
+  const mobile = viewport.width < 768;
+  const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile, serviceWorkers: "block" });
+  await page.route("**/*", (route) => route.request().url().startsWith(url + "/") ? route.continue() : route.abort());
+  return page;
+}
+
+async function openSurface(page, surface, theme) {
+  await page.goto(`${url}/?surface=${surface}&theme=${theme}`, { waitUntil: "networkidle" });
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), theme === "dark");
   if (surface === "conversations") await page.getByText("Jordan Rivera").first().click();
   await page.waitForFunction((sel) => (document.querySelector(sel)?.textContent ?? "").includes("Synthetic text"), REGION[surface]);
   if (surface === "contact") {
@@ -73,6 +81,59 @@ async function openSurface(page, surface) {
     }
   }
   await page.waitForTimeout(1_500); // let the initial scroll-to-newest finish on both builds
+}
+
+async function checkMobileNavigation(page, surface) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const input = page.locator(INPUT);
+  await button("Details").press("Space", { timeout: 3000 });
+  assert.equal(await input.isVisible(), false, "Details should hide the composer");
+  if (surface === "conversations") {
+    await button("View Contact").click({ trial: true, timeout: 3000 });
+    await button("Back to conversations").click({ timeout: 3000 });
+    await page.getByRole("button", { name: /Jordan Rivera/ }).press("Enter", { timeout: 3000 });
+  } else {
+    await button("Follow-ups").press("Space", { timeout: 3000 });
+    await button("Activity").click({ trial: true, timeout: 3000 });
+    await button("Messages").press("Space", { timeout: 3000 });
+    for (const name of ["Call", "Schedule"]) await button(name).click({ trial: true, timeout: 3000 });
+  }
+  assert.equal(await input.inputValue(), "preflight", "Switching panes must preserve this contact's draft");
+  await input.focus();
+  for (let i = 0; i < 8 && !(await page.locator(SEND).evaluate((el) => document.activeElement === el)); i++) {
+    await page.keyboard.press("Tab");
+  }
+  assert.equal(await page.locator(SEND).evaluate((el) => document.activeElement === el), true, "Tab must reach Send");
+  assert.equal(await page.evaluate(() => window.__smsFixtureTransport.requestCount()), 0, "Navigation must not dispatch");
+}
+
+/** Chromium emulates the shorter viewport, not the operating system's software keyboard. */
+async function checkShortViewport(page, surface, screenshot) {
+  const input = page.locator(INPUT);
+  const text = `Touch ${surface}`;
+  await input.tap();
+  await input.fill(text);
+  await page.setViewportSize({ width: 375, height: 505 });
+  // innerHeight changes before the animated contact sheet has finished resizing.
+  // Wait for the layout itself, without a trial tap that could scroll the button into view.
+  await page.waitForFunction((selector) => {
+    const rect = document.querySelector(selector)?.getBoundingClientRect();
+    return window.innerHeight === 505 && rect && rect.top >= 0 && rect.bottom <= window.innerHeight;
+  }, SEND, { timeout: 3000 });
+  assert.equal(await input.inputValue(), text, "Resizing must preserve the draft");
+  const { sendButton: send, atSendCenter } = await geometry(page, surface);
+  assert.ok(send && send.y >= 0 && send.y + send.height <= 505 && atSendCenter === "the Send button",
+    "The keyboard-sized viewport must leave Send visible and reachable");
+  const before = await page.evaluate(() => window.__smsFixtureTransport.requestCount());
+  await page.evaluate(([t, r]) => window.__smsProbe.arm(t, r), [text, REGION[surface]]);
+  await page.locator(SEND).tap({ timeout: 3000 });
+  await page.waitForFunction(() => window.__smsProbe.marks.savedVisiblePaint !== undefined, null, { timeout: 8000 });
+  const { outgoingVisiblePaint, receipt } = await page.evaluate(() => window.__smsProbe.marks);
+  assert.ok(outgoingVisiblePaint < receipt, "The sent text must be visible before the receipt while the viewport is short");
+  assert.equal(await page.evaluate(() => window.__smsFixtureTransport.requestCount()), before + 1);
+  assert.equal(await page.locator(REGION[surface]).getByText(text, { exact: true }).count(), 1);
+  assert.equal(await input.inputValue(), "");
+  await page.screenshot({ path: `${screenshot}-short.png` });
 }
 
 /** Layout facts behind a BLOCKED verdict: region and Send geometry, and what covers Send. */
@@ -102,14 +163,15 @@ const runs = [];
 const browser = await chromium.launch({ headless: true });
 try {
   for (const surface of surfaces) {
-    for (const [width, height] of viewports) {
-      const key = `${surface}@${width}x${height}`;
-      const page = await browser.newPage({ viewport: { width, height } });
+    for (const { width, height, theme } of cases) {
+      const key = `${surface}@${width}x${height}-${theme}`;
+      const screenshot = `${out}/${label}-${surface}-${width}-${theme}`;
+      const page = await fixturePage(browser, { width, height });
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      const run = { surface, viewport: `${width}x${height}`, key, trigger: "click", status: "measured", sends: 0, raw: [] };
+      const run = { surface, viewport: `${width}x${height}`, theme, key, trigger: "click", status: "measured", sends: 0, raw: [] };
       try {
-        await openSurface(page, surface);
+        await openSurface(page, surface, theme);
         if (throttle > 1) {
           const cdp = await page.context().newCDPSession(page);
           await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
@@ -119,6 +181,15 @@ try {
         // actionability checks (visible, stable, enabled, receives events) without clicking.
         try {
           await page.fill(INPUT, "preflight", { timeout: 3_000 });
+          if (width < 768) {
+            await checkMobileNavigation(page, surface);
+            run.mobileNavigation = "passed";
+          }
+          const { sendButton: send, atSendCenter } = await geometry(page, surface);
+          assert.ok(send && send.x >= 0 && send.y >= 0 && send.x + send.width <= width && send.y + send.height <= height,
+            "The whole Send button must fit in the viewport");
+          assert.equal(atSendCenter, "the Send button", "Send is covered");
+          if (width < 768) assert.ok(send.width >= 44 && send.height >= 44, "Send must be a phone-sized target");
           await page.locator(SEND).click({ trial: true, timeout: 3_000 });
           await page.fill(INPUT, "", { timeout: 3_000 });
         } catch (error) {
@@ -126,7 +197,7 @@ try {
           run.status = "blocked";
           run.reason = `The composer or Send is not usable: ${(lines.find((l) => l.includes("intercepts pointer events")) ?? lines[0]).replace(/\x1b\[[0-9;]*m/g, "").trim()}`;
           run.geometry = await geometry(page, surface);
-          await page.screenshot({ path: `${out}/${label}-${surface}-${width}-blocked.png` });
+          await page.screenshot({ path: `${screenshot}-blocked.png` });
         }
         for (let i = 0; run.status === "measured" && i < sends; i += 1) {
           const text = `Probe ${label} ${surface} ${width} #${i} ${Math.random().toString(36).slice(2, 8)}`;
@@ -142,7 +213,7 @@ try {
               const m = window.__smsProbe.marks;
               return m.firstChangeVisiblePaint !== undefined || m.outgoingRenderedPaint !== undefined;
             }, null, { timeout: 10_000 });
-            await page.screenshot({ path: `${out}/${label}-${surface}-${width}-in-flight.png` });
+            await page.screenshot({ path: `${screenshot}-in-flight.png` });
             run.afterFirstClick = await geometry(page, surface);
           }
           await page.waitForFunction(() => window.__smsProbe.marks.savedRenderedPaint !== undefined, null, { timeout: 30_000 });
@@ -162,10 +233,11 @@ try {
             run.reason = "The sent text rendered but never became visible to a person (size, clipping, viewport or covering element).";
             run.visibility = { firstRender: sample.firstRenderVisibility, last: sample.lastVisibility };
             run.geometry = await geometry(page, surface);
-            await page.screenshot({ path: `${out}/${label}-${surface}-${width}-blocked.png` });
+            await page.screenshot({ path: `${screenshot}-blocked.png` });
             break;
           }
           const problems = [];
+          if (await page.evaluate(() => window.__smsFixtureTransport.requestCount()) !== i + 1) problems.push("expected one request per click");
           if (sample.shownTimes !== 1) problems.push(`the sent text showed ${sample.shownTimes} times`);
           if (sample.composer !== "") problems.push("the composer did not clear");
           if (expectPending && !(m.outgoingVisiblePaint < m.receipt)) problems.push("the outgoing text was not visible before the receipt");
@@ -189,9 +261,14 @@ try {
           await page.waitForFunction((s) => !document.querySelector(`${s} .animate-spin`), SEND);
           await page.waitForTimeout(100);
         }
-        if (run.status === "measured" && throttle === 1) await page.screenshot({ path: `${out}/${label}-${surface}-${width}-after.png` });
+        if (run.status === "measured" && throttle === 1) await page.screenshot({ path: `${screenshot}-after.png` });
         run.geometryBeforeSends = before;
         run.overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+        assert.equal(run.overflow, false, "Horizontal page overflow");
+        if (run.status === "measured" && width === 375 && height === 812) {
+          await checkShortViewport(page, surface, screenshot);
+          run.shortViewport = "375x505 touch passed";
+        }
       } catch (error) {
         run.status = "failed";
         run.reason = String(error.message).split("\n")[0];
@@ -209,7 +286,6 @@ try {
             : summary(run.raw.map((r) => r[k]));
         }
       }
-      run.expectedBlocked = expectBlocked.has(key);
       runs.push(run);
       const m = run.metrics?.clickToOutgoingVisible;
       console.log(`${label} x${throttle} ${key}: ${run.status.toUpperCase()}${run.reason ? ` — ${run.reason}` : ""}${m ? ` — click → outgoing VISIBLE p50 ${m.p50} p95 ${m.p95} max ${m.max} ms over ${run.sends} sends` : ""}`);
@@ -222,7 +298,7 @@ try {
   // that history arrives; base cannot, and its time to visible is reported as measured.
   for (const surface of deferredMs > 0 ? surfaces : []) {
     const key = `${surface}@1440x900+history${deferredMs}ms`;
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await fixturePage(browser, { width: 1440, height: 900 });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     const run = { surface, viewport: "1440x900", key, trigger: "click", status: "measured", sends: 0, raw: [], deferredHistoryMs: deferredMs };
@@ -322,7 +398,6 @@ try {
       run.visibleBeforeReceipt = run.raw.filter((r) => r.visibleBeforeReceipt).length;
       run.savedBeforeHistory = run.raw.filter((r) => r.savedBeforeHistory).length;
     }
-    run.expectedBlocked = expectBlocked.has(key);
     runs.push(run);
     const dm = run.metrics?.clickToOutgoingVisible;
     console.log(`${label} x${throttle} ${key}: ${run.status.toUpperCase()}${run.reason ? ` — ${run.reason}` : ""}${dm ? ` — click → outgoing VISIBLE p50 ${dm.p50} p95 ${dm.p95} max ${dm.max} ms over ${run.sends} sends; visible before history in ${run.visibleBeforeHistory}, before the receipt in ${run.visibleBeforeReceipt}; saved row before history in ${run.savedBeforeHistory}` : ""}`);
@@ -339,21 +414,15 @@ const conditions = {
 };
 await writeFile(`${out}/${label}-x${throttle}.json`, JSON.stringify({ label, throttle, conditions, runs }, null, 2));
 
-// Report every outcome; nothing is skipped silently. Expected blocks warn; anything else fails.
-const unexpectedBlocked = runs.filter((r) => r.status === "blocked" && !r.expectedBlocked);
-const failed = runs.filter((r) => r.status === "failed");
-const nowMeasurable = runs.filter((r) => r.status === "measured" && r.expectedBlocked);
+// No blocked surface or missing measurement is a pass.
+const failed = runs.filter((r) => r.status !== "measured");
 const lines = [`### SMS responsiveness fixture — ${label}, CPU x${throttle}`, "", "| Surface | Status | Click → outgoing visible p50 / p95 / max (ms) | Reason |", "|---|---|---|---|"];
 for (const r of runs) {
   const m = r.metrics?.clickToOutgoingVisible;
-  lines.push(`| ${r.key} | ${r.status}${r.expectedBlocked && r.status === "blocked" ? " (expected: pre-existing layout)" : ""} | ${m ? `${m.p50} / ${m.p95} / ${m.max} (n=${r.sends})` : "—"} | ${(r.reason ?? "").replace(/\|/g, "/")} |`);
+  lines.push(`| ${r.key} | ${r.status} | ${m ? `${m.p50} / ${m.p95} / ${m.max} (n=${r.sends})` : "—"} | ${(r.reason ?? "").replace(/\|/g, "/")} |`);
 }
 if (deferredMs === 0) lines.push("| deferred-history case | **OFF** (SMS_DEFERRED_HISTORY_MS=0) | — | not run |");
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n\n`);
 if (deferredMs === 0) console.log(`::warning title=SMS fixture deferred-history case OFF::${label}: SMS_DEFERRED_HISTORY_MS=0, so sending while history is pending was not checked.`);
-for (const r of runs.filter((x) => x.status === "blocked" && x.expectedBlocked)) {
-  console.log(`::warning title=SMS fixture blocked (expected)::${r.key} ${label}: ${r.reason}`);
-}
-for (const r of nowMeasurable) console.log(`::warning title=SMS fixture now measurable::${r.key} was expected to be blocked; update SMS_EXPECT_BLOCKED and the record.`);
-for (const r of [...unexpectedBlocked, ...failed]) console.log(`::error title=SMS fixture ${r.status}::${r.key} ${label}: ${r.reason}`);
-if (unexpectedBlocked.length || failed.length) process.exitCode = 1;
+for (const r of failed) console.log(`::error title=SMS fixture ${r.status}::${r.key} ${label}: ${r.reason}`);
+if (failed.length) process.exitCode = 1;

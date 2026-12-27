@@ -172,7 +172,7 @@ const ConversationsSidebar: React.FC<ConversationsSidebarProps> = ({
   const displayError = scopeError ?? error;
 
   return (
-    <div className="w-[320px] border-r border-border flex flex-col bg-card/50">
+    <div className="w-full border-r border-border flex flex-col bg-card/50 max-md:min-h-0 max-md:flex-1 md:w-[320px]">
       <div className="p-4 border-b border-border">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />

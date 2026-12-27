@@ -3,6 +3,7 @@ import { ContactNumberControl } from "./ContactNumberControl";
 import { useContactFromNumber } from "@/hooks/useContactFromNumber";
 import { ContactFromNumberControl, type FromNumberLabel } from "./ContactFromNumberControl";
 import { useScopedDraft } from "@/hooks/useScopedDraft";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useComposerDraftSink, useMarkObserved, usePendingSmsRecords, useSmsScopeEvents } from "@/hooks/usePendingSms";
 import { manualSmsSender } from "@/lib/sms-send/manualSmsSender";
 import { pendingSmsStore, smsScopeKey, type SmsIdentityScope } from "@/lib/sms-send/pendingSmsStore";
@@ -201,6 +202,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
   const { addAppointment } = useCalendar();
   const { profile, user, isImpersonating } = useAuth();
   const phonePan = usePolicyIssuanceAvailable(profile?.organization_id);
+  const isMobile = useIsMobile();
   const { viewer } = useEffectiveViewer();
   const { formatDate, formatDateTime, branding } = useBranding();
   // Contacts Build 5: gate edit/delete by the Contacts catalog. Conversion stays ungated.
@@ -277,7 +279,9 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
   // Agency disposition colors (normalized name → hex) for call badges; org-scoped, refreshed per load.
   const [dispositionColors, setDispositionColors] = useState<Record<string, string>>({});
   const [composeTab, setComposeTab] = useState<"SMS" | "Email">("SMS");
-  const [composeText, setComposeText] = useScopedDraft(fieldScope);
+  const [draftText, setComposeText] = useScopedDraft(fieldScope);
+  const [mobilePane, setMobilePane] = useState<{ scope: string; pane: "Details" | "Messages" | "Follow-ups" }>();
+  const activePane = mobilePane?.scope === fieldScope ? mobilePane.pane : "Messages";
 
   const [emailSubject, setEmailSubject] = useScopedDraft(fieldScope);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
@@ -298,15 +302,23 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
   const contactNumbers = useContactNumberAffinity(contact?.id, type, undefined, contact?.phone);
   const contactFrom = useContactFromNumber({ model: contactNumbers, phone: contact?.phone,
     canAssign: canEditContact, legacyNumber: fromNumber });
-  const smsKey = smsScope ? smsScopeKey(smsScope) : null;
+  const smsHidden = !!isImpersonating || !contactNumbers.smsAccess;
+  const hideDraft = composeTab === "SMS" && smsHidden;
+  const composeText = hideDraft ? "" : draftText;
+  useLayoutEffect(() => {
+    if (hideDraft && draftText) setComposeText("");
+    if (hideDraft) setShowTemplatesModal(false);
+  }, [hideDraft, draftText, setComposeText]);
+  const smsKey = contactNumbers.smsAccess && smsScope ? smsScopeKey(smsScope) : null;
   const smsRecords = usePendingSmsRecords(smsKey);
   const smsInFlight = smsRecords.some((r) => r.state === "sending");
   const smsDraft = useComposerDraftSink(smsKey, composeTab === "SMS" ? "sms" : "email", composeText, setComposeText);
-  const timeline = useMemo(() => mergeTimelineItems(convoItems, smsRecords), [convoItems, smsRecords]);
+  const timeline = useMemo(() => mergeTimelineItems(smsHidden ? convoItems.filter(row => row.kind !== "sms") : convoItems, smsRecords), [convoItems, smsRecords, smsHidden]);
   useMarkObserved(timeline.observed);
   // The saved row already shows in the conversation, so an accepted send refreshes history only
   // while Activity is open; an uncertain outcome refreshes once to show whatever was saved.
   useSmsScopeEvents(smsKey, (event) => {
+    if (event === "access_lost") return;
     const preview = contactFrom.preview;
     if (preview?.sms_mode === "enforced" && (contactFrom.unassigned || preview.sms.state === "reserved")) {
       void contactNumbers.refetch();
@@ -760,7 +772,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
       toast.error("This contact has no phone number.");
       return;
     }
-    if (!smsScope) {
+    if (!smsScope || !contactNumbers.isSmsCurrent()) {
       toast.error(REFUSAL_MESSAGES.authority);
       return;
     }
@@ -884,22 +896,31 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
       "fixed top-16 right-0 bottom-0 bg-background z-40 flex flex-col animate-in slide-in-from-right-2 duration-300 h-[calc(100vh-4rem)]",
       // Automations pilot agencies only: below 768 px the desktop layout becomes one surface that pans sideways. It opens
       // on the same right-hand view as before (Call, Schedule, follow-ups) and pans left to the details and policies, so
-      // Confirm issuance can be reached on a phone. Every other agency keeps the layout exactly as it was.
+      // Confirm issuance can be reached on a phone. Other agencies use one pane at a time below md.
       phonePan
         ? "left-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [direction:rtl] md:overflow-hidden md:[direction:ltr]"
-        : "overflow-hidden",
+        : "overflow-hidden max-md:left-0 max-md:h-[calc(100dvh-4rem)]",
+      // Anchor the bottom of Messages when a phone keyboard shortens the viewport.
+      // The header remains reachable by scrolling up. Keep the DOM and tab order unchanged.
+      !phonePan && activePane === "Messages" && "max-md:flex-col-reverse max-md:overflow-y-auto",
       collapsed ? "md:left-16" : "md:left-60"
     )}>
       {/* HEADER */}
       <div className={cn("h-16 border-b border-border bg-card flex items-center shrink-0 z-20 shadow-sm relative px-6",
-        phonePan && "w-[66rem] md:w-auto [direction:ltr]")}>
+        phonePan ? "w-[66rem] md:w-auto [direction:ltr]" : "max-md:h-auto max-md:flex-col max-md:gap-1 max-md:px-2 max-md:pb-1",
+        !phonePan && activePane === "Messages" && "max-md:order-last")}>
         {/* LEFT SECTION - aligned with Left Column */}
-        <div className="w-[340px] xl:w-[380px] 2xl:w-[420px] flex items-center gap-4 shrink-0 px-2">
-          <button onClick={tryClose} className="p-2 hover:bg-accent rounded-full text-muted-foreground hover:text-foreground transition-colors shrink-0">
+        <div className={cn("w-[340px] xl:w-[380px] 2xl:w-[420px] flex items-center gap-4 shrink-0 px-2",
+          !phonePan && "max-md:w-full max-md:gap-2 max-md:px-0")}>
+          <button aria-label="Close contact" onClick={tryClose} className={cn("p-2 hover:bg-accent rounded-full text-muted-foreground hover:text-foreground transition-colors shrink-0",
+            !phonePan && "max-md:p-3")}>
             <ArrowLeft className="w-5 h-5" />
           </button>
+          {isMobile && !phonePan && activePane !== "Details" && (
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold md:hidden">{contactDisplayName(contact)}</span>
+          )}
           
-          <div className="flex items-center gap-2">
+          <div className={cn("flex items-center gap-2", !phonePan && "max-md:min-w-0 max-md:flex-wrap")}>
             {/* CONTACT TYPE BADGE */}
             <span className={cn(
               "h-8 px-2.5 flex items-center justify-center text-[10px] uppercase tracking-wider font-bold rounded-lg shadow-sm border whitespace-nowrap",
@@ -920,7 +941,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
 
             {/* STATUS DROPDOWN */}
             {type !== "client" ? (
-              <div className="relative shrink-0" ref={statusDropdownRef}>
+              <div className={cn("relative shrink-0", !phonePan && activePane !== "Details" && "max-md:hidden")} ref={statusDropdownRef}>
                 <button 
                   onClick={() => setStatusDropdownOpen(!statusDropdownOpen)} 
                   className="h-8 px-2.5 rounded-lg font-bold text-[10px] uppercase tracking-wider inline-flex items-center gap-1.5 transition-all shadow-sm border whitespace-nowrap min-w-fit" 
@@ -930,7 +951,8 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
                   {normalizeStatusDisplay(localStatus)} <ChevronDown className="w-3 h-3 opacity-50" />
                 </button>
                 {statusDropdownOpen && (
-                  <div className="absolute top-full left-0 mt-2 z-[120] bg-popover border border-border rounded-xl shadow-xl py-2 min-w-[180px] animate-in fade-in zoom-in-95 duration-150">
+                  <div className={cn("absolute top-full left-0 mt-2 z-[120] bg-popover border border-border rounded-xl shadow-xl py-2 min-w-[180px] animate-in fade-in zoom-in-95 duration-150",
+                    !phonePan && "max-md:left-auto max-md:right-0 max-md:max-h-[50dvh] max-md:overflow-y-auto")}>
                     <div className="px-3 py-1.5 text-[10px] font-bold text-muted-foreground uppercase">Change Status</div>
                     {availableStatuses.map((s: string) => (
                       <button key={s} onClick={() => handleStatusChange(s)} className={cn(
@@ -944,19 +966,22 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
                 )}
               </div>
             ) : (
-              <span className="h-8 px-2.5 flex items-center justify-center text-[10px] font-bold bg-green-500 text-white shadow-sm uppercase tracking-wider border-green-600/20 border rounded-lg whitespace-nowrap">{contact.policyType || 'Client'}</span>
+              <span className={cn("h-8 px-2.5 flex items-center justify-center text-[10px] font-bold bg-green-500 text-white shadow-sm uppercase tracking-wider border-green-600/20 border rounded-lg whitespace-nowrap",
+                !phonePan && activePane !== "Details" && "max-md:hidden")}>{contact.policyType || 'Client'}</span>
             )}
           </div>
         </div>
 
         {/* MIDDLE SECTION - Phone Selector */}
-        <div className="flex-1 flex justify-end px-4 overflow-hidden">
+        <div className={cn("flex-1 flex justify-end px-4 overflow-hidden",
+          !phonePan && "max-md:w-full max-md:flex-none max-md:px-1 max-md:[&>div]:w-full max-md:[&_select]:h-9 max-md:[&_select]:flex-1")}>
           <ContactFromNumberControl model={contactFrom} legacyNumber={fromNumber}
             legacyOptions={numberInventory?.scope === fieldScope ? numberInventory.options : []} onLegacyChange={setFromNumber} />
         </div>
 
         {/* RIGHT SECTION - aligned with Right Column */}
-        <div className="w-[340px] flex items-center justify-end gap-3 shrink-0 pl-6">
+        <div className={cn("w-[340px] flex items-center justify-end gap-3 shrink-0 pl-6",
+          !phonePan && "max-md:w-full max-md:gap-2 max-md:px-1 max-md:[&>button]:h-11 max-md:[&>button]:flex-1 max-md:[&>button]:px-2")}>
           <TooltipProvider disableHoverableContent={false}>
             <Tooltip delayDuration={0}>
               <TooltipTrigger asChild>
@@ -1020,11 +1045,23 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
       </div>
 
       {/* 3 COLUMN LAYOUT - "Island" Style matching Dialer */}
+      {isMobile && !phonePan && (
+        <div role="group" aria-label="Contact sections" className={cn("mx-3 mt-2 grid shrink-0 grid-cols-3 rounded-lg bg-muted p-0.5 md:hidden",
+          activePane === "Messages" && "order-1")}>
+          {(["Details", "Messages", "Follow-ups"] as const).map(pane => (
+            <Button key={pane} variant="ghost" aria-pressed={activePane === pane}
+              className={cn("h-11 px-1 text-xs", activePane === pane ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}
+              onClick={() => setMobilePane({ scope: fieldScope, pane })}>{pane}</Button>
+          ))}
+        </div>
+      )}
       <div className={cn("flex flex-1 overflow-hidden min-w-0 p-3 gap-3 bg-accent/5",
-        phonePan ? "w-[66rem] md:w-full [direction:ltr]" : "w-full")}>
+        phonePan ? "w-[66rem] md:w-full [direction:ltr]" : "w-full max-md:pt-2",
+        !phonePan && (activePane === "Messages" ? "max-md:min-h-[24rem]" : "max-md:min-h-0"))}>
 
         {/* LEFT DOCK - Contacts Overview */}
-        <div className="w-[340px] xl:w-[380px] 2xl:w-[420px] bg-card border border-border rounded-xl flex flex-col min-h-0 overflow-hidden shrink-0 shadow-sm">
+        <div className={cn("w-[340px] xl:w-[380px] 2xl:w-[420px] bg-card border border-border rounded-xl flex flex-col min-h-0 overflow-hidden shrink-0 shadow-sm",
+          !phonePan && (activePane === "Details" ? "max-md:w-full" : "max-md:hidden"))}>
           <div className="px-4 h-14 border-b border-border flex items-center justify-between shrink-0 bg-muted/10">
             <div className="flex items-center gap-3">
               <div className={cn(
@@ -1179,7 +1216,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
         </div>
 
         {/* CENTER COLUMN — Conversation History (extracted to ./conversation-history) */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div className={cn("flex-1 min-w-0 flex flex-col overflow-hidden", !phonePan && activePane !== "Messages" && "max-md:hidden")}>
           <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
             <ConversationTimeline
               key={contact.id}
@@ -1197,7 +1234,7 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
                 <PendingSmsStatus
                   view={item.pending}
                   canEdit={composeTab === "SMS" && !composeText}
-                  onEdit={(localId) => pendingSmsStore.editIntoComposer(localId, smsDraft.sinkId)}
+                  onEdit={(localId) => void smsDraft.edit(localId)}
                   onDismiss={pendingSmsStore.dismiss}
                 />
               ) : null}
@@ -1208,12 +1245,12 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
               channel={composeTab === "SMS" ? "sms" : "email"}
               onChannelChange={handleComposeChannelChange}
               messageText={composeText}
-              onMessageChange={setComposeText}
+              onMessageChange={hideDraft ? () => {} : setComposeText}
               subjectText={emailSubject}
               onSubjectChange={setEmailSubject}
-              onOpenTemplates={handleOpenComposeTemplates}
+              onOpenTemplates={hideDraft ? () => {} : handleOpenComposeTemplates}
               onSendMessage={handleSendMessage}
-              blockedReason={isImpersonating ? null : composeBlocked}
+              blockedReason={isImpersonating ? null : hideDraft ? "Texting unavailable." : composeBlocked}
               sendDisabled={
                 isImpersonating || !composeText.trim() ||
                 (composeTab === "SMS" && (smsInFlight || !contact.phone || !contactFrom.canText)) ||
@@ -1225,7 +1262,8 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
         </div>
 
         {/* RIGHT COLUMN - compact Follow-ups card above the existing Activity/Notes/Campaigns card */}
-        <div className="w-[320px] xl:w-[350px] 2xl:w-[380px] flex flex-col gap-3 min-h-0 shrink-0">
+        <div className={cn("w-[320px] xl:w-[350px] 2xl:w-[380px] flex flex-col gap-3 min-h-0 shrink-0",
+          !phonePan && (activePane === "Follow-ups" ? "max-md:w-full" : "max-md:hidden"))}>
         <ContactFollowUpsCard
           contactId={contact.id}
           contactType={type}
@@ -1235,7 +1273,8 @@ const FullScreenContactView: React.FC<FullScreenContactViewProps> = ({
           refreshKey={followUpsRefreshKey}
           onAddAppointment={() => setShowAppt(true)}
         />
-        <div className="w-[320px] xl:w-[350px] 2xl:w-[380px] flex-1 bg-card border border-border rounded-xl flex flex-col min-h-0 overflow-hidden shrink-0 shadow-sm">
+        <div className={cn("w-[320px] xl:w-[350px] 2xl:w-[380px] flex-1 bg-card border border-border rounded-xl flex flex-col min-h-0 overflow-hidden shrink-0 shadow-sm",
+          !phonePan && "max-md:w-full")}>
           <div className="px-4 h-14 border-b border-border shrink-0 bg-muted/10 flex items-center justify-center">
             <div className="flex bg-muted rounded-lg p-0.5 w-full">
               <button onClick={() => setRightTab("Activity")} className={cn(

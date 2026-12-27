@@ -156,10 +156,14 @@ if manifest.hexdigest()!=pinned[size]: sys.exit('Changed migration inputs')
 PYHISTORY
   handoff=supabase/migrations/20261224201000_manual_sms_handoff.sql
   handoff_test=supabase/tests/manual_sms_handoff.sql
+  number_preview=supabase/migrations/20261224202000_manual_sms_number_preview.sql
+  number_preview_test=supabase/tests/manual_sms_sender_preview.sql
   run_handoff() {
-    sha256sum "$handoff" "$handoff_test"
+    sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test"
     "${sql[@]}" -1 -f - < "$handoff"
+    "${sql[@]}" -1 -f - < "$number_preview"
     "${sql[@]}" -f - < "$handoff_test"
+    "${sql[@]}" -f - < "$number_preview_test"
     "${sql[@]}" -c "notify pgrst,'reload schema'"
     "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
       --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/manual-sms-handoff-native.ts

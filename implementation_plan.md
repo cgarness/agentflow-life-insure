@@ -1,3 +1,77 @@
+# December 26, 2026 Pacific · V1 09 · Phase 2C · Local review
+
+Continue the single active build on draft #566 at c9d77895 on afb67d58. All 16 prior jobs passed. Chris approved continuing Phase 2C for receipts and mobile Send. Follow the December 24 Phase 2 plan for the three manual SMS composers. Work locally only with simulated providers and disposable records. This step grants no approval to publish, change hosted settings or data, apply migrations, alter RLS policies or deploy. Active 09 remains blocked. Sheets 01 remains passive.
+
+## Local change boundary
+
+- Protect the shared number preview, edits, options and reply hints with the existing restricted visibility predicate. No policy or access expansion. Preserve authorized calling, edit authority and version checks. Use supabase/migrations/20261224202000_manual_sms_number_preview.sql, supabase/tests/manual_sms_sender_preview.sql, e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml. Do not change older migrations.
+- Require current session and typed contact permission through src/integrations/supabase/types.ts, src/lib/{number-affinity,contact-from-number}.ts, src/hooks/{useContactFromNumber,useContactNumberAffinity,usePendingSms}.ts, src/components/contacts/{ContactNumberControl,ContactFromNumberControl,ChangeNumberModal}.tsx and src/components/messaging/{PendingSmsAuthorityBridge,PendingSmsStatus}.tsx as needed. Fail closed on unknown, stale or denied SMS authority while keeping permitted voice selection.
+- Use the five existing src/lib/sms-send modules. Hold frozen intent in memory only. Recheck authority before and after sending and before revealing or restoring content. Never offer a second send on uncertain or accepted outcomes. Reconcile exact saved ID, actor, organization, direction and typed contact on non-overlapping reads at acceptance, +2 and +10 seconds. Ignore stale completions and activity IDs.
+- Align src/pages/{Conversations,DialerPage}.tsx, src/components/conversations/{ConversationsSidebar,ConversationThread}.tsx, src/components/contacts/FullScreenContactView.tsx, src/components/messaging/MessageComposePanel.tsx and src/components/dialer/DialerSmsComposer.tsx. Preserve the existing pilot pan layout and desktop. Give phone users access to the thread and secondary panes. No change to TwilioContext, real calls, telemetry, automation timing, email sending or campaign logic.
+- Cover the five sms-send tests, hook tests, pendingSmsStatus, conversationDispositionColors (authorized history fixture), conversationsSendContract, conversationThreadPendingSms, fullScreenContactViewConversation, fullScreenContactViewFromNumber, dialerNumberManagement, dialerAppointmentSave, dialerRingTimeout and focused DialerSmsComposer tests. Use scripts/tests/sms-responsiveness/{main.tsx,measure.mjs,verify-number-preview.mjs,stubs/supabase.ts,stubs/auth.tsx} and .github/workflows/sms-consent.yml. Exercise actual Send with synthetic data and test denial, late response, duplicate, mismatch, delivery uncertainty and identity changes. Require previously blocked 390 × 844 cases and test 375 px, desktop, light and dark.
+- Check relevant regressions, root and app TypeScript, lint, build, full Vitest and diff scope. Preserve baseline failures and record limits. Update this plan, AGENT_RULES.md for new invariants and WORK_LOG.md with exact results. Recheck the pinned draft and production readbacks. Update Notion with partial evidence. Stop at local review before publication, Phase 2D, S1 or any live action.
+
+## Local review result
+
+The local checks completed on December 26. See the newest work log entry for evidence, known baseline issues and remaining approvals. The following 51 files constitute the incremental review. The two optional auth dependencies remained unchanged.
+
+<details>
+<summary>Phase 2C file list</summary>
+
+- `.github/workflows/automation-sms-eligibility.yml`
+- `.github/workflows/sms-consent.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/sms-responsiveness/main.tsx`
+- `scripts/tests/sms-responsiveness/measure.mjs`
+- `scripts/tests/sms-responsiveness/stubs/supabase.ts`
+- `scripts/tests/sms-responsiveness/verify-number-preview.mjs`
+- `src/components/contacts/ChangeNumberModal.tsx`
+- `src/components/contacts/ContactFromNumberControl.tsx`
+- `src/components/contacts/ContactNumberControl.tsx`
+- `src/components/contacts/FullScreenContactView.tsx`
+- `src/components/contacts/__tests__/conversationDispositionColors.test.tsx`
+- `src/components/contacts/__tests__/dialerNumberManagement.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewConversation.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewFromNumber.test.tsx`
+- `src/components/conversations/ConversationThread.tsx`
+- `src/components/conversations/ConversationsSidebar.tsx`
+- `src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx`
+- `src/components/dialer/DialerSmsComposer.tsx`
+- `src/components/dialer/__tests__/dialerSmsComposer.test.tsx`
+- `src/components/messaging/MessageComposePanel.tsx`
+- `src/components/messaging/PendingSmsStatus.tsx`
+- `src/components/messaging/__tests__/pendingSmsStatus.test.tsx`
+- `src/hooks/__tests__/useContactFromNumber.test.tsx`
+- `src/hooks/__tests__/useContactNumberAffinity.test.tsx`
+- `src/hooks/useContactFromNumber.ts`
+- `src/hooks/useContactNumberAffinity.ts`
+- `src/hooks/usePendingSms.ts`
+- `src/integrations/supabase/types.ts`
+- `src/lib/contact-from-number.ts`
+- `src/lib/number-affinity.ts`
+- `src/lib/sms-send/__tests__/pendingSmsStore.test.ts`
+- `src/lib/sms-send/__tests__/sendManualSms.test.ts`
+- `src/lib/sms-send/__tests__/smsDisplayMerge.test.ts`
+- `src/lib/sms-send/__tests__/smsSendResult.test.ts`
+- `src/lib/sms-send/__tests__/stickyIntent.test.ts`
+- `src/lib/sms-send/manualSmsSender.ts`
+- `src/lib/sms-send/pendingSmsStore.ts`
+- `src/lib/sms-send/sendManualSms.ts`
+- `src/lib/sms-send/smsDisplayMerge.ts`
+- `src/lib/sms-send/smsSendResult.ts`
+- `src/pages/Conversations.tsx`
+- `src/pages/DialerPage.tsx`
+- `src/pages/__tests__/conversationsSendContract.test.tsx`
+- `src/pages/__tests__/dialerAppointmentSave.test.tsx`
+- `src/pages/__tests__/dialerRingTimeout.test.tsx`
+- `supabase/migrations/20261224202000_manual_sms_number_preview.sql`
+- `supabase/tests/manual_sms_sender_preview.sql`
+
+</details>
+
 # December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B installer correction
 
 Continue draft #566 from f63bc9cd on afb67d58. The isolated job stopped during installation on the first history. PostgreSQL rejected the function-level request settings under the non-superuser installer. Reproduce that error and the earlier synthetic sender inventory on disposable databases. Keep the same predicate, grants, restricted owner and RLS. Use transaction-local settings inside the helper and verify restoration on success, denial and exception. Give both manual fixtures separate fictional senders so the earlier two-agency exercise stays intact.

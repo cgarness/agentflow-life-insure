@@ -116,7 +116,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
     h.rpc.push({ name, args });
     if (name === "preview_contact_numbers") {
       const channel = { ...fixtures.line, state: "unassigned", provisional: true, readiness: "ready" };
-      return Promise.resolve({ data: { voice_mode: "enforced", sms_mode: "enforced", history: "new", generation: 0,
+      return Promise.resolve({ data: { sms_access: true, voice_mode: "enforced", sms_mode: "enforced", history: "new", generation: 0,
         voice: channel, sms: channel }, error: null });
     }
     if (name === "contact_number_options") return Promise.resolve({ data: [fixtures.line, fixtures.otherLine].map(line => ({

@@ -94,7 +94,7 @@ function contactPreview(split = false): ContactNumberAffinity {
     state: split ? "established" : "unassigned", provisional: !split, version: split ? 1 : 0,
   });
   return {
-    voice_mode: "enforced", sms_mode: "enforced", history: split ? "reconciled" : "new",
+    sms_access: true, voice_mode: "enforced", sms_mode: "enforced", history: split ? "reconciled" : "new",
     generation: 3, voice: sender(LINES[0]), sms: sender(LINES[split ? 1 : 0]),
   };
 }
@@ -151,6 +151,7 @@ vi.mock("@/integrations/supabase/client", () => ({
       if (name === "get_contact_communication_channels") return Promise.resolve({
         data: { email: h.emailOptOut ? "email_opt_out" : null, sms: h.contactDnc ? "dnc" : null, call: h.contactDnc ? "dnc" : null }, error: null,
       });
+      if (name === "manual_sms_contact_access") return Promise.resolve({data:true, error:null});
       if (name === "preview_contact_numbers") return Promise.resolve({data:h.numberPreview, error:null});
       if (name === "contact_number_options") return Promise.resolve({data:h.numberOptions, error:null});
       if (name === "check_dialer_dnc") return Promise.resolve({data:{blocked:false,match:null},error:null});

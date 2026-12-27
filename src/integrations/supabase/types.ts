@@ -6017,6 +6017,7 @@ export type Database = {
         Args: { p_phone: string | null; p_organization_id: string; p_search?: string | null }
         Returns: Json
       }
+      manual_sms_contact_access: { Args: { p_org: string; p_id: string; p_type: string }; Returns: boolean }
       preview_contact_numbers: { Args: { p_contact: string; p_type: string; p_campaign?: string | null }; Returns: Json }
       contact_number_options: { Args: { p_contact: string; p_type: string }; Returns: Json }
       change_contact_number: { Args: { p_contact: string; p_type: string; p_channel: string; p_number: string | null; p_generation: number; p_reason: string }; Returns: Json }

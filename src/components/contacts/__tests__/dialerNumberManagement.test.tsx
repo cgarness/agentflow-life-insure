@@ -15,7 +15,7 @@ const option: ContactNumberOption = {
   provisional: false, readiness: "ready", voice_readiness: "ready",
 };
 const preview = {
-  voice_mode: "enforced", sms_mode: "enforced", generation: 4, history: "reconciled",
+  sms_access: true, voice_mode: "enforced", sms_mode: "enforced", generation: 4, history: "reconciled",
   voice: { ...option, state: "unassigned" }, sms: { ...option, state: "unassigned" },
   reply: { ...option, id: "aaaaaaaa-1111-4222-8333-cccccccccccc", number: "+12025550110" },
 };
@@ -148,4 +148,17 @@ describe("Power Dialer assigned number management", () => {
     expect(mutations()).toEqual([]);
     expect(mocks.quickCall).not.toHaveBeenCalled();
   });
+});
+
+it("keeps verified voice controls but removes SMS details and SMS actions on a denied preview", async () => {
+  mocks.rpc.mockImplementation(async (name: string) => name === "contact_number_options"
+    ? { data: [option], error: null } : { data: { ...preview, sms_access: false }, error: null });
+  mount({ visitKey: "denied", canAssign: true, onOneCall: vi.fn(), oneCallEligibility: () => null });
+  const manage = await screen.findByRole("button", { name: "Manage" });
+  expect(screen.queryByRole("button", { name: "Reply once" })).toBeNull();
+  fireEvent.click(manage);
+  expect(await screen.findByRole("option", { name: "Use once for a call" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Change calls" })).toBeInTheDocument();
+  expect(screen.queryAllByRole("option", { name: /text|both/i })).toHaveLength(0);
+  expect(mutations()).toHaveLength(0);
 });

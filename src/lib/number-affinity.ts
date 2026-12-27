@@ -2,7 +2,7 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 const mode = z.enum(["off", "shadow", "enforced", "guard_only"]);
 export const senderSchema = z.object({ id: z.string().uuid().nullable(), number: z.string().nullable(), readiness: z.string(), provisional: z.boolean(), state: z.string().optional(), version: z.number().optional() });
-export const affinitySchema = z.object({ voice_mode: mode, sms_mode: mode, generation: z.number(), history: z.enum(["new", "reconciled", "needs_review"]), voice: senderSchema, sms: senderSchema, reply: senderSchema.nullable().optional() });
+export const affinitySchema = z.object({ sms_access: z.boolean().optional(), voice_mode: mode, sms_mode: mode, generation: z.number(), history: z.enum(["new", "reconciled", "needs_review"]), voice: senderSchema, sms: senderSchema, reply: senderSchema.nullable().optional() });
 export type ContactNumberAffinity = z.infer<typeof affinitySchema>;
 export type SenderChoice = z.infer<typeof senderSchema>;
 export const contactNumberOptionSchema = senderSchema.extend({ voice_readiness: z.string() });

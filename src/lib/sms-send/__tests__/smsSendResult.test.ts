@@ -9,6 +9,7 @@ import {
 } from "../smsSendResult";
 
 const MESSAGE_ID = "6f2c1a8e-7d3b-4c5a-9e1f-0a2b3c4d5e6f";
+const SID = "SM0123456789abcdef0123456789abcdef";
 const ORG = "11111111-1111-4111-8111-111111111111";
 const ACTOR = "00000000-0000-4000-8000-000000000001";
 const CONTACT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -18,19 +19,23 @@ const coded = (code: string, error = "server text") => json({ success: false, co
 
 describe("a valid receipt is the only acceptance", () => {
   it("accepts a 200 receipt with a UUID message_id", () => {
-    const outcome = classifySmsResponse(200, json({ success: true, message_id: MESSAGE_ID, provider_message_id: "SM123", status: "queued", replayed: true }));
+    const outcome = classifySmsResponse(200, json({ success: true, message_id: MESSAGE_ID, provider_message_id: SID, status: "queued", replayed: true }));
     expect(outcome).toEqual({
       state: "accepted",
-      receipt: { messageId: MESSAGE_ID, providerMessageId: "SM123", status: "queued", replayed: true },
+      receipt: { messageId: MESSAGE_ID, providerMessageId: SID, status: "queued", replayed: true },
     });
   });
 
   it.each([
-    ["no message_id", { success: true, provider_message_id: "SM1", status: "queued" }, 200],
-    ["a non-UUID message_id", { success: true, message_id: "provider-row", provider_message_id: "SM1", status: "queued" }, 200],
+    ["no message_id", { success: true, provider_message_id: SID, status: "queued" }, 200],
+    ["a non-UUID message_id", { success: true, message_id: "provider-row", provider_message_id: SID, status: "queued" }, 200],
     ["the pre-dispatcher `id` field", { success: true, id: MESSAGE_ID, status: "queued" }, 200],
-    ["an empty status", { success: true, message_id: MESSAGE_ID, provider_message_id: "SM1", status: "" }, 200],
-    ["a success body on a non-200 status", { success: true, message_id: MESSAGE_ID, provider_message_id: "SM1", status: "queued" }, 202],
+    ["an empty status", { success: true, message_id: MESSAGE_ID, provider_message_id: SID, status: "" }, 200],
+    ["a blank status", { success: true, message_id: MESSAGE_ID, provider_message_id: SID, status: "  " }, 200],
+    ["an empty SID", { success: true, message_id: MESSAGE_ID, provider_message_id: "", status: "sent" }, 200],
+    ["a malformed SID", { success: true, message_id: MESSAGE_ID, provider_message_id: "SM1", status: "sent" }, 200],
+    ["a nil message ID", { success: true, message_id: "00000000-0000-0000-0000-000000000000", provider_message_id: SID, status: "sent" }, 200],
+    ["a success body on a non-200 status", { success: true, message_id: MESSAGE_ID, provider_message_id: SID, status: "queued" }, 202],
   ])("a malformed receipt (%s) is uncertain, never accepted", (_label, body, status) => {
     expect(classifySmsResponse(status, json(body))).toMatchObject({ state: "uncertain", reason: "malformed_receipt" });
   });
@@ -124,13 +129,21 @@ describe("the saved row is accepted only when it is exactly the receipt's row", 
   const row = {
     id: MESSAGE_ID, direction: "outbound", body: "hi", from_number: "+15550002222", to_number: "+15125550123",
     status: "queued", sent_at: "2026-10-14T15:00:00Z", created_at: "2026-10-14T15:00:00Z",
-    contact_id: CONTACT, lead_id: null, contact_type: "lead", created_by: ACTOR, organization_id: ORG, provider_message_id: "SM1",
+    contact_id: CONTACT, lead_id: null, contact_type: "lead", created_by: ACTOR, organization_id: ORG, provider_message_id: SID,
   };
-  const expected = { messageId: MESSAGE_ID, organizationId: ORG, contactId: CONTACT, actorId: ACTOR };
+  const expected = { messageId: MESSAGE_ID, providerMessageId: SID, organizationId: ORG, contactId: CONTACT, contactType: "lead", actorId: ACTOR } as const;
 
   it("matches by id, organization, actor and contact (contact_id or lead_id)", () => {
     expect(matchCanonicalRow(row, expected)).toMatchObject({ id: MESSAGE_ID, from_number: "+15550002222" });
     expect(matchCanonicalRow({ ...row, contact_id: null, lead_id: CONTACT }, expected)).not.toBeNull();
+    expect(matchCanonicalRow({ ...row, contact_id: null, lead_id: CONTACT, contact_type: null }, expected)).not.toBeNull();
+  });
+
+  it.each(["client", "recruit"] as const)("a %s requires its own typed current link", (type) => {
+    const target = { ...expected, contactType: type };
+    expect(matchCanonicalRow({ ...row, contact_type: type }, target)).not.toBeNull();
+    expect(matchCanonicalRow({ ...row, contact_type: type, contact_id: null, lead_id: CONTACT }, target)).toBeNull();
+    expect(matchCanonicalRow(row, target)).toBeNull();
   });
 
   it.each([
@@ -138,6 +151,11 @@ describe("the saved row is accepted only when it is exactly the receipt's row", 
     ["another organization", { organization_id: "22222222-2222-4222-8222-222222222222" }],
     ["another actor", { created_by: "00000000-0000-4000-8000-000000000002" }],
     ["another contact", { contact_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }],
+    ["a conflicting current link with the same legacy lead", { contact_id: ACTOR, lead_id: CONTACT }],
+    ["another contact type", { contact_type: "client" }],
+    ["a missing current contact type", { contact_type: null }],
+    ["a different SID", { provider_message_id: "SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }],
+    ["a missing SID", { provider_message_id: null }],
     ["an inbound row", { direction: "inbound" }],
     ["a malformed row", { id: 42 }],
   ])("rejects %s", (_label, change) => {

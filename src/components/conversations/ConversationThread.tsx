@@ -18,6 +18,7 @@ import { format } from "date-fns";
 interface ConversationThreadProps {
   numberControl?: React.ReactNode;
   smsReady?: boolean;
+  smsHidden?: boolean;
   channelBlocks?: { sms: string | null; email: string | null };
   contactId: string;
   contactName: string;
@@ -97,6 +98,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   contactId,
   numberControl,
   smsReady = true,
+  smsHidden = false,
   channelBlocks,
   contactName,
   contactType,
@@ -171,7 +173,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   const loadError = currentStatus?.error ?? null;
 
   const activeComposer = contactId && composer?.key === contactId ? composer : null;
-  const messageText = activeComposer?.text ?? "";
+  const messageText = smsHidden && activeComposer?.channel !== "email" ? "" : activeComposer?.text ?? "";
   const subjectText = activeComposer?.subject ?? "";
   // Reset per contact rather than carried over: the next contact may have no email address at all,
   // and inheriting the previous one's channel invites a send that cannot succeed.
@@ -201,19 +203,25 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
   const setSubjectText = useCallback((next: string) => patchComposer({ subject: next }), [patchComposer]);
 
   // Manual SMS: this tab's pending sends for THIS identity and contact (none under View As).
-  const smsKey = !readOnly && smsScope && smsScope.contactId === contactId ? smsScopeKey(smsScope) : null;
+  useLayoutEffect(() => {
+    if (smsHidden && channel === "sms") {
+      setComposer(prev => prev?.channel === "sms" && prev.text ? { ...prev, text: "" } : prev);
+      setShowTemplatesModal(false);
+    }
+  }, [smsHidden, channel]);
+  const smsKey = !readOnly && !smsHidden && smsScope && smsScope.contactType === contactType && smsScope.contactId === contactId ? smsScopeKey(smsScope) : null;
   const smsRecords = usePendingSmsRecords(smsKey);
   const smsInFlight = smsRecords.some((r) => r.state === "sending");
   const smsDraft = useComposerDraftSink(smsKey, channel, messageText, setMessageText);
   const merged = useMemo(
-    () => mergeThreadRows(messages, hasRows ? loaded.readSeq : 0, smsRecords),
-    [messages, hasRows, loaded, smsRecords],
+    () => mergeThreadRows(smsHidden ? messages.filter(row => row.type !== "sms") : messages, hasRows ? loaded.readSeq : 0, smsRecords),
+    [messages, hasRows, loaded, smsRecords, smsHidden],
   );
   const displayRows = merged.items;
   useMarkObserved(merged.observed);
   const editPending = useCallback(
-    (localId: string) => { pendingSmsStore.editIntoComposer(localId, smsDraft.sinkId); },
-    [smsDraft.sinkId],
+    (localId: string) => { void smsDraft.edit(localId); },
+    [smsDraft],
   );
 
   /**
@@ -336,7 +344,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
     if (!messageText.trim() || readOnly || channelBlocks?.[channel]) return;
     if (channel === "sms") {
       // Synchronous: the pending bubble renders from this same click, before anything is awaited.
-      if (!onSubmitSms || smsInFlight || !smsReady) return;
+      if (!onSubmitSms || smsHidden || smsInFlight || !smsReady) return;
       const started = onSubmitSms(messageText, {
         sinkId: smsDraft.sinkId,
         clear: () => {
@@ -598,15 +606,15 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
           </div>
         ) : (
           <MessageComposePanel
-            blockedReason={channelBlocks?.[channel]}
+            blockedReason={channel === "sms" && smsHidden ? "Texting unavailable." : channelBlocks?.[channel]}
             sendDisabled={!messageText.trim() || (channel === "sms" && (!onSubmitSms || smsInFlight || !smsReady))}
             channel={channel}
             onChannelChange={setChannel}
             messageText={messageText}
-            onMessageChange={setMessageText}
+            onMessageChange={channel === "sms" && smsHidden ? () => {} : setMessageText}
             subjectText={subjectText}
             onSubjectChange={setSubjectText}
-            onOpenTemplates={() => setShowTemplatesModal(true)}
+            onOpenTemplates={() => { if (channel !== "sms" || !smsHidden) setShowTemplatesModal(true); }}
             onSendMessage={handleSend}
             sendLoading={channel === "sms" ? smsInFlight : sending}
             className="shadow-xl border-primary/10"
