@@ -1,3 +1,13 @@
+## December 26, 2026 Pacific · BUGFIX · V1 09 · Phase 2D inbound test isolation
+
+**Scope.** Chris approved the test-only correction on [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at 7380d0f7 on main afb67d58. Codex continues item 09 only. The [first isolated run](https://github.com/cgarness/agentflow-life-insure/actions/runs/52037872036/job/160899462389) stopped during setup because the browser and inbound fixtures registered the same synthetic messaging service. The other 24 Actions jobs passed. Supabase Preview skipped separately.
+
+**Change.** In scripts/tests/automations/inbound-sms-receipt-native.ts, derive the synthetic account, service, profile, number and message IDs from this fixture's existing UUIDs. The browser seed, database uniqueness constraint, negative controls, assertions and workflow are unchanged. The other two files are implementation_plan.md and WORK_LOG.md. No application, migration, role or policy changes.
+
+**Verification.** Reproduced the prior duplicate against the browser sender seed in disposable history 128. With the correction, passed both 128 and 136 with that seed present, then 136 with its original setup. Each run passed all three SQL suites, 39 manual scenarios, signed inbound checks, concurrent delivery, durable STOP, lost acknowledgment, transfer, silent insert failure, retry and probe cleanup. The local harness used PostgreSQL and loopback PostgREST. The 62 SMS contract tests, Deno type check and lint, focused ESLint and root TypeScript passed.
+
+**Release.** Preflight matched all four serving aliases, 422 migrations and the sender, inbound SMS and voice bundles. No production changes or live communications. Publish this correction to the same draft and record exact GitHub results in the PR and tracker. Keep 09 blocked for incomplete sessions, lookup performance, recovery and full two-agency verification. Sheets 01 remains passive. No S1, merge, deployment or paid rollout.
+
 ## December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2D local review
 
 **Scope.** Chris approved continuing inbound SMS retry handling under the only active build. Codex prepared this increment on [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at 85b09a5b, tree 2ef0884a on main afb67d58. The [25 successful GitHub jobs](https://github.com/cgarness/agentflow-life-insure/pull/566/checks) cover Phase 2C. Supabase Preview skipped. Phase 2D remains local. Sheets 01 stays in passive verification.

@@ -1,3 +1,19 @@
+# December 26, 2026 Pacific · V1 09 · Phase 2D fixture correction
+
+Codex for Chris Garness · Only active build on fix/09-ordinary-sms-visibility at 7380d0f7 on main afb67d58. Item 09 remains blocked and Sheets 01 remains passive. The first Phase 2D commit and its proposed merge match the reviewed tree baddd8e2. Chris approved the test-only correction, draft publication and isolated CI.
+
+## Scope and evidence
+
+The [isolated job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52037872036/job/160899462389) rejected a duplicate synthetic messaging service ID before exercising the new inbound handler. The browser setup in the first history already registered the same ID. The earlier standalone local test omitted that agency. Restoring its seed reproduced the failure. Changing only the competing service ID in a disposable control allowed the original native test to finish.
+
+## Files and verification
+
+- `implementation_plan.md` records this scope and verification plan.
+- `scripts/tests/automations/inbound-sms-receipt-native.ts` derives the synthetic provider IDs from the existing inbound fixture UUIDs. Keep the browser seed, uniqueness constraint, negative cases, handler and assertions intact.
+- `WORK_LOG.md` records verification and remaining gates.
+
+Exercise both disposable histories with the earlier browser sender present, and the second history with its original input. Verify the native trigger, suppression, rollback, replay and teardown. Run Deno checks, focused lint, root TypeScript and diff checks. Publish only these three paths to the existing draft with a checked parent. Verify CI, hosting and tracker. No changes to application code, migrations, permissions, workflows, production settings or data. No S1, merge, deployment or live communication.
+
 # December 26, 2026 Pacific · V1 09 · Phase 2D · Local review
 
 Codex continues the one active build for Chris on fix/09-ordinary-sms-visibility, draft #566 at 85b09a5b on afb67d58. All 25 GitHub jobs passed on Phase 2C. Supabase Preview skipped separately. Chris approved continuing Phase 2D for repeated inbound SMS. Work locally only. Keep 09 blocked and Sheets 01 passive. No hosted changes or live communications, publication, merge, S1 or rollout.

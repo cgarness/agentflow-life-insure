@@ -7,8 +7,12 @@ import { settings, sql } from "../../../e2e/automations-local/fixture.mjs";
 const origin = settings.API_URL;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 assert.ok(Deno.env.get("PGOPTIONS")?.includes("agentflow.synthetic_channels=on"));
-const account = "AC" + "d".repeat(32);
-const service = "MG" + "d".repeat(32);
+// The browser agency already owns its synthetic messaging service in the shared history.
+// Use this fixture's UUIDs for distinct, deterministic 32-hex provider identifiers.
+const id = (n: number) => "09d00000-12ab-4abc-8def-" + String(n).padStart(12, "0");
+const providerSid = (prefix: string, n: number) => prefix + id(n).replaceAll("-", "");
+const account = providerSid("AC", 1);
+const service = providerSid("MG", 1);
 const token = crypto.randomUUID();
 const legacyToken = crypto.randomUUID();
 Deno.env.set("SUPABASE_URL", origin);
@@ -17,8 +21,7 @@ Deno.env.set("TWILIO_MASTER_ACCOUNT_SID", account);
 Deno.env.set("TWILIO_MASTER_AUTH_TOKEN", token);
 Deno.env.set("TWILIO_AUTH_TOKEN", legacyToken);
 
-const id = (n: number) => "09d00000-12ab-4abc-8def-" + String(n).padStart(12, "0");
-const sid = (n: number) => "SM" + "d".repeat(29) + String(n).padStart(3, "0");
+const sid = (n: number) => providerSid("SM", n);
 const line = "+12065550174", legacy = "+12065550175";
 const from = (n: number) => "+1202555019" + n;
 const org = id(1), owner = id(13), peer = id(14);
@@ -39,12 +42,12 @@ INSERT INTO public.leads(id,organization_id,user_id,assigned_agent_id,imported_b
 SELECT ('09d00000-12ab-4abc-8def-00000000010'||n)::uuid,'${org}','${owner}','${owner}','${owner}',
   '(202) 555-019'||n FROM generate_series(1,6) n;
 INSERT INTO public.phone_numbers(id,organization_id,phone_number,status,assignment_type,is_default,twilio_sid,daily_call_limit)
-VALUES ('${id(61)}','${org}','${line}','active','agency',true,'PN'||repeat('d',32),500),
-       ('${id(62)}','${id(2)}','${legacy}','active','agency',true,'PN'||repeat('e',32),500);
+VALUES ('${id(61)}','${org}','${line}','active','agency',true,'${providerSid("PN", 61)}',500),
+       ('${id(62)}','${id(2)}','${legacy}','active','agency',true,'${providerSid("PN", 62)}',500);
 INSERT INTO public.sms_agency_policies(organization_id,enforced,send_enabled,uv_profile_id,uv_project,sender_name,selected_phone_ids,active_from)
 VALUES ('${org}',true,true,'${id(11)}','jzdzeevjpootbeuniygx','Synthetic inbound',ARRAY['${id(61)}'::uuid],now()-interval '1 hour');
 INSERT INTO public.a2p_accounts(organization_id,account_sid,account_scope,primary_profile_sid,fee_version,fees,fees_valid_until,enabled,sms_enforced)
-VALUES ('${org}','${account}','master','BU'||repeat('d',32),'synthetic','[{"amount":0}]',now()+interval '1 day',true,true);
+VALUES ('${org}','${account}','master','${providerSid("BU", 1)}','synthetic','[{"amount":0}]',now()+interval '1 day',true,true);
 INSERT INTO public.a2p_registrations(organization_id,created_by,account_sid,brand_status,identity_status,campaign_status,messaging_service_sid,is_test,last_synced_at)
 VALUES ('${org}','${id(11)}','${account}','APPROVED','VERIFIED','VERIFIED','${service}',false,now());
 
