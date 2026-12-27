@@ -1,3 +1,15 @@
+## December 27, 2026 Pacific · V1 09 · Defer the optional lookup index · Draft
+
+**Decision.** Chris approved the follow-up commit and automated checks on [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) and a read-only review of three migration sources. Codex continues fix/09-ordinary-sms-visibility from 344cb864, based on main afb67d58. Only 09 is active. Sheets 01 stays passive.
+
+**Files.** Removed the unreleased supabase/migrations/20261227091000_sms_provider_lookup.sql, supabase/migrations/rollback/20261227091000_sms_provider_lookup.rollback.sql and supabase/tests/sms_provider_lookup.sql from this candidate. Restored .github/workflows/automation-sms-eligibility.yml and e2e/automations-local/run.sh to 30bb7791. Updated docs/operations/sms-writer-recovery.md, implementation_plan.md and WORK_LOG.md. No hosted drop, migration, policy or runtime change. The writer recovery, STOP protection and mandatory contact and request IDs stay intact.
+
+**Verification.** Before the documentation changes the exact reversal reproduced tree 1c51336b. Runner syntax and the isolated pull-request trigger passed. Both local histories completed all 86 paired comparisons in aggregate, with 80,904 synthetic outbound inserts and 1,752 inbound saves plus replays. At 169 messages, paced median sender preview improved by less than 1 ms. Larger histories benefited more, with variable write costs. The optional proposal remains available in 344cb864.
+
+**Historical review.** Migration 20261008022519 matches the hash recorded in [PR #419](https://github.com/cgarness/agentflow-life-insure/pull/419). Keep that account-specific text in hosted history. Migration 20261212232950 matches the archived maintenance SQL and rollout receipt. The stored 20261201183756 statement agrees with the documented containment and current table permissions. Independent original-file evidence remains under review. No changes to historical files or database history.
+
+**Next.** Run all automatic checks on this exact candidate and record the result on the draft and in Notion. Keep 09 Blocked for history reconciliation, separate approval, isolated hosted acceptance and recovery. No provider traffic, S1 execution, merge, deployment or paid rollout.
+
 ## December 27, 2026 Pacific · V1 09 · Local SMS recovery and separate lookup proposal
 
 **Decision.** Chris approved the local repair and isolated lookup and acceptance work. Codex based it on draft #566 at dd997a6e, branch fix/09-ordinary-sms-visibility, main afb67d58. Only 09 is active. Keep 01 in passive verification. No publication, provider traffic, live database work, merge, deployment, S1 or paid rollout.

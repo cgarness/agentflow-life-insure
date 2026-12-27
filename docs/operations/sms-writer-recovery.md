@@ -44,8 +44,6 @@ The private owner-only review function accepts the agency, SID, original message
 
 Compare only in a short, bounded transaction while writes are paused. The function locks the held receipt and requests a SHARE lock on messages without waiting. A conflict, false result, ambiguity, missing proof or changed data leaves the case unresolved. Bind parameters privately. Do not log phone numbers, message content or tokens. An exact match links only the private receipt. Verify the resulting ID and unchanged public effects before resuming. The function cannot authenticate the source of an operator-supplied digest.
 
-## Separate lookup index
+## Deferred lookup index
 
-The nonunique organization and provider-ID index excludes null IDs and preserves collisions for review. Confirm disk, transaction age, representative write load and runner support before any hosted decision. The isolated test showed a higher outbound insert tail on one history.
-
-Serialize DDL and verify the name is free. Run the build alone in an autocommit session with a two-second lock timeout and a bounded statement timeout. Verify the exact definition, readiness, validity and live state using supabase/tests/sms_provider_lookup.sql. Hold on an invalid or mismatched object. For a separately approved normal rollback, verify the installation record and repeat the catalog check immediately before the standalone concurrent drop. Confirm absence afterward. Never drop an unknown object or retry a failed build automatically. The index can be reversed without weakening the writer safeguards.
+The release candidate excludes the optional provider lookup index. Do not build or drop it during writer recovery. The earlier experiment is preserved in commit 344cb864. At 169 messages the paced median preview improvement was under one millisecond on both synthetic histories. Reassess at representative future volume with a separate write-load review, an autocommit-capable runner and an independently approved recovery plan.

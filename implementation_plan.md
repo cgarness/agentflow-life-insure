@@ -1,3 +1,13 @@
+# December 27, 2026 Pacific · V1 09 · Defer the SMS provider lookup index
+
+Chris approved one new commit on draft #566, fresh automated checks and a read-only investigation of three historical source matches. Codex continues the only active implementation on fix/09-ordinary-sms-visibility from 344cb864 on main afb67d58. Item 01 remains in passive verification.
+
+## Files and checks
+
+1. Reverse only the optional patch. Remove supabase/migrations/20261227091000_sms_provider_lookup.sql, supabase/migrations/rollback/20261227091000_sms_provider_lookup.rollback.sql and supabase/tests/sms_provider_lookup.sql from this unreleased draft. Restore .github/workflows/automation-sms-eligibility.yml and e2e/automations-local/run.sh to 30bb7791. Preserve every recovery check and all ten core migrations. No hosted SQL or index drop.
+2. Update docs/operations/sms-writer-recovery.md to reflect that deferral, this implementation_plan.md and WORK_LOG.md. Check that the result differs from 30bb7791 only in these three documents. Verify the workflow, migration inventory and guarded writer. Run npx tsc --noEmit and follow the full checks on the new head, including both isolated histories without the index.
+3. Record actual results on the draft and in Notion. Retain the historical source fingerprints without copying account-specific SQL. No history repair, S1 execution, provider traffic, remote application, merge, deployment or paid rollout.
+
 # December 27, 2026 Pacific · V1 item 09 · Local SMS recovery
 
 Chris approved local recovery across upgrades and rollbacks, followed by lookup performance and acceptance. Codex owns the only active build on fix/09-ordinary-sms-visibility at dd997a6e, main afb67d58. PR #566 stays in draft. Item 01 remains passive. The earlier 56 observations on each synthetic history showed duplicate messages, workflow calls and direct or shadow submissions across versions. They do not establish an incident with live users.
