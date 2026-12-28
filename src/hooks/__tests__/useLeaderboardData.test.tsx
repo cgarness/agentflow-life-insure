@@ -35,6 +35,7 @@ const h = vi.hoisted(() => {
     removeChannelCount: 0,
     userId: "aaaa0000-0000-0000-0000-000000000001",
     orgId: "0f000000-0000-0000-0000-0000000000aa",
+    groupWatch: undefined as undefined | { displayedOrgs: string[]; returnHome: () => void },
     agencyGroup: null as null | { groupId: string; groupName: string; role: "leader" | "member" },
     fromResult: (() => ({ data: [] as unknown, error: null as unknown })) as (table: string) => {
       data: unknown;
@@ -152,7 +153,10 @@ vi.mock("@/contexts/AuthContext", () => ({
 }));
 
 vi.mock("@/hooks/useAgencyGroup", () => ({
-  useAgencyGroup: () => ({ agencyGroup: h.agencyGroup }),
+  useAgencyGroup: (watch?: typeof h.groupWatch) => {
+    h.groupWatch = watch;
+    return { agencyGroup: h.agencyGroup };
+  },
 }));
 
 import { useLeaderboardData } from "@/hooks/useLeaderboardData";
@@ -943,6 +947,35 @@ describe("Recent Wins truthfulness", () => {
     await advance(10);
     expect(h.feedArgs.at(-1)).toEqual({ p_group_id: null });
     expect(hookResult.flashingWinId).toBe(WIN.id);
+  });
+
+  it("returns the board and TV to home without stale exports or late group responses after removal", async () => {
+    h.agencyGroup = { groupId: "bbbb0000-0000-0000-0000-000000000001", groupName: "Summit", role: "member" };
+    const peer = "0f000000-0000-0000-0000-0000000000bb";
+    const groupRow = rpcRow({ organization_id: peer, first_name: "Peer" });
+    h.autoResult = rpcOk([rpcRow()]);
+    render(<Probe />);
+    await waitFor(() => expect(hookResult.agents).toHaveLength(1));
+    expect(h.groupWatch).toBeUndefined();
+    h.autoResult = rpcOk([groupRow]);
+    act(() => hookResult.setView("group"));
+    await waitFor(() => expect(h.groupWatch?.displayedOrgs).toEqual([peer]));
+    expect(hookResult.performanceSnapshot?.group_id).toBe(h.agencyGroup.groupId);
+    h.mode = "manual";
+    act(() => { void hookResult.fetchData({ silent: true }); });
+    await waitFor(() => expect(h.pending).toHaveLength(1));
+    act(() => h.groupWatch!.returnHome());
+    expect(hookResult.view).toBe("org");
+    expect(hookResult.performanceSnapshot).toBeNull();
+    expect(hookResult.agents).toEqual([]);
+    expect(hookResult.wins).toEqual([]);
+    act(() => h.pending[0]({ data: [groupRow], error: null }));
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(hookResult.agents).toEqual([]);
+    expect(h.rpcCalls.at(-1)?.args.p_group_id).toBeNull();
+    act(() => h.pending[1]({ data: [rpcRow()], error: null }));
+    await waitFor(() => expect(hookResult.agents[0]?.organizationId).toBe(h.orgId));
+    expect(h.groupWatch).toBeUndefined();
   });
 
   it("drops group standings, export and celebrations when membership is denied", async () => {

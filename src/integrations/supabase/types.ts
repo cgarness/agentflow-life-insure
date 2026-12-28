@@ -7000,6 +7000,10 @@ export type Database = {
       get_user_org_id: { Args: never; Returns: string }
       get_user_role: { Args: never; Returns: string }
       get_user_team_id: { Args: never; Returns: string }
+      conversation_access_revision: {
+        Args: { p_actor: string; p_viewer: string; p_org: string; p_role: string }
+        Returns: string | null
+      }
       global_search: {
         Args: { search_query: string }
         Returns: {

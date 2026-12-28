@@ -62,7 +62,6 @@ const boardDevLog = (...args: unknown[]) => {
 
 export function useLeaderboardData() {
   const { profile, user } = useAuth();
-  const { agencyGroup } = useAgencyGroup();
   const orgId = profile?.organization_id ?? null;
   const userId = user?.id ?? null;
   /** The real auth user (what the RPC checks as auth.uid()) plus the effective organization. */
@@ -71,6 +70,13 @@ export function useLeaderboardData() {
   const timeZoneRef = useRef<string | null>(null);
   const [performanceSnapshot, setPerformanceSnapshot] = useState<PerformanceSnapshot | null>(null);
   const [view, setView] = useState<LeaderboardView>("org");
+  // TV and the full rankings share this scope. Returning home also invalidates
+  // pending reads, exports and celebrations through the existing scope keys.
+  const returnHome = useCallback(() => setView("org"), []);
+  const displayedOrgs = useMemo(() => performanceSnapshot?.group_id
+    ? [...new Set(performanceSnapshot.rows.map(row => row.organizationId ?? ""))]
+    : [], [performanceSnapshot]);
+  const { agencyGroup } = useAgencyGroup(view === "group" ? { displayedOrgs, returnHome } : undefined);
   const [period, setPeriod] = useState<Period>("Today");
   const [agents, setAgents] = useState<AgentStats[]>([]);
   const [wins, setWins] = useState<Win[]>([]);

@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useTwilio } from "@/contexts/TwilioContext";
 import { useBranding } from "@/contexts/BrandingContext";
+import { useConversationAccess } from "@/hooks/useConversationAccess";
 import { useEffectiveViewer } from "@/hooks/useEffectiveViewer";
 import { useAuth } from "@/contexts/AuthContext";
 import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
@@ -58,15 +59,18 @@ const ConversationsPage = () => {
   // ---- Effective viewer + scope ------------------------------------------------------------
   // Identity comes from useAuth().profile via useEffectiveViewer — NEVER useAuth().user, which is
   // always the real Super Admin while "View As" is active.
-  const { viewer, key: viewerKey } = useEffectiveViewer();
+  const effective = useEffectiveViewer();
   // READS are effective-viewer scoped and stay available under "View As"; WRITES do not.
   const { isImpersonating, profile, user } = useAuth();
+  const access = useConversationAccess(user?.id, effective.viewer, selected);
+  const viewerKey = access.key;
+  const viewer = viewerKey ? effective.viewer : null;
   const [agentScope, setAgentScope] = useState<{ key: string; ids: string[] } | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [scopeReloadToken, setScopeReloadToken] = useState(0);
   const scopeSeqRef = useRef(0);
 
-  const scopeKey = viewerKey ? `${viewerKey}::${scopeReloadToken}` : null;
+  const scopeKey = access.listKey ? `${access.listKey}::${scopeReloadToken}` : null;
   const orgWide = isOrganizationWideViewer(viewer);
 
   // Render-time identity match — nothing loaded for a previous viewer can survive into this render.
@@ -303,15 +307,15 @@ const ConversationsPage = () => {
   // Keep each pane mounted so switching between them preserves the draft and scroll position.
   const showList = mobilePane === "list" || (!selectedContact && deepLinkState !== "denied");
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex-row">
+    <div className={cn("flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex-row", access.masked && "invisible")}>
       <div className={cn("md:contents", showList ? "contents" : "hidden")}>
         <ConversationsSidebar
           selectedContactId={selectedContact?.contact_id}
           onSelectContact={handleSelectContact}
           scope={scope}
           scopeKey={scopeKey}
-          scopeError={scopeError}
-          onRetryScope={retryScope}
+          scopeError={access.error ?? scopeError}
+          onRetryScope={access.error ? access.retry : retryScope}
         />
       </div>
       {isMobile && !showList && (
