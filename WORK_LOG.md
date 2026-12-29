@@ -1,3 +1,9 @@
+## December 29, 2026 Pacific · V1 09 · Distinguish inbox readiness from direct navigation · Draft only
+
+At 13e983b5 the first Admin signed in and reached the account menu. The direct conversation check timed out without a recorded inbox or lead response. No access result was inferred. Recovery passed. The compiled client separately served a signed-out deep link and required login.
+
+Updated e2e/automations-local/agentflow-09-acceptance.spec.ts and WORK_LOG.md within the six authorized files. Start Playwright offline and transition to its loopback-only network before sign-in. Require a real menu visit, actor-scoped revision and authorized preview before the existing direct-link tests. Distinguish document, profile and scoped reads with sanitized status counters. Local network-state, type and offline checks passed. Repeat the full GitHub run. No production changes. Release remains blocked.
+
 ## December 29, 2026 Pacific · V1 09 · Resolve the isolated Chromium driver · Draft only
 
 At 5bcbb755 the recovery stage passed again and the browser process received and validated the complete fixture. It stopped at startup with no sign-in evidence. The container mounted the browser dependencies under /pw, outside Node's sibling package search.

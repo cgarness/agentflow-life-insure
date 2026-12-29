@@ -24,6 +24,10 @@ let stage = "isolation";
 const observations = new Map<string, number>();
 const activeRole = new WeakMap<Page, Role>();
 const observed = new Map([
+  ["/rest/v1/rpc/get_my_communications_agreement", "agreement"],
+  ["/rest/v1/profiles", "profile"], ["/rest/v1/role_permissions", "permissions"],
+  ["/rest/v1/rpc/automation_session_context", "session"],
+  ["/rest/v1/rpc/preview_contact_numbers", "numbers"],
   ["/auth/v1/token", "login"], ["/auth/v1/logout", "logout"],
   ["/rest/v1/leads", "leads"], ["/rest/v1/notifications", "alerts"],
   ["/rest/v1/rpc/conversation_inbox_revision", "inbox"], ["/rest/v1/messages", "history"],
@@ -76,7 +80,9 @@ function assignment(url: URL, body: Record<string, unknown>, fixture: Fixture) {
 
 async function open(browser: Browser, problems: Set<string>, fixture: Fixture, role: Role) {
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 }, acceptDownloads: false, serviceWorkers: "block",
+    // Give Chromium a known network state on a loopback-only host. The browser
+    // still has no interface to the outside. Only the two local sockets work.
+    offline: true, viewport: { width: 1440, height: 1000 }, acceptDownloads: false, serviceWorkers: "block",
   });
   await context.route("**/*", route => {
     const request = route.request();
@@ -111,12 +117,24 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
     return socket.close();
   });
   const page = await context.newPage();
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine && !document.hidden);
+  const note = (key: string) => observations.set(key, (observations.get(key) ?? 0) + 1);
+  page.on("pageerror", e => {
+    const type = ["TypeError", "ReferenceError", "SyntaxError"].includes(e.name) ? e.name : "other";
+    note(role + " page error " + type);
+  });
+  page.on("requestfailed", request => {
+    const name = observed.get(new URL(request.url()).pathname);
+    if (name) note((activeRole.get(page) ?? role) + " " + name + " transport failure");
+  });
   page.on("response", response => {
+    if (response.request().resourceType() === "document") note(role + " document " + response.status());
     const name = observed.get(new URL(response.url()).pathname);
     const method = response.request().method();
     if (!name || !["GET", "POST", "PATCH"].includes(method)) return;
     const key = (activeRole.get(page) ?? role) + " " + name + " " + method + " " + response.status();
-    observations.set(key, (observations.get(key) ?? 0) + 1);
+    note(key);
   });
   page.setDefaultTimeout(30000);
   return page;
@@ -165,10 +183,20 @@ async function scopedLead(page: Page, fixture: Fixture, id: string, visible: boo
 }
 
 async function navigate(page: Page, fixture: Fixture, role: Role, id: string, visible: boolean) {
+  const step = stage;
+  stage = step + " / direct load";
   await Promise.all([
     scopedLead(page, fixture, id, visible),
-    page.goto(app + "/conversations?contactId=" + id, { waitUntil: "domcontentloaded" }),
+    (async () => {
+      const response = await page.goto(app + "/conversations?contactId=" + id, { waitUntil: "domcontentloaded" });
+      assert(response?.ok());
+      stage = step + " / profile";
+      await page.getByRole("button", { name: /^Account menu,/ }).waitFor();
+      stage = step + " / scoped read";
+      assert(await page.evaluate(() => navigator.onLine && !document.hidden));
+    })(),
   ]);
+  stage = step + " / recheck";
   await verifiedRead(page, fixture, role);
 }
 
@@ -304,6 +332,16 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
         stage = agency + " unread alert and contact link";
         alertId = await readAlert(page, fixture);
       }
+      // A working header alone does not prove that permissions have loaded.
+      // Verify the inbox from the visible menu before exercising hard links.
+      stage = agency + " " + role + " sidebar";
+      await Promise.all([
+        verifiedRead(page, fixture, role),
+        page.locator('a[href="/conversations"]:visible').first().click(),
+      ]);
+      stage = agency + " " + role + " preview";
+      await preview(page, marker(agency, role === "receiver" ? "control" : "latest")).waitFor();
+      await absent(page, other, ["history", "latest", "control"]);
       stage = agency + " " + role + " permitted thread";
       await navigate(page, fixture, role, role === "receiver" ? fixture.control : fixture.lead, true);
       await allowed(page, agency, role === "receiver" ? "control" : "history");
@@ -362,6 +400,22 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     await denied(receiver, agency);
     assert.equal(problems.size, 0);
     console.log(agency + " login, cross-agency denial, transfer, reconnect and account change passed");
+  } catch (error) {
+    if (problems.size) console.error("Isolation checks", [...problems]);
+    for (const [key, page] of Object.entries(pages)) {
+      // Never log the body, the query string or account details.
+      const state = await page.evaluate(() => {
+        const route = ["/login", "/dashboard", "/conversations", "/onboarding"].indexOf(location.pathname);
+        const labels = ["Communications agreement", "verify your agreement", "verify your agency profile",
+          "Conversation not available", "verify conversation access", "Access Denied", "No conversations found.",
+          "Something went wrong", "Texting unavailable.", "Preparing your workspace"];
+        const body = document.body.innerText;
+        return { route, online: navigator.onLine, hidden: document.hidden,
+          flags: labels.map(v => body.includes(v) ? 1 : 0).join("") };
+      }).catch(() => null);
+      console.error("Check state", key, state);
+    }
+    throw error;
   } finally {
     await Promise.all(Object.values(pages).map(p => p.context().close()));
   }
