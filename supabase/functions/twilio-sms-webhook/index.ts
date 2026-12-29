@@ -1,6 +1,10 @@
-import { inboundCredential, recordInboundStop } from "../_shared/sms/webhook.ts";
+import { recordInboundStop } from "../_shared/sms/webhook.ts";
+import {
+  captureAndProcess, edgeFunctionAbsoluteUrl, parseFormBody, resolveOrgFromToNumber,
+  retentionEnabled, verifyDelivery,
+} from "../_shared/sms/inboundRetention.ts";
 import { boundedBody, digest, SmsError } from "../_shared/sms/wire.ts";
-import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const FN = "[twilio-sms-webhook]";
 
@@ -13,119 +17,6 @@ const twimlHeaders = {
 };
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response/>';
-
-// ---------------------------------------------------------------------------
-// Twilio HMAC-SHA1 Signature Validation
-// (Same pattern as twilio-voice-inbound / twilio-voice-webhook)
-// ---------------------------------------------------------------------------
-
-function supabasePublicOrigin(): string {
-  return (Deno.env.get("SUPABASE_URL") ?? "").trim().replace(/\/+$/, "");
-}
-
-function edgeFunctionAbsoluteUrl(req: Request): string {
-  const origin = supabasePublicOrigin();
-  const search = new URL(req.url).search;
-  return `${origin}/functions/v1/twilio-sms-webhook${search}`;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-async function validateTwilioSignature(
-  req: Request,
-  authToken: string,
-  params: Record<string, string>,
-): Promise<boolean> {
-  const signature = req.headers.get("x-twilio-signature");
-  if (!signature) return false;
-
-  const fullUrl = edgeFunctionAbsoluteUrl(req);
-
-  const sortedKeys = Object.keys(params).sort();
-  let signingString = fullUrl;
-  for (const k of sortedKeys) signingString += k + params[k];
-
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(authToken),
-    { name: "HMAC", hash: "SHA-1" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(signingString),
-  );
-  const expected = bytesToBase64(new Uint8Array(sig));
-  return timingSafeEqual(expected, signature);
-}
-
-async function parseFormBody(req: Request): Promise<Record<string, string>> {
-  const raw = await boundedBody(req);
-  const params: Record<string, string> = {};
-  const search = new URLSearchParams(raw);
-  for (const [k, v] of search.entries()) params[k] = v;
-  return params;
-}
-
-// ---------------------------------------------------------------------------
-// Receiving organization
-// ---------------------------------------------------------------------------
-
-function digitsOnly(raw: string): string {
-  return (raw || "").replace(/\D/g, "");
-}
-
-function buildPhoneCandidates(raw: string): string[] {
-  const out = new Set<string>();
-  const trimmed = (raw || "").trim();
-  if (!trimmed) return [];
-  out.add(trimmed);
-  const d = digitsOnly(trimmed);
-  if (d.length === 10) {
-    out.add(`+1${d}`);
-    out.add(`1${d}`);
-    out.add(d);
-  } else if (d.length === 11 && d.startsWith("1")) {
-    out.add(`+${d}`);
-    out.add(d);
-    out.add(d.slice(1));
-    out.add(`+1${d.slice(1)}`);
-  } else if (d.length > 0) {
-    out.add(`+${d}`);
-  }
-  return [...out];
-}
-
-async function resolveOrgFromToNumber(
-  supabase: SupabaseClient,
-  toNumber: string,
-): Promise<string | null> {
-  for (const cand of buildPhoneCandidates(toNumber)) {
-    const { data, error } = await supabase
-      .from("phone_numbers")
-      .select("organization_id")
-      .eq("phone_number", cand)
-      .maybeSingle();
-    if (error) {
-      throw new SmsError("WEBHOOK_LOOKUP", "Callback lookup unavailable.", 503);
-    }
-    if (data?.organization_id) return data.organization_id as string;
-  }
-  return null;
-}
 
 // ---------------------------------------------------------------------------
 // Handler
@@ -142,20 +33,43 @@ Deno.serve(async (req) => {
   let phase = "request";
   let signedSid = "";
   try {
-    const params = await parseFormBody(req);
+    const raw = await boundedBody(req);
+    const params = parseFormBody(raw);
     const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
     phase = "destination";
     const organizationId = await resolveOrgFromToNumber(supabase, params.To ?? "");
-    if (!organizationId) return new Response(EMPTY_TWIML, {status:200,headers:twimlHeaders});
+    if (!organizationId) {
+      return new Response(EMPTY_TWIML, { status: retentionEnabled() ? 503 : 200, headers: twimlHeaders });
+    }
     phase = "authentication";
-    const scopedToken = await inboundCredential(supabase, organizationId, params);
-    const authToken = scopedToken ?? Deno.env.get("TWILIO_AUTH_TOKEN");
-    if (!authToken || !await validateTwilioSignature(req, authToken, params)) return new Response(EMPTY_TWIML, {status:403,headers:twimlHeaders});
-    // The opt-out commits independently, even if a later step needs a retry.
-    phase = "suppression";
+    const delivery = {
+      url: edgeFunctionAbsoluteUrl(req),
+      signature: req.headers.get("x-twilio-signature") ?? "",
+      contentType: req.headers.get("content-type") ?? "",
+      deliveryId: req.headers.get("i-twilio-idempotency-token") ?? null,
+      raw,
+    };
+    if (!await verifyDelivery(supabase, organizationId, delivery, params)) {
+      return new Response(EMPTY_TWIML, { status: 403, headers: twimlHeaders });
+    }
     if (/^SM[0-9a-fA-F]{32}$/.test(params.MessageSid ?? "")) signedSid = params.MessageSid;
-    await recordInboundStop(supabase, organizationId, params);
-
+    // STOP has a separate commit. Retain the signed delivery even on a transient
+    // suppression failure, but never write history or acknowledge that failure.
+    phase = "suppression";
+    let suppressed = true;
+    try {
+      await recordInboundStop(supabase, organizationId, params);
+    } catch {
+      suppressed = false;
+    }
+    if (retentionEnabled()) {
+      phase = "retention";
+      const state = await captureAndProcess(supabase, organizationId, delivery, params, suppressed);
+      if (state !== "stored" && state !== "replay") throw new Error("Receipt pending");
+      return new Response(EMPTY_TWIML, { status: 200, headers: twimlHeaders });
+    }
+    // Before activation, preserve the existing receipt-aware writer only.
+    if (!suppressed) throw new Error("Opt-out not confirmed");
     const signed = {
       p_org: organizationId,
       p_from: params.From ?? "",
