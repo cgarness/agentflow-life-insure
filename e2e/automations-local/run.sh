@@ -301,6 +301,7 @@ READY09
       local image=mcr.microsoft.com/playwright:v1.56.1-noble
       browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
       [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
+      [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
       env -i PATH="$PATH" HOME="$dir" node --experimental-strip-types "$spec" --self-test
       docker pull --quiet "$image" >/dev/null
       mkdir "$dir/links"
@@ -392,11 +393,12 @@ for (const port of [8089, 54340]) {
   server.unref();
 }
 LOOPBACK09
+      # Preserve npm sibling package lookup inside the read-only dependency mount.
       "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs |
         timeout --kill-after=20s 12m docker run --rm -i --init --network none --user "$(id -u):$(id -g)" --shm-size 1g \
           --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,mode=1777 \
-          -v "$dir/links:/test:ro" -v "$browser_pkg:/pw:ro" \
-          -e HOME=/tmp -e PLAYWRIGHT_MODULE=/pw/playwright -e AF09_DISPOSABLE_STACK \
+          -v "$dir/links:/test:ro" -v "$browser_pkg:/deps/node_modules:ro" \
+          -e HOME=/tmp -e PLAYWRIGHT_MODULE=/deps/node_modules/playwright-core -e AF09_DISPOSABLE_STACK \
           "$image" node --import /test/local.mjs /test/check.mjs --run
       [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 8 ]]
       [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]

@@ -1,3 +1,9 @@
+## December 29, 2026 Pacific · V1 09 · Resolve the isolated Chromium driver · Draft only
+
+At 5bcbb755 the recovery stage passed again and the browser process received and validated the complete fixture. It stopped at startup with no sign-in evidence. The container mounted the browser dependencies under /pw, outside Node's sibling package search.
+
+Within the six approved files, updated e2e/automations-local/run.sh, e2e/automations-local/agentflow-09-acceptance.spec.ts and WORK_LOG.md. Keep the node_modules layout, check both package versions, load the Chromium driver directly and distinguish module loading from launch in sanitized logs. Verified module resolution and local Chromium startup on an empty page using local Core 1.62.0. Require the pinned 1.56.1 isolated GitHub job and all browser assertions. Production, the app and migration sources remain unchanged. Item 09 stays blocked.
+
 ## December 29, 2026 Pacific · V1 09 · Wait for the test identities · Draft only
 
 Draft #566 at 78ffc049 passed both original SMS histories and the new queue checks with eight committed histories, three review holds and zero dispatches. The browser read its input before local Auth finished preparing users. No browser sign-in occurred. The failed read at line 410 and closed pipe matched a delayed-input reproduction.

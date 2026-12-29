@@ -412,8 +412,9 @@ async function main() {
   // The disposable Auth process may still be creating users at browser startup.
   const data: Input = JSON.parse(await text(process.stdin));
   validate(data);
-  stage = "launch";
+  stage = "driver resolution";
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? "playwright") as typeof import("playwright-core");
+  stage = "launch";
   const browser = await chromium.launch({
     headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
     args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -432,7 +433,13 @@ main().catch((error: unknown) => {
   // Avoid credentials, response payloads, identities, URLs and driver call logs.
   const locations = error instanceof Error
     ? [...(error.stack ?? "").matchAll(/check[.]mjs:(\d+):\d+/g)].map(m => m[1]).slice(0, 5) : [];
-  const kind = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "check";
+  const message = error instanceof Error ? error.message : "";
+  const kind = error instanceof Error && error.name === "TimeoutError" ? "timeout"
+    : /Cannot find module/.test(message) ? "missing module"
+    : /Executable doesn't exist/.test(message) ? "missing executable"
+    : /Permission denied|EACCES/.test(message) ? "permission denied"
+    : /Target .* closed/.test(message) ? "browser closed"
+    : error instanceof Error && error.name === "AssertionError" ? "assertion" : "check";
   console.error("AgentFlow 09 failed at " + stage + ". No acceptance granted.", kind, locations);
   console.error("Observed API status counts", Object.fromEntries(observations));
   process.exitCode = 1;
