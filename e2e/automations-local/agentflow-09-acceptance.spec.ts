@@ -7,7 +7,8 @@ import type { Browser, Page, Response } from "playwright-core";
 
 const app = "http://127.0.0.1:8089";
 const api = "http://127.0.0.1:54340";
-const revision = "2b1d3b79f29dcc8785ce4252c485c60acd61d27d";
+// run.sh independently verifies this client input tree before building the app.
+const revision = "2c6e13a357eb0988bf2ac30fb3d590531ad57afe";
 const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver: "Agent" } as const;
 type Role = keyof typeof roles;
 const actors = Object.keys(roles) as Role[];
@@ -19,6 +20,13 @@ type Input = { revision: string } & Record<Agency, Fixture>;
 const label = (agency: Agency, role: Role) => "af09-" + agency + "-" + role + "@example.invalid";
 const marker = (agency: Agency, kind: string) => "AF09-" + agency + "-" + kind;
 let stage = "isolation";
+// Only allowlisted operation names, methods and status codes may reach the log.
+const observations = new Map<string, number>();
+const observed = new Map([
+  ["/auth/v1/token", "login"], ["/auth/v1/logout", "logout"],
+  ["/rest/v1/leads", "leads"], ["/rest/v1/notifications", "alerts"],
+  ["/rest/v1/rpc/conversation_inbox_revision", "inbox"], ["/rest/v1/messages", "history"],
+]);
 
 function validate(data: Input) {
   assert.equal(data.revision, revision);
@@ -44,10 +52,12 @@ function validate(data: Input) {
 }
 
 function permit(address: string, method: string) {
+  if (!URL.canParse(address)) return false;
   const url = new URL(address);
   if (url.username || url.password || url.protocol !== "http:") return false;
   if (url.origin === app) return ["GET", "HEAD"].includes(method);
   if (url.origin !== api) return false;
+  if (/^\/rest\/v1\/(messages|sms_dispatches)(?:\/|$)/.test(url.pathname)) return ["GET", "HEAD", "OPTIONS"].includes(method);
   if (url.pathname.startsWith("/rest/v1/")) return ["GET", "POST", "HEAD", "PATCH", "OPTIONS"].includes(method);
   if (url.pathname === "/auth/v1/user") return ["GET", "OPTIONS"].includes(method);
   return ["/auth/v1/token", "/auth/v1/logout"].includes(url.pathname) && ["POST", "OPTIONS"].includes(method);
@@ -80,6 +90,9 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
       }
     }
     if (permit(request.url(), request.method())) return route.continue();
+    // The pinned index links Inter. Block its stylesheet like every external request.
+    if (url.origin === "https://fonts.googleapis.com" && url.pathname === "/css2" &&
+        request.resourceType() === "stylesheet" && request.method() === "GET") return route.abort("blockedbyclient");
     // Background phone, preview and mail functions are not part of this exercise.
     if (url.origin !== api || !url.pathname.startsWith("/functions/v1/")) problems.add("unexpected destination");
     if (url.pathname === "/functions/v1/twilio-sms" && request.method() === "POST") {
@@ -97,39 +110,64 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
     return socket.close();
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.on("response", response => {
+    const name = observed.get(new URL(response.url()).pathname);
+    const method = response.request().method();
+    if (!name || !["GET", "POST", "PATCH"].includes(method)) return;
+    const key = role + " " + name + " " + method + " " + response.status();
+    observations.set(key, (observations.get(key) ?? 0) + 1);
+  });
+  page.setDefaultTimeout(30000);
   return page;
 }
 
 async function login(page: Page, agency: Agency, role: Role, user: User) {
-  await page.goto(app + "/login", { waitUntil: "domcontentloaded" });
+  // The second sign-in uses the still-mounted login page after normal logout.
+  if (page.url() === "about:blank") await page.goto(app + "/login", { waitUntil: "domcontentloaded" });
+  await page.waitForURL(u => u.origin === app && u.pathname === "/login");
   await page.locator("#login-email").fill(label(agency, role));
   await page.locator("#login-password").fill(user.password);
   await Promise.all([
     page.waitForResponse(r => isApi(r, "/auth/v1/token") && new URL(r.url()).searchParams.get("grant_type") === "password"),
     page.getByRole("button", { name: /^sign in$/i }).click(),
   ]);
-  await page.waitForURL(u => u.origin === app && u.pathname !== "/login");
+  stage = agency + " " + role + " dashboard and account";
+  await page.waitForURL(u => u.origin === app && u.pathname === "/dashboard");
   const menu = page.getByRole("button", { name: /^Account menu,/ });
   await menu.click();
   await page.getByText(label(agency, role), { exact: true }).first().waitFor();
   await menu.click();
 }
 
-function verifiedRead(page: Page, fixture: Fixture, role: Role) {
-  return page.waitForResponse(r => {
+async function verifiedRead(page: Page, fixture: Fixture, role: Role) {
+  const response = await page.waitForResponse(r => {
     if (!isApi(r, "/rest/v1/rpc/conversation_inbox_revision")) return false;
     const body = r.request().postDataJSON();
     return body.p_actor === fixture.users[role].id && body.p_viewer === body.p_actor &&
       body.p_org === fixture.org && body.p_role === roles[role];
   });
+  assert.match(await response.json(), /^[a-f0-9]{32}:[a-f0-9]{32}$/);
 }
 
-async function navigate(page: Page, fixture: Fixture, role: Role, id: string) {
+// A failed deep-link request also shows the denial screen. Require a successful,
+// org-filtered query with the expected rows before counting any result.
+async function scopedLead(page: Page, fixture: Fixture, id: string, visible: boolean) {
+  const response = await page.waitForResponse(r => {
+    if (!isApi(r, "/rest/v1/leads", "GET")) return false;
+    const search = new URL(r.url()).searchParams;
+    return search.get("id") === "in.(" + id + ")" && search.get("organization_id") === "eq." + fixture.org;
+  });
+  const rows = await response.json();
+  assert(Array.isArray(rows));
+  assert.deepEqual(rows.map(row => row.id), visible ? [id] : []);
+}
+
+async function navigate(page: Page, fixture: Fixture, role: Role, id: string, visible: boolean) {
   await Promise.all([
-    verifiedRead(page, fixture, role),
+    scopedLead(page, fixture, id, visible),
     page.goto(app + "/conversations?contactId=" + id, { waitUntil: "domcontentloaded" }),
   ]);
+  await verifiedRead(page, fixture, role);
 }
 
 const preview = (page: Page, value: string) => page.locator("button").filter({ hasText: value });
@@ -139,6 +177,7 @@ const composer = (page: Page) => page.getByPlaceholder("Type SMS message…", { 
 
 async function allowed(page: Page, agency: Agency, kind = "history") {
   await thread(page, marker(agency, kind)).waitFor();
+  if (kind === "history") await thread(page, marker(agency, "latest")).waitFor();
   await preview(page, marker(agency, kind === "history" ? "latest" : kind)).waitFor();
 }
 
@@ -157,20 +196,86 @@ async function denied(page: Page, agency: Agency) {
   assert.equal(await composer(page).count(), 0);
 }
 
-async function transfer(admin: Page, fixture: Fixture) {
+const drawer = (page: Page) => page.locator("#notifications-drawer");
+const smsAlert = (page: Page) => drawer(page).locator("button").filter({ hasText: "New Text Message" });
+const bell = (page: Page) => page.locator('button[aria-controls="notifications-drawer"]');
+
+async function ownerAlert(page: Page, fixture: Fixture, read: boolean) {
+  const [verified] = await Promise.all([
+    page.waitForResponse(r => checkedAlerts(r, fixture)),
+    bell(page).click(),
+  ]);
+  const rows = await verified.json();
+  assert(Array.isArray(rows) && rows.length === 1);
+  const row = rows[0];
+  assert(row.metadata?.contact_id === fixture.lead && row.metadata?.contact_type === "lead" &&
+    row.user_id === fixture.users.owner.id && row.organization_id === fixture.org && row.read === read);
+  const item = smsAlert(page);
+  await item.waitFor();
+  assert.equal(await item.locator('[aria-label="Unread"]').count(), read ? 0 : 1);
+  assert(!/AF09-|Cedar Primary|Harbor Primary/.test(await item.innerText()));
+  return row.id as string;
+}
+
+function checkedAlerts(r: Response, fixture: Fixture) {
+  if (!isApi(r, "/rest/v1/notifications", "GET")) return false;
+  const params = new URL(r.url()).searchParams;
+  return params.get("type") === "eq.inbound_sms" && params.get("organization_id") === "eq." + fixture.org &&
+    params.get("user_id") === "eq." + fixture.users.owner.id && params.get("id")?.startsWith("in.(") === true;
+}
+
+async function readAlert(page: Page, fixture: Fixture) {
+  const id = await ownerAlert(page, fixture, false);
+  await Promise.all([
+    page.waitForResponse(r => {
+      if (!isApi(r, "/rest/v1/notifications", "PATCH")) return false;
+      const params = new URL(r.url()).searchParams;
+      return params.get("id") === "eq." + id && params.get("user_id") === "eq." + fixture.users.owner.id &&
+        r.request().postDataJSON()?.read === true;
+    }),
+    page.waitForURL(u => u.origin === app && u.pathname === "/leads/" + fixture.lead),
+    smsAlert(page).click(),
+  ]);
+  await drawer(page).waitFor({ state: "detached" });
+  return id;
+}
+
+async function alertRevoked(page: Page, fixture: Fixture, id: string) {
+  // The mounted drawer rechecks every 12 seconds. A failed or missing read cannot pass.
+  await page.waitForResponse(async r => {
+    if (!checkedAlerts(r, fixture) || new URL(r.url()).searchParams.get("id") !== "in.(" + id + ")") return false;
+    const rows = await r.json();
+    return Array.isArray(rows) && rows.length === 0;
+  });
+  await smsAlert(page).waitFor({ state: "detached" });
+  await drawer(page).waitFor();
+  await page.keyboard.press("Escape");
+  await drawer(page).waitFor({ state: "detached" });
+}
+
+async function prepareTransfer(admin: Page, fixture: Fixture) {
   await admin.goto(app + "/leads/" + fixture.lead, { waitUntil: "domcontentloaded" });
+  // The edit button appears before the editor finishes loading and resets its mode.
+  const assignmentLabel = admin.locator("label").filter({ hasText: /^Assigned Agent$/ });
+  await assignmentLabel.waitFor();
   await admin.getByRole("button", { name: /^edit$/i }).click();
-  const field = admin.locator("label").filter({ hasText: /^Assigned Agent$/ }).locator("..").locator("select");
+  const field = assignmentLabel.locator("..").locator("select");
   const next = fixture.users.receiver.id;
+  await field.locator('option[value="' + fixture.users.owner.id + '"]').waitFor({ state: "attached" });
   assert.equal(await field.inputValue(), fixture.users.owner.id);
   await field.selectOption({ value: next });
-  const [saved] = await Promise.all([
-    admin.waitForResponse(r => isApi(r, "/rest/v1/leads", "PATCH") &&
-      new URL(r.url()).searchParams.get("id") === "eq." + fixture.lead),
-    admin.getByRole("button", { name: /^save$/i }).click(),
-  ]);
-  assert(assignment(new URL(saved.url()), saved.request().postDataJSON(), fixture));
-  await field.waitFor({ state: "detached" });
+  return async () => {
+    const [saved] = await Promise.all([
+      admin.waitForResponse(r => isApi(r, "/rest/v1/leads", "PATCH") &&
+        new URL(r.url()).searchParams.get("id") === "eq." + fixture.lead),
+      admin.getByRole("button", { name: /^save$/i }).click(),
+    ]);
+    const url = new URL(saved.url());
+    assert(assignment(url, saved.request().postDataJSON(), fixture));
+    const row = await saved.json();
+    assert(row.id === fixture.lead && row.organization_id === fixture.org && assignment(url, row, fixture));
+    await field.waitFor({ state: "detached" });
+  };
 }
 
 async function signOut(page: Page, agency: Agency) {
@@ -187,51 +292,71 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
   const fixture = data[agency];
   const other = agency === "cedar" ? "harbor" : "cedar";
   const pages = {} as Record<Role, Page>;
+  let alertId: string | undefined;
   try {
     for (const role of actors) {
       stage = agency + " " + role + " sign-in";
       const page = pages[role] = await open(browser, problems, fixture, role);
       await login(page, agency, role, fixture.users[role]);
-      stage = agency + " " + role + " scope";
-      await navigate(page, fixture, role, role === "receiver" ? fixture.control : fixture.lead);
+      if (role === "owner") {
+        stage = agency + " unread alert and contact link";
+        alertId = await readAlert(page, fixture);
+      }
+      stage = agency + " " + role + " permitted thread";
+      await navigate(page, fixture, role, role === "receiver" ? fixture.control : fixture.lead, true);
       await allowed(page, agency, role === "receiver" ? "control" : "history");
       await absent(page, other, ["history", "latest", "control"]);
-      await navigate(page, fixture, role, data[other].lead);
+      stage = agency + " " + role + " cross-agency denial";
+      await navigate(page, fixture, role, data[other].lead, false);
       await denied(page, other);
-      await navigate(page, fixture, role, fixture.lead);
+      stage = agency + " " + role + " assigned scope";
+      await navigate(page, fixture, role, fixture.lead, role !== "receiver");
       if (role === "receiver") await denied(page, agency);
       else await allowed(page, agency);
+      console.log(agency + " " + role + " normal login, positive control and cross-agency denial passed");
     }
     const { admin, leader, owner, receiver } = pages;
+    stage = agency + " lead editor";
+    const save = await prepareTransfer(admin, fixture);
     stage = agency + " open draft";
-    await owner.waitForFunction(() => {
-      const draft = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="SMS message"]');
-      return !!draft && !draft.disabled;
-    });
+    await composer(owner).waitFor();
+    await owner.getByText("Texting unavailable.", { exact: true }).waitFor({ state: "detached" });
     await composer(owner).fill(marker(agency, "draft"));
     await verifiedRead(owner, fixture, "owner");
     assert.equal(await composer(owner).inputValue(), marker(agency, "draft"));
     stage = agency + " offline";
     await receiver.context().setOffline(true);
     await receiver.waitForFunction(() => !navigator.onLine);
+    await receiver.getByText("Couldn’t verify conversation access. Rechecking automatically.", { exact: true }).waitFor();
+    stage = agency + " retained read state";
+    assert(alertId && await ownerAlert(owner, fixture, true) === alertId);
     assert.equal(problems.size, 0);
-    stage = agency + " assignment";
-    await transfer(admin, fixture);
-    stage = agency + " revocation without reload";
+    stage = agency + " transfer and revocation";
+    await Promise.all([
+      alertRevoked(owner, fixture, alertId),
+      scopedLead(owner, fixture, fixture.lead, false),
+      scopedLead(leader, fixture, fixture.lead, false),
+      save(),
+    ]);
     await denied(owner, agency);
     await denied(leader, agency);
+    console.log(agency + " alert read, transfer, open draft, owner, leader and alert removal passed");
     stage = agency + " reconnect";
-    await Promise.all([verifiedRead(receiver, fixture, "receiver"), receiver.context().setOffline(false)]);
+    await Promise.all([
+      scopedLead(receiver, fixture, fixture.lead, true),
+      verifiedRead(receiver, fixture, "receiver"),
+      receiver.context().setOffline(false),
+    ]);
     await allowed(receiver, agency);
     assert.equal(await composer(receiver).inputValue(), "");
     await verifiedRead(owner, fixture, "owner");
     await denied(owner, agency);
-    await navigate(owner, fixture, "owner", fixture.lead);
+    await navigate(owner, fixture, "owner", fixture.lead, false);
     await denied(owner, agency);
     stage = agency + " sign-out and account change";
     await signOut(receiver, agency);
     await login(receiver, agency, "owner", fixture.users.owner);
-    await navigate(receiver, fixture, "owner", fixture.lead);
+    await navigate(receiver, fixture, "owner", fixture.lead, false);
     await denied(receiver, agency);
     assert.equal(problems.size, 0);
     console.log(agency + " login, cross-agency denial, transfer, reconnect and account change passed");
@@ -247,11 +372,14 @@ async function main() {
     assert(permit(api + "/rest/v1/leads?id=eq.fixture", "PATCH"));
     for (const destination of [app + ".invalid", "https://example.invalid", api + "/functions/v1/twilio-sms",
       api + "/auth/v1/signup", "http://127.0.0.1:8088/login", "http://user@127.0.0.1:8089/login"]) {
-      assert.throws(() => assert(permit(destination, "POST")));
+      assert(!permit(destination, "POST"));
     }
     assert(!permit("http://example.invalid:8089/login", "GET"));
     assert(!permit("http://127.0.0.1:8089@example.invalid/login", "GET"));
     assert(!permit(api + "/rest/v1/leads", "DELETE"));
+    assert(!permit(api + "/rest/v1/messages", "POST"));
+    assert(!permit(api + "/rest/v1/sms_dispatches", "PATCH"));
+    assert(!permit("https://fonts.googleapis.com/css2", "GET"));
     assert(!permit(api + "/functions/v1/twilio-sms-webhook", "POST"));
     assert.throws(() => validate({} as Input));
     // In-memory parser controls only. There are no user records or sessions.
@@ -297,8 +425,12 @@ async function main() {
   }
 }
 
-main().catch(() => {
+main().catch((error: unknown) => {
   // Avoid credentials, response payloads, identities, URLs and driver call logs.
-  console.error("AgentFlow 09 failed at " + stage + ". No acceptance granted.");
+  const locations = error instanceof Error
+    ? [...(error.stack ?? "").matchAll(/check[.]mjs:(\d+):\d+/g)].map(m => m[1]).slice(0, 5) : [];
+  const kind = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "check";
+  console.error("AgentFlow 09 failed at " + stage + ". No acceptance granted.", kind, locations);
+  console.error("Observed API status counts", Object.fromEntries(observations));
   process.exitCode = 1;
 });

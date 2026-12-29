@@ -1,3 +1,13 @@
+## December 29, 2026 Pacific · V1 09 · Isolated recovery and signed-in transfer checks · Draft only
+
+Chris approved six test and documentation files for draft #566 after the previous checks passed. Codex continues item 09. Item 01 stays passive. The 12-file queue candidate 2c6e13a3 passed 17 GitHub workflows with 37 successful and six skipped checks over main afb67d58. Those runs did not execute the new browser and queue stages.
+
+Updated implementation_plan.md, e2e/automations-local/run.sh, e2e/automations-local/agentflow-09-acceptance.spec.ts, docs/operations/agentflow-09-acceptance.md and WORK_LOG.md. Added e2e/automations-local/agentflow-09-fixture.mjs. Preserved the two original SMS histories. Added independent disposable recovery and browser stages with pinned source, an isolated client, two synthetic agencies, eight ordinary logins and UI transfers. No workflow, application, policy or migration edits. No hosted database, deployment or provider changes.
+
+Local checks passed for runner syntax, strict test types, root npx tsc --noEmit on the references-only copy, offline guards, fixture SQL with local platform substitutes, selector checks and the compiled sign-in screen. The test bundle excludes the provider SDK. Local Docker was unavailable. Require both new stages and review all GitHub results on the published test revision before counting signed-in evidence.
+
+Release remains blocked on the full acceptance matrix, independent inbound and STOP coverage during outages, source and release package review, recovery controls and explicit production approval. Temporary project cleanup remains separate.
+
 ## December 29, 2026 Pacific · V1 09 · Encrypted inbound holding queue · Local candidate
 
 **Scope.** Chris approved local work and isolated tests for the queue and signed-in checks, including #APPROVE_RLS_CHANGE only on the two new private tables. Draft #566 remains at 2b1d3b79 over main afb67d58. This candidate is unpublished. No changes to the first 13 SQL inputs, existing policies, outbound sender, live traffic or hosted systems for this fix.

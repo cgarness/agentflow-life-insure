@@ -1,3 +1,27 @@
+# December 29, 2026 Pacific · V1 09 · Approved test-only integration
+
+Chris approved the six paths and publication to existing draft #566 after the prior GitHub checks pass. Owner Codex. Item 01 remains passive. No new project, paid resource, live change or provider traffic.
+
+## Approved scope for item 09
+
+Use the existing isolated GitHub test environment for real browser sign-in. Its [test script](https://github.com/cgarness/agentflow-life-insure/blob/2c6e13a357eb0988bf2ac30fb3d590531ad57afe/e2e/automations-local/run.sh) starts local Supabase Auth, PostgREST and PostgreSQL on an internal Docker network. The existing [SMS workflow](https://github.com/cgarness/agentflow-life-insure/blob/2c6e13a357eb0988bf2ac30fb3d590531ad57afe/.github/workflows/automation-sms-eligibility.yml) installs Chromium. This gives us a test environment without a second hosted Supabase project. The current workflow ends without running the new two-agency exercise or the new queue tests.
+
+### Approved test-only changes
+
+Keep the same draft. Preserve the existing two database histories and all current assertions. A new isolated stage would add the new queue migration and SQL checks on disposable loopback databases only. Use a fresh fixture for the Deno recovery scenario and another for the signed-in exercise. Verify applied file hashes, blocked external traffic, disabled provider jobs and no live environment inputs. Use the actual built client, regular sign-in and eight temporary users across two agencies. Create no Super Admin. Never send texts, place calls, use customer records, inject sessions or expose fixture credentials.
+
+| Repository file | Intended change |
+| --- | --- |
+| `implementation_plan.md` | Record the baseline, isolation, evidence and stop conditions. |
+| `e2e/automations-local/run.sh` | Run the retention and browser checks on isolated fixtures through the existing SMS workflow. Keep all older checks. |
+| `e2e/automations-local/agentflow-09-fixture.mjs` | Create the two test agencies, eight accounts and synthetic histories. Supply temporary login details in memory only. |
+| `e2e/automations-local/agentflow-09-acceptance.spec.ts` | Bind the test to verified client files, preserve isolation and exercise normal sign-in, transfer, revocation, reconnect and account switching. |
+| `docs/operations/agentflow-09-acceptance.md` | Record which scenarios were exercised and what remains open. |
+| `WORK_LOG.md` | Record results and limits without marking the release complete. |
+
+This change does not add a workflow or modify production code. Before running it, verify the runner can enforce the required network isolation and stay within existing usage limits. Stop if it needs a paid service, extra privileges or another repository path.
+
+
 # December 29, 2026 Pacific · V1 09 · Retain incoming SMS during a writer pause
 
 **Local candidate only.** Chris approved the 12 paths below and #APPROVE_RLS_CHANGE only for the two new private tables. Codex continues item 09 from draft #566 at `2b1d3b79f29dcc8785ce4252c485c60acd61d27d` over main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Item 01 stays passive. Freeze the earlier 13 SQL inputs. Use isolated, synthetic local tests. No publication, hosted changes, provider calls, spending, cleanup or live operation under this approval.

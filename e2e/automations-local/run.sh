@@ -20,7 +20,57 @@ esac
 if [[ $mode == sms-eligibility && -z ${SMS_TEST_HISTORY:-} ]]; then
   SMS_TEST_HISTORY=128 bash e2e/automations-local/run.sh sms-eligibility
   SMS_TEST_HISTORY=136 bash e2e/automations-local/run.sh sms-eligibility
+  # Item 09 is pinned to this draft's reviewed application, not to unrelated
+  # future feature branches. A manual run still needs both full SMS histories.
+  if [[ ${GITHUB_REF:-} == refs/pull/566/merge || ${AF09_RUN_ISOLATED:-} == 1 ]]; then
+    failed=0
+    for check in recovery browser; do
+      SMS_TEST_HISTORY=136 AF09_STAGE="$check" bash e2e/automations-local/run.sh sms-eligibility || failed=1
+    done
+    (( failed == 0 )) || exit 1
+  fi
   exit
+fi
+# Verify the inputs in a shallow Actions checkout without fetching another
+# revision. A directory object covers every file name, mode and blob below it.
+if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
+  [[ $SMS_TEST_HISTORY == 136 && ( $AF09_STAGE == recovery || $AF09_STAGE == browser ) ]]
+  [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
+  [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
+  export AF09_DISPOSABLE_STACK=2c6e13a357eb0988bf2ac30fb3d590531ad57afe
+  paths=()
+  while read -r expected path; do
+    [[ $(git rev-parse "HEAD:$path") == "$expected" ]] || {
+      echo "Unreviewed item 09 input: $path" >&2; exit 1;
+    }
+    paths+=("$path")
+  done <<'PINNED09'
+bdf1d742050bef7e113c8a604c3370da382b1516 src
+7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
+cef94e023a1762983c4aeef26e071f34572fa3fd index.html
+f42a9d5bdfe7183b95f3f996ba0bd83f1536dc06 package.json
+6ca66765b58c0c4ed6eb1698f8fff15a00d3bd54 package-lock.json
+6b68d80b7d92d0c4a5d774897f2bedfa95b42669 tsconfig.json
+3133162c20350e1741b94b8d2ff77b811bec8363 tsconfig.node.json
+51f581dd91641b4c1f1219f646788e73cf6bf00c tsconfig.app.json
+bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
+2aa7205d4b402a1bdfbe07110c61df920b370066 postcss.config.js
+0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
+98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
+f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
+47abe1fa0a61414000741325862da0293b9ea53a supabase/migrations
+277bc1219adaaf6f2b61d3b811dc99ce8a3c4566 supabase/functions
+c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sql
+08b40b75e95f0812a4146b9b909e17526270166f scripts/tests/automations/inbound-sms-retention.ts
+205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
+40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
+b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
+50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
+PINNED09
+  paths+=(e2e/automations-local/{agentflow-09-fixture.mjs,agentflow-09-acceptance.spec.ts,run.sh})
+  git diff --quiet HEAD -- "${paths[@]}"
+  [[ -z $(git ls-files --others -- "${paths[@]}") ]]
+  echo "AgentFlow 09 • $AF09_STAGE • reviewed client and migration objects confirmed"
 fi
 dir=$(mktemp -d)
 prefix="af-auto-test-$$"
@@ -201,6 +251,161 @@ PYHISTORY
         --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 "scripts/tests/automations/$suite.ts"
     done
   }
+  run_item09() {
+    # Fresh 136 history and three approved drafts. Install changes 4–14
+    # without reusing the committed records of either earlier regression run.
+    local file pid anon browser_pkg
+    local retention=supabase/migrations/20261230010000_inbound_sms_retention.sql
+    for file in "$handoff" "$number_preview" "$inbound_receipt" "$session_guards" \
+      "$agreement_subject" "$group_privacy" "$recovery" \
+      supabase/migrations/{20261228185000_conversation_access_revision,20261228190000_scoped_global_search,20261229031500_conversation_inbox_revision}.sql \
+      "$retention"; do
+      "${sql[@]}" -1 -f - < "$file"
+    done
+    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    # Restart only this job's disposable API so it sees all grants, the
+    # pre-request hook and the functions added above on its first request.
+    docker restart "$rest" >/dev/null
+    kill -0 "${processes[0]}"
+    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
+      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
+      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
+    "${clean[@]}" node --input-type=module <<'READY09'
+import { settings } from './e2e/automations-local/fixture.mjs';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+if (settings.API_URL !== 'http://127.0.0.1:54340') throw Error('Loopback required');
+for (let i = 0; i < 50; i++) {
+  try {
+    const result = await fetch(settings.API_URL + '/rest/v1/rpc/claim_inbound_sms', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(2500),
+      headers: { authorization: 'Bearer ' + settings.SERVICE_ROLE_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ p_org: randomUUID(), p_sid: null }),
+    });
+    if (result.ok && await result.json() === null) process.exit(0);
+  } catch { /* Wait for the fresh schema cache without printing credentials. */ }
+  await delay(300);
+}
+throw Error('Disposable API did not confirm the new queue');
+READY09
+    if [[ $AF09_STAGE == recovery ]]; then
+      "${sql[@]}" -f - < supabase/tests/inbound_sms_retention.sql
+      "${clean[@]}" "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock \
+        --import-map=e2e/automations-local/import-map.json --allow-env --allow-read \
+        --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/inbound-sms-retention.ts
+    else
+      # No privileged key in the app, browser or fixture output. The only
+      # browser links to the host are two Unix sockets to fixed loopback ports.
+      local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
+      local image=mcr.microsoft.com/playwright:v1.56.1-noble
+      browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
+      [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
+      env -i PATH="$PATH" HOME="$dir" node --experimental-strip-types "$spec" --self-test
+      docker pull --quiet "$image" >/dev/null
+      mkdir "$dir/links"
+      # Strip types on the same Node version that ran the offline checks.
+      node --input-type=module - "$spec" >"$dir/links/check.mjs" <<'STRIP09'
+import { stripTypeScriptTypes } from 'node:module';
+import { readFileSync } from 'node:fs';
+process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[2], 'utf8')));
+STRIP09
+      node --check "$dir/links/check.mjs"
+      anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
+      env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" \
+        VITE_SUPABASE_URL=http://127.0.0.1:54340 node --input-type=module - "$dir" <<'SITE09' &
+import { build, preview } from 'vite';
+import { createServer, createConnection } from 'node:net';
+import { resolve } from 'node:path';
+const dir = process.argv[2];
+// The local config substitutes the standard Voice wrapper. Also close the
+// recorder's relative import and the direct SDK import in the inbounds room.
+const fake = resolve('e2e/team-open-local/fakeTwilioVoice.ts');
+const disabled = '\0agentflow-09-no-voice-sdk';
+const noVoice = {
+  name: 'af09-disable-voice', enforce: 'pre',
+  resolveId(source, importer) {
+    if (source === './twilio-voice' && importer?.endsWith('/src/lib/browser-recording.ts')) return fake;
+    if (source === '@twilio/voice-sdk') return disabled;
+  },
+  load(id) {
+    if (id === disabled) return 'export class Device { constructor() { throw Error("Voice disabled in test") } } export const Call = {};';
+  },
+  generateBundle(_, bundle) {
+    const files = Object.values(bundle);
+    const modules = new Set(files.flatMap(file => Object.keys(file.modules || {})));
+    const js = files.map(file => file.code || '').join('\n');
+    const key = process.env.VITE_SUPABASE_ANON_KEY;
+    if (!modules.has(fake) || [...modules].some(id => id.includes('@twilio/voice-sdk') || id.endsWith('/src/lib/twilio-voice.ts')) ||
+        !js.includes(key) || !js.includes(process.env.VITE_SUPABASE_URL) ||
+        /https?:\/\/[a-z0-9]{20}\.supabase\.co/.test(js) ||
+        [...js.matchAll(/eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g)].some(m => m[0] !== key)) {
+      this.error('Unexpected provider, endpoint or client credentials in isolated build');
+    }
+  },
+};
+const config = {
+  plugins: [noVoice],
+  configFile: 'e2e/team-open-local/vite.local.config.ts',
+  build: { outDir: dir + '/site', emptyOutDir: false, sourcemap: false },
+  logLevel: 'error',
+};
+await build(config);
+await preview({ ...config, preview: {
+  host: '127.0.0.1', port: 8089, strictPort: true,
+  headers: { 'Content-Security-Policy': "default-src 'self'; connect-src 'self' http://127.0.0.1:54340; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src 'none'; worker-src 'none'" },
+} });
+for (const port of [8089, 54340]) {
+  createServer(socket => {
+    const local = createConnection(port, '127.0.0.1');
+    local.on('error', () => socket.destroy());
+    socket.on('error', () => local.destroy());
+    socket.on('close', () => local.destroy());
+    socket.pipe(local).pipe(socket);
+  }).listen(dir + '/links/' + port + '.sock');
+}
+SITE09
+      pid=$!
+      processes+=("$pid")
+      for _ in {1..150}; do
+        kill -0 "$pid"
+        [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]] && break
+        sleep 1
+      done
+      [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]]
+      curl --noproxy '*' --fail --silent http://127.0.0.1:8089/login >/dev/null
+      cat >"$dir/links/local.mjs" <<'LOOPBACK09'
+import { createConnection, createServer } from 'node:net';
+import { once } from 'node:events';
+import { networkInterfaces } from 'node:os';
+if (Object.values(networkInterfaces()).flat().some(x => !x.internal)) throw Error('Network isolation required');
+for (const port of [8089, 54340]) {
+  const server = createServer(socket => {
+    const local = createConnection('/test/' + port + '.sock');
+    local.on('error', () => socket.destroy());
+    socket.on('error', () => local.destroy());
+    socket.on('close', () => local.destroy());
+    socket.pipe(local).pipe(socket);
+  });
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  server.unref();
+}
+LOOPBACK09
+      "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs |
+        timeout --kill-after=20s 12m docker run --rm -i --init --network none --user "$(id -u):$(id -g)" --shm-size 1g \
+          --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,mode=1777 \
+          -v "$dir/links:/test:ro" -v "$browser_pkg:/pw:ro" \
+          -e HOME=/tmp -e PLAYWRIGHT_MODULE=/pw/playwright -e AF09_DISPOSABLE_STACK \
+          "$image" node --import /test/local.mjs /test/check.mjs --run
+      [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 8 ]]
+      [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]
+      [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 6 ]]
+      echo 'PASS 8 signed-in users, 6 unchanged message records by count, zero calls'
+    fi
+    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    echo "PASS item 09 $AF09_STAGE on the isolated 136 migration history, zero sends"
+  }
   if [[ $SMS_TEST_HISTORY == 136 ]]; then
     [[ $(docker inspect -f '{{index .Config.Labels "agentflow-test"}}' "$db") == automations ]]
     [[ $(docker network inspect -f '{{.Internal}}' "$network") == true ]]
@@ -227,7 +432,11 @@ PYJOB
       fi
       "${sql[@]}" -1 -f - < "$file"
     done <"$dir/history"
-    run_sms_receipts
+    if [[ -n ${AF09_STAGE:-} ]]; then
+      run_item09
+    else
+      run_sms_receipts
+    fi
     exit
   fi
 fi
