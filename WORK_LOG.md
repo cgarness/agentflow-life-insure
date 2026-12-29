@@ -1,3 +1,13 @@
+## December 28, 2026 Pacific · V1 09 · Inbox dispatch assertion · Local verification
+
+**Failure.** On draft #566 at 1d969220, [the isolated SMS job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52443682446/job/162232679223) failed the last inbox assertion. Its first database history had already run the sender simulations and verified that their receipts survived rollback. The inbox test assumed an empty dispatch table. The production Vite build passed and the app comparison found 71 existing TypeScript diagnostics on both main and the draft with zero additions.
+
+**Change.** Updated supabase/tests/conversation_inbox_revision.sql, implementation_plan.md and WORK_LOG.md. The test captures all synthetic dispatches before inserting fixtures. After resetting the role, it compares the complete ordered records for every agency. Both empty snapshots must agree. The test keeps its original isolation check and rolls back. No change to the app, migrations, workflows or access rules.
+
+**Verification.** Reproduced the old failure with 29 pre-existing synthetic receipts on loopback PostgreSQL. The revised test passed with zero and 29 prior receipts and rejected a new row, an edit, a deletion and a same-count replacement. The root TypeScript check and patch checks passed. The local 13-migration rehearsal preserved 161 original entries on forced abort and verified 174 after reapplication. All 10 SQL suites, both 208-check transfer runs, STOP replay and cold recovery passed. All 1,772 restored files matched, and the restored inbox passed 40 authorized reads, 80 denials and 32 activity checks.
+
+**Hold.** Verify both GitHub histories on the corrected test. Hosted proof for all 13 changes, managed recovery, source and package review, SMS cutover controls and release authorization remain open. No hosted write, live send, merge, deployment or temporary project action.
+
 ## December 28, 2026 Pacific · V1 09 · Inbox refresh and recovery · Local verification
 
 **Scope.** Chris approved finishing the active build separately from removal of the previous test project. Codex continues fix/09-ordinary-sms-visibility from draft #566 at 37b72bae on main afb67d58. Item 01 remains passive. The draft's 14 workflow passes and hosted rehearsal of twelve changes predate this update. Current production has 161 migration entries and 86 active functions. The three primary aliases serve 93fcf667 and the secondary intentionally remains at d47ecc8e. No production writes, provider traffic, remote migration, merge or deployment.

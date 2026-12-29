@@ -1,3 +1,11 @@
+# December 28, 2026 Pacific · V1 09 · Preserve earlier simulated SMS receipts
+
+Codex is continuing the only active build on draft #566, fix/09-ordinary-sms-visibility at 1d969220 over main afb67d58. Item 01 stays in passive verification. The 128-migration path retains earlier simulated sends while the other path starts the same test without those records. The final inbox assertion assumed both histories were empty.
+
+1. In supabase/tests/conversation_inbox_revision.sql, take a transaction-local snapshot before any fixtures and compare every dispatch field after the access checks, ordered by the composite primary key. Require identical contents across all agencies, including empty history. Keep the synthetic-only guard, role checks, rollback and all other assertions intact.
+2. Reproduce the failure locally, exercise empty and prepopulated histories, and inject an extra receipt, an edit, a deletion and a replacement. Recheck the 13 migration inputs, SQL suites, recovery, root TypeScript check and patch. Record the evidence in WORK_LOG.md.
+3. Limit the change to this plan, that test and the work log. Keep the app, migration files, workflow configuration, hosted projects and release controls unchanged. Publish only to this draft with Chris’s authorization and verify its new GitHub runs.
+
 # December 28, 2026 Pacific · V1 09 · Inbox updates without row publication
 
 Chris approved finishing this build separately from rehearsal cleanup. Codex owns 09 on fix/09-ordinary-sms-visibility, draft #566 at 37b72bae over afb67d58. Keep 01 passive, the existing release holds and the temporary project untouched. The 14 passing workflows and hosted SQL rehearsal belong to the preceding revision. Do not replay reconciliation. Separate authorization is required to publish and to release.

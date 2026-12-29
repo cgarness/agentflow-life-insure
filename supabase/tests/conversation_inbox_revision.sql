@@ -8,6 +8,12 @@ DO $$ BEGIN
 END $$;
 SET LOCAL statement_timeout = '30s';
 
+-- The sender rehearsal leaves synthetic receipts in one history. Compare
+-- every field of every receipt, including those outside the test agencies.
+CREATE TEMP TABLE inbox_dispatch_baseline ON COMMIT DROP AS
+SELECT jsonb_agg(to_jsonb(d) ORDER BY d.organization_id,d.request_key) AS receipts
+FROM public.sms_dispatches d;
+
 CREATE FUNCTION pg_temp.rid(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT ('09000200-12ab-4abc-8def-' || lpad(n::text,12,'0'))::uuid
 $$;
@@ -199,5 +205,9 @@ SELECT pg_temp.expect_revision(pg_temp.revision(12)='refresh','stale claims');
 SELECT pg_temp.revision_as(13);
 SELECT pg_temp.expect_revision(pg_temp.revision(13) IS NULL,'signed out');
 RESET ROLE;
-SELECT pg_temp.expect_revision(NOT EXISTS (SELECT FROM public.sms_dispatches),'no sends');
+SELECT pg_temp.expect_revision(
+  (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.organization_id,d.request_key)
+   FROM public.sms_dispatches d)
+  IS NOT DISTINCT FROM (SELECT receipts FROM pg_temp.inbox_dispatch_baseline),
+  'no sends or changes to prior dispatches');
 ROLLBACK;
