@@ -2,7 +2,7 @@
 // docs/operations/agentflow-09-acceptance.md. No login stubs, saved sessions or sender calls.
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import type { Browser, Page, Response } from "playwright-core";
 
 const app = "http://127.0.0.1:8089";
@@ -22,6 +22,7 @@ const marker = (agency: Agency, kind: string) => "AF09-" + agency + "-" + kind;
 let stage = "isolation";
 // Only allowlisted operation names, methods and status codes may reach the log.
 const observations = new Map<string, number>();
+const activeRole = new WeakMap<Page, Role>();
 const observed = new Map([
   ["/auth/v1/token", "login"], ["/auth/v1/logout", "logout"],
   ["/rest/v1/leads", "leads"], ["/rest/v1/notifications", "alerts"],
@@ -114,7 +115,7 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
     const name = observed.get(new URL(response.url()).pathname);
     const method = response.request().method();
     if (!name || !["GET", "POST", "PATCH"].includes(method)) return;
-    const key = role + " " + name + " " + method + " " + response.status();
+    const key = (activeRole.get(page) ?? role) + " " + name + " " + method + " " + response.status();
     observations.set(key, (observations.get(key) ?? 0) + 1);
   });
   page.setDefaultTimeout(30000);
@@ -122,6 +123,7 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
 }
 
 async function login(page: Page, agency: Agency, role: Role, user: User) {
+  activeRole.set(page, role);
   // The second sign-in uses the still-mounted login page after normal logout.
   if (page.url() === "about:blank") await page.goto(app + "/login", { waitUntil: "domcontentloaded" });
   await page.waitForURL(u => u.origin === app && u.pathname === "/login");
@@ -407,7 +409,8 @@ async function main() {
   }
   assert(process.argv[2] === "--run" && process.env.AF09_DISPOSABLE_STACK === revision);
   assert(!process.env.DEBUG && !process.env.PWDEBUG && !process.stdin.isTTY);
-  const data: Input = JSON.parse(readFileSync(0, "utf8"));
+  // The disposable Auth process may still be creating users at browser startup.
+  const data: Input = JSON.parse(await text(process.stdin));
   validate(data);
   stage = "launch";
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? "playwright") as typeof import("playwright-core");

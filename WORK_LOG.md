@@ -1,3 +1,9 @@
+## December 29, 2026 Pacific · V1 09 · Wait for the test identities · Draft only
+
+Draft #566 at 78ffc049 passed both original SMS histories and the new queue checks with eight committed histories, three review holds and zero dispatches. The browser read its input before local Auth finished preparing users. No browser sign-in occurred. The failed read at line 410 and closed pipe matched a delayed-input reproduction.
+
+Within the six approved paths, updated e2e/automations-local/agentflow-09-acceptance.spec.ts and WORK_LOG.md. Wait for the input stream to finish and attribute diagnostic counts to the signed-in role after an account change. Retain the revision, isolation and login checks. Verified delayed split input, strict types, offline checks and inert Chromium selectors locally. Require fresh GitHub results. No app, migration, deployment or production changes. Release remains blocked.
+
 ## December 29, 2026 Pacific · V1 09 · Isolated recovery and signed-in transfer checks · Draft only
 
 Chris approved six test and documentation files for draft #566 after the previous checks passed. Codex continues item 09. Item 01 stays passive. The 12-file queue candidate 2c6e13a3 passed 17 GitHub workflows with 37 successful and six skipped checks over main afb67d58. Those runs did not execute the new browser and queue stages.
