@@ -152,10 +152,12 @@ const call = (id: string, disposition: string) => ({
   _ts: Date.parse("2026-08-19T00:00:00Z"), created_at: "2026-08-19T00:00:00Z",
 });
 
-function view(contactId: string) {
+function view(contactId: string, activityKey?: string, accessKey?: string) {
   return (
     <>
       <ConversationThread
+        accessKey={accessKey}
+        activityKey={activityKey}
         contactId={contactId}
         contactName={`Name-${contactId.slice(0, 4)}`}
         contactType="lead"
@@ -186,6 +188,47 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("switching contacts never renders the previous contact's messages", () => {
+  it("refreshes an open thread without resetting its draft or replacing the socket", async () => {
+    apiState.threads[CONTACT_A] = [sms("a1", "Original")];
+    const { rerender } = render(view(CONTACT_A, "one"));
+    await screen.findByText("Original");
+    fireEvent.change(screen.getByTestId("composer"), { target: { value: "Unsent draft" } });
+    apiState.threads[CONTACT_A] = [emailRow("a2", "Fresh subject", "Mail body")];
+    rerender(view(CONTACT_A, "two"));
+    await screen.findByText("Fresh subject");
+    rerender(view(CONTACT_A, "two"));
+    expect(screen.getByTestId("composer")).toHaveValue("Unsent draft");
+    expect(apiState.calls).toEqual([CONTACT_A, CONTACT_A]);
+    expect(channelState.channels).toHaveLength(1);
+  });
+
+  it("masks old rows immediately when access narrows for a retained contact, including on failure", async () => {
+    apiState.threads[CONTACT_A] = [sms("a1", "Prior history")];
+    const { rerender } = render(view(CONTACT_A, "same", "before"));
+    await screen.findByText("Prior history");
+    fireEvent.change(screen.getByTestId("composer"), { target: { value: "Still authorized" } });
+    apiState.defer.add(CONTACT_A);
+    const start = frames.length;
+    rerender(view(CONTACT_A, "same", "after"));
+    expect(frames.slice(start).some(frame => frame.includes("Prior history"))).toBe(false);
+    await act(async () => apiState.pending[0].reject(new Error("unavailable")));
+    expect(screen.queryByText("Prior history")).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer")).toHaveValue("Still authorized");
+  });
+
+  it("allows one trailing thread read when several checks arrive before the first read finishes", async () => {
+    apiState.defer.add(CONTACT_A);
+    const { rerender } = render(view(CONTACT_A, "one"));
+    rerender(view(CONTACT_A, "two"));
+    rerender(view(CONTACT_A, "three"));
+    expect(apiState.calls).toEqual([CONTACT_A]);
+    await act(async () => apiState.pending[0].resolve([sms("original", "Completed")]));
+    expect(screen.getByText("Completed")).toBeInTheDocument();
+    await act(async () => apiState.pending[1].resolve([sms("new", "Caught up")]));
+    expect(screen.getByText("Caught up")).toBeInTheDocument();
+    expect(apiState.calls).toEqual([CONTACT_A, CONTACT_A]);
+  });
+
   it("contact A's message body appears in NO frame after switching to contact B", async () => {
     apiState.threads[CONTACT_A] = [sms("a1", "ALPHA-SECRET-BODY")];
     apiState.threads[CONTACT_B] = [sms("b1", "BETA-BODY")];

@@ -16,6 +16,8 @@ import { isCallsRowInboundDirection } from "@/lib/webrtcInboundCaller";
 import { format } from "date-fns";
 
 interface ConversationThreadProps {
+  accessKey?: string | null;
+  activityKey?: string | null;
   numberControl?: React.ReactNode;
   smsReady?: boolean;
   smsHidden?: boolean;
@@ -95,6 +97,8 @@ interface ExpandedState {
 const EMPTY_EXPANDED: Record<string, boolean> = {};
 
 const ConversationThread: React.FC<ConversationThreadProps> = ({
+  accessKey,
+  activityKey,
   contactId,
   numberControl,
   smsReady = true,
@@ -146,6 +150,19 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
    * load-start effect below already sees the new value.
    */
   const activeContactRef = useRef(contactId);
+  // The same contact can remain authorized while the set of readable
+  // messages narrows. Retain its composer but expire all old history.
+  const historyKey = JSON.stringify([contactId, accessKey]);
+  const activeHistory = useRef(historyKey);
+  const pendingRead = useRef<{ again: boolean } | null>(null);
+  useLayoutEffect(() => {
+    activeHistory.current = historyKey;
+    return () => {
+      activeHistory.current = "";
+      pendingRead.current = null;
+      loadSeqRef.current++;
+    };
+  }, [historyKey]);
   /** Coalescing timer for realtime reloads; see REALTIME_COALESCE_MS. */
   const coalesceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -159,14 +176,14 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
     setShowTemplatesModal(false);
     setExpanded((prev) => (prev && prev.key === contactId ? prev : null));
     // A newly opened contact starts from its own first load, on the spinner, at its newest row.
-    setLoaded((prev) => (prev && prev.key === contactId ? prev : null));
+    setLoaded(null);
     jumpRef.current = true;
   }, [contactId]);
 
   // Render-time identity match: rows loaded for another contact do not exist for this render.
-  const hasRows = !!contactId && loaded?.key === contactId;
+  const hasRows = !!contactId && loaded?.key === historyKey;
   const messages = hasRows ? loaded.rows : EMPTY_THREAD;
-  const currentStatus = contactId && status?.key === contactId ? status : null;
+  const currentStatus = contactId && status?.key === historyKey ? status : null;
   // No status for this contact yet means the request has not settled — that is loading, never an
   // empty thread.
   const loading = contactId ? (currentStatus?.loading ?? true) : false;
@@ -229,31 +246,42 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
    * prop, so a realtime callback or a post-send refresh can never be re-pointed at whatever contact
    * happens to be open when it fires.
    */
-  const loadThread = useCallback(async (targetContactId: string) => {
+  const loadThread = useCallback(async function load(targetContactId: string, coalesce = false) {
     if (!targetContactId) return;
     // STALE-START GUARD. A contact that is no longer open may not begin a request, and above all
     // may not touch the shared sequence — doing so silently discarded the ACTIVE contact's
     // in-flight response and stranded it on the loading spinner.
-    if (targetContactId !== activeContactRef.current) return;
+    if (targetContactId !== activeContactRef.current || historyKey !== activeHistory.current) return;
+    if (coalesce && pendingRead.current) {
+      pendingRead.current.again = true;
+      return;
+    }
+    const flight = { again: false };
+    pendingRead.current = flight;
     const seq = (loadSeqRef.current += 1);
     const readSeq = pendingSmsStore.nextReadSeq();
-    setStatus({ key: targetContactId, loading: true, error: null });
+    setStatus({ key: historyKey, loading: true, error: null });
     try {
       const data = await messagesSupabaseApi.getConversationThread(targetContactId);
       if (loadSeqRef.current !== seq) return; // superseded — another contact owns the screen
-      setLoaded({ key: targetContactId, rows: data, readSeq });
-      setStatus({ key: targetContactId, loading: false, error: null });
+      setLoaded({ key: historyKey, rows: data, readSeq });
+      setStatus({ key: historyKey, loading: false, error: null });
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
       console.error("Error loading thread:", err);
       // Rows already shown for this contact stay put; the failure is reported beside them.
       setStatus({
-        key: targetContactId,
+        key: historyKey,
         loading: false,
         error: err instanceof Error ? err.message : "Could not load this conversation.",
       });
+    } finally {
+      if (pendingRead.current === flight) {
+        pendingRead.current = null;
+        if (flight.again) void load(targetContactId, true);
+      }
     }
-  }, []);
+  }, [historyKey]);
 
   /**
    * Realtime reload for ONE contact, coalesced and stale-guarded.
@@ -266,7 +294,7 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
     // ARRIVAL-TIME guard. Not redundant with the one inside `loadThread`: the coalescing slot is
     // SHARED, so a stale event allowed in here would clear a live event's pending timer and replace
     // it with one that is later rejected — swallowing the live reload entirely.
-    if (targetContactId !== activeContactRef.current) return;
+    if (targetContactId !== activeContactRef.current || historyKey !== activeHistory.current) return;
     if (coalesceRef.current) clearTimeout(coalesceRef.current);
     coalesceRef.current = setTimeout(() => {
       coalesceRef.current = null;
@@ -274,12 +302,16 @@ const ConversationThread: React.FC<ConversationThreadProps> = ({
       // start-of-request guard. Duplicating it would be code no test could hold to account.
       void loadThread(targetContactId);
     }, REALTIME_COALESCE_MS);
-  }, [loadThread]);
+  }, [historyKey, loadThread]);
+
+  // Refresh persisted rows in place, including when a socket event was lost.
+  useEffect(() => {
+    if (contactId) void loadThread(contactId, true);
+  }, [contactId, loadThread, activityKey]);
 
   useEffect(() => {
     if (!contactId) return;
     const boundContactId = contactId;
-    void loadThread(boundContactId);
 
     // BOTH SMS link columns are subscribed, because `getConversationThread` reads both
     // (`.or(lead_id.eq.X, contact_id.eq.X)`). A lead's messages carry `lead_id`; a converted

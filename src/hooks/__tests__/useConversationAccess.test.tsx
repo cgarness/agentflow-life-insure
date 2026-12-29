@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase-messages", () => ({ messagesSupabaseApi: { resolveScoped
 const viewer = { viewerId: "agent", role: "Agent", organizationId: "one", isImpersonating: false };
 const lead = { contact_id: "id", contact_name: "Sample", contact_type: "lead" as const, contact_phone: "123" };
 const tick = (ms = 2000) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const ok = (id: string) => ({ data: id.repeat(32), error: null });
+const ok = (id: string, activity = "0") => ({ data: id.repeat(32) + ":" + activity.repeat(32), error: null });
 const selected = (key: string) => ({ key, contact: lead });
 
 beforeEach(() => {
@@ -39,6 +39,72 @@ describe("open conversation access", () => {
     expect(rpc).toHaveBeenCalledTimes(2);
     expect(result.current.key).toBe(key);
     expect(contact).not.toHaveBeenCalled();
+  });
+
+  it("changes only the activity marker on new mail or texts without a socket event", async () => {
+    const { result } = renderHook(() => useConversationAccess("agent", viewer, selected("draft")));
+    await tick(0);
+    const { key, listKey, activityKey } = result.current;
+    expect(activityKey).toBe("0".repeat(32));
+    read.mockResolvedValue(ok("a", "1"));
+    await tick();
+    expect(result.current).toMatchObject({ key, listKey, activityKey: "1".repeat(32), masked: false });
+    await tick();
+    expect(result.current).toMatchObject({ key, listKey, activityKey: "1".repeat(32), masked: false });
+    expect(contact).not.toHaveBeenCalled();
+  });
+
+  it("never publishes a new content key while the selected contact is being rechecked", async () => {
+    const { result } = renderHook(() => useConversationAccess("agent", viewer, selected("draft")));
+    await tick(0);
+    const before = result.current;
+    let finish!: () => void;
+    contact.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(null); }));
+    read.mockResolvedValue(ok("b", "2"));
+    await tick();
+    expect(result.current.masked).toBe(true);
+    expect(result.current.activityKey).toBe(before.activityKey);
+    await act(async () => finish());
+    expect(result.current.key).not.toBe(before.key);
+    expect(result.current.activityKey).toBe("2".repeat(32));
+  });
+
+  it("rejects a partial revision and discards content on a lost session", async () => {
+    const { result } = renderHook(() => useConversationAccess("agent", viewer, null));
+    await tick(0);
+    read.mockResolvedValueOnce({ data: "0".repeat(32), error: null });
+    await tick();
+    expect(result.current).toMatchObject({ key: null, activityKey: null, listKey: null });
+    await tick();
+    expect(result.current.key).toBeTruthy();
+    read.mockResolvedValueOnce({ data: null, error: null });
+    await tick();
+    expect(result.current).toMatchObject({ key: null, activityKey: null, listKey: null });
+  });
+
+  it("reports an offline mount instead of showing a spinner or trying an unverified read", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const { result } = renderHook(() => useConversationAccess("agent", viewer, null));
+    await tick();
+    expect(result.current.error).toBeTruthy();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("stays closed while disconnected and rechecks before showing missed updates", async () => {
+    const { result } = renderHook(() => useConversationAccess("agent", viewer, null));
+    await tick(0);
+    const before = result.current.key;
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await tick(6000);
+    expect(read).toHaveBeenCalledOnce();
+    expect(result.current.key).toBeNull();
+    read.mockResolvedValue(ok("a", "3"));
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(result.current.activityKey).toBeNull();
+    await tick(0);
+    expect(result.current.key).not.toBe(before);
+    expect(result.current.activityKey).toBe("3".repeat(32));
   });
 
   it("rotates the list and keeps a draft only for the same verified contact", async () => {
@@ -153,7 +219,7 @@ describe("open conversation access", () => {
     const asAgent = { ...viewer, isImpersonating: true };
     renderHook(() => useConversationAccess("operator", asAgent, null));
     await tick(0);
-    expect(rpc).toHaveBeenCalledWith("conversation_access_revision",
+    expect(rpc).toHaveBeenCalledWith("conversation_inbox_revision",
       { p_actor: "operator", p_viewer: "agent", p_org: "one", p_role: "Agent" });
   });
 });

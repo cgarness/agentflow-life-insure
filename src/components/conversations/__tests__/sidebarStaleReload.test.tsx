@@ -98,8 +98,9 @@ const SCOPE_A: ConversationScope = { kind: "agents", organizationId: ORG, agentI
 const SCOPE_B: ConversationScope = { kind: "agents", organizationId: ORG, agentIds: [AGENT_B] };
 const SCOPES: Record<string, ConversationScope> = { [AGENT_A]: SCOPE_A, [AGENT_B]: SCOPE_B };
 
-const view = (agentId: string) => (
+const view = (agentId: string, activityKey?: string) => (
   <ConversationsSidebar
+    activityKey={activityKey}
     scope={SCOPES[agentId]}
     scopeKey={`viewer-${agentId}`}
     onSelectContact={() => {}}
@@ -119,6 +120,36 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a stale scope can never start a sidebar reload", () => {
+  it("rereads once on a changed marker, without a socket event or resubscription", async () => {
+    apiState.rows[AGENT_A] = [convo("one", "First")];
+    const { rerender } = render(view(AGENT_A, "initial"));
+    await screen.findByText("First");
+    apiState.rows[AGENT_A] = [convo("two", "Next")];
+    rerender(view(AGENT_A, "next"));
+    await screen.findByText("Next");
+    rerender(view(AGENT_A, "next"));
+    expect(apiState.calls).toEqual([AGENT_A, AGENT_A]);
+    expect(channels()).toHaveLength(1);
+  });
+
+  it("coalesces a burst while the list is loading and cancels queued reads on transfer", async () => {
+    apiState.defer.add(AGENT_A);
+    const { rerender } = render(view(AGENT_A, "one"));
+    rerender(view(AGENT_A, "two"));
+    rerender(view(AGENT_A, "three"));
+    expect(apiState.calls).toEqual([AGENT_A]);
+    await act(async () => apiState.pending[0].resolve([convo("one", "Completed")]));
+    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(apiState.calls).toEqual([AGENT_A, AGENT_A]);
+    rerender(view(AGENT_A, "four"));
+    apiState.rows[AGENT_B] = [convo("new", "Authorized")];
+    rerender(view(AGENT_B, "five"));
+    await screen.findByText("Authorized");
+    await act(async () => apiState.pending[1].resolve([convo("old", "Expired")]));
+    expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(apiState.calls).toEqual([AGENT_A, AGENT_A, AGENT_B]);
+  });
+
   it("scope A's queued realtime callback cannot discard scope B's in-flight response", async () => {
     apiState.rows[AGENT_A] = [convo("c-a", "AgentA Contact")];
     apiState.defer.add(AGENT_B);

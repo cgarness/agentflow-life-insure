@@ -181,7 +181,7 @@ PYHISTORY
     sha256sum "$recovery" "$recovery_test"
     "${sql[@]}" -1 -f - < "$recovery"
     local access_fix
-    for access_fix in 20261228185000_conversation_access_revision 20261228190000_scoped_global_search; do
+    for access_fix in 20261228185000_conversation_access_revision 20261228190000_scoped_global_search 20261229031500_conversation_inbox_revision; do
       sha256sum "supabase/migrations/$access_fix.sql" "supabase/tests/${access_fix#*_}.sql"
       "${sql[@]}" -1 -f - < "supabase/migrations/$access_fix.sql"
       "${sql[@]}" -f - < "supabase/tests/${access_fix#*_}.sql"

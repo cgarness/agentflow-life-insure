@@ -7,6 +7,7 @@ import { formatDistanceToNow } from "date-fns";
 import type { ConversationScope } from "@/lib/conversationScope";
 
 interface ConversationsSidebarProps {
+  activityKey?: string | null;
   selectedContactId?: string;
   onSelectContact: (contact: ConversationPreview) => void;
   /**
@@ -27,6 +28,7 @@ const EMPTY_CONVERSATIONS: ConversationPreview[] = [];
 const REALTIME_DEBOUNCE_MS = 400;
 
 const ConversationsSidebar: React.FC<ConversationsSidebarProps> = ({
+  activityKey,
   selectedContactId,
   onSelectContact,
   scope,
@@ -64,17 +66,23 @@ const ConversationsSidebar: React.FC<ConversationsSidebarProps> = ({
   /** Debounce timer, held in a ref so cleanup can clear it across renders, not just within one. */
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const pendingLoad = useRef<{ key: string; again: boolean } | null>(null);
   useLayoutEffect(() => {
     activeKeyRef.current = currentKey;
+    return () => {
+      activeKeyRef.current = null;
+      pendingLoad.current = null;
+      loadSeqRef.current++;
+    };
   }, [currentKey]);
 
   const conversations = currentKey && loaded?.key === currentKey ? loaded.rows : EMPTY_CONVERSATIONS;
   const currentStatus = currentKey && status?.key === currentKey ? status : null;
   const error = currentStatus?.error ?? null;
   // No scope yet, or nothing loaded for this identity: this is loading, never a real empty result.
-  const loading = currentStatus ? currentStatus.loading : !scopeError;
+  const loading = currentStatus ? currentStatus.loading && loaded?.key !== currentKey : !scopeError;
 
-  const loadConversations = useCallback(async (boundKey: string) => {
+  const loadConversations = useCallback(async function load(boundKey: string) {
     if (!scope || !currentKey) return;
     // START-OF-RELOAD guard. A scope that is no longer displayed may not begin a request, and above
     // all may not touch the shared sequence — doing so silently discarded the LIVE scope's in-flight
@@ -86,6 +94,14 @@ const ConversationsSidebar: React.FC<ConversationsSidebarProps> = ({
     // point itself, so a future caller (a retry button, a new effect) cannot start a stale reload
     // just by forgetting the check at its own call site. Deleting it breaks no test today.
     if (boundKey !== activeKeyRef.current) return;
+    // Let a slow authorized read finish even if new traffic never stops.
+    // Remember a single catch-up read for events arriving in the meantime.
+    if (pendingLoad.current?.key === boundKey) {
+      pendingLoad.current.again = true;
+      return;
+    }
+    const flight = { key: boundKey, again: false };
+    pendingLoad.current = flight;
     const seq = (loadSeqRef.current += 1);
     const keyAtStart = boundKey;
     setStatus({ key: keyAtStart, loading: true, error: null });
@@ -99,20 +115,28 @@ const ConversationsSidebar: React.FC<ConversationsSidebarProps> = ({
       console.error("Error loading conversations:", err);
       // Fail closed AND say so: a partial list that renders like a complete one is the trap the
       // previous implementation fell into (it swallowed every query error).
-      setLoaded({ key: keyAtStart, rows: EMPTY_CONVERSATIONS });
+      setLoaded(null);
       setStatus({
         key: keyAtStart,
         loading: false,
         error: err instanceof Error ? err.message : "Could not load conversations.",
       });
+    } finally {
+      if (pendingLoad.current === flight) {
+        pendingLoad.current = null;
+        if (flight.again) void load(boundKey);
+      }
     }
   }, [scope, currentKey]);
 
+  // Keep the socket and search field stable on a content-only change.
   useEffect(() => {
-    if (!scope || !currentKey) return; // unresolved scope: no query, and no premature empty state
-    const boundKey = currentKey;
+    if (scope && currentKey) void loadConversations(currentKey);
+  }, [scope, currentKey, loadConversations, activityKey]);
 
-    void loadConversations(boundKey);
+  useEffect(() => {
+    if (!scope || !currentKey) return;
+    const boundKey = currentKey;
 
     // Realtime reloads are DEBOUNCED. `messages` RLS is organization-wide, so every SMS anywhere in
     // the organization notifies every signed-in agent; without this, a busy call centre turns one

@@ -87,11 +87,11 @@ async function resolveQuery(table: string, filters: Row, single: boolean, args: 
   if (table === "rpc:policy_issuance_available") {
     return { data: new URLSearchParams(location.search).get("pilot") === "1", error: null };
   }
-  if (table === "rpc:conversation_access_revision") {
+  if (table === "rpc:conversation_inbox_revision") {
     // This fixture has one signed-in Agent and no impersonation or ownership changes.
     const allowed = args.p_actor === FIXTURE.actor && args.p_viewer === FIXTURE.actor
       && args.p_org === FIXTURE.org && args.p_role === "Agent";
-    return { data: allowed ? "11111111111111111111111111111111" : null, error: null };
+    return { data: allowed ? "11111111111111111111111111111111:22222222222222222222222222222222" : null, error: null };
   }
   if (table === "rpc:manual_sms_contact_access") {
     const allowed = args.p_org === FIXTURE.org && args.p_id === FIXTURE.contact && args.p_type === "lead";

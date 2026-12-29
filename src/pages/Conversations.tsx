@@ -310,6 +310,7 @@ const ConversationsPage = () => {
     <div className={cn("flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex-row", access.masked && "invisible")}>
       <div className={cn("md:contents", showList ? "contents" : "hidden")}>
         <ConversationsSidebar
+          activityKey={access.activityKey}
           selectedContactId={selectedContact?.contact_id}
           onSelectContact={handleSelectContact}
           scope={scope}
@@ -348,6 +349,8 @@ const ConversationsPage = () => {
         <>
           <div className={cn("md:contents", mobilePane === "thread" ? "contents" : "hidden")}>
             <ConversationThread
+              accessKey={access.listKey}
+              activityKey={access.activityKey}
               key={JSON.stringify([viewerKey, selectedContact.contact_type])}
               contactId={selectedContact.contact_id}
               contactName={selectedContact.contact_name}
