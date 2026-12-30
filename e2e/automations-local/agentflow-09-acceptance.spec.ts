@@ -591,7 +591,13 @@ async function accessChanges(pages: Record<Role, Page>, data: Input, agency: Age
   await admin.goto(app + "/settings?section=agency-group", {waitUntil:"domcontentloaded"});
   const listing = admin.getByRole("button", { name:"AF09 Practice Sheet", exact:true });
   await listing.waitFor();
-  assert.equal(await admin.getByRole("button",{name:"Delete group",exact:true}).count(),agency===order[0]?1:0);
+  const host = agency === order[0];
+  for (const name of ["Rename", "Delete group", "Send Invite", "Leave Group"]) {
+    const expected = name === "Leave Group" ? !host : host;
+    assert.equal(await admin.getByRole("button", { name, exact: true }).count(), Number(expected));
+  }
+  assert.equal(await admin.locator("label").filter({hasText:/^\s*Upload\s*$/}).locator('input[type="file"]').count(), Number(host));
+  console.log(agency + " group controls verified as " + (host ? "host" : "member"));
   stage = agency + " leader downgrade with open search";
   const term = agencyTitle(agency);
   await search(leader, agency, term, expectedSearch(f, "leader", true), true);
@@ -754,6 +760,14 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
   }
 }
 
+type ViewState = { actor_id: string; session_id: string; target_id: string | null; revision: number };
+
+function restoredOwner(before: ViewState, after: ViewState) {
+  assert(before.target_id && before.session_id && before.actor_id);
+  assert(after.actor_id === before.actor_id && after.session_id === before.session_id);
+  assert(after.target_id === null && Number.isSafeInteger(after.revision) && after.revision > before.revision);
+}
+
 // Only the isolated extension calls this with the dedicated ninth account,
 // after the original eight sessions and both demotions have been verified.
 async function platformExercise(browser: Browser, data: Platform, problems: Set<string>) {
@@ -764,14 +778,14 @@ async function platformExercise(browser: Browser, data: Platform, problems: Set<
   assert(typeof data.actor.password === "string" && data.actor.password.length === 40);
   const page = await open(browser, problems, null, "platform");
   try {
-    const transition = async (target: string | null) => {
+    const enter = async () => {
       const res = await page.waitForResponse(r => isApi(r,"/rest/v1/rpc/automation_session_transition")
-        && r.request().postDataJSON().p_target_id === target);
-      const result = await res.json();
+        && r.request().postDataJSON().p_target_id === data.target);
+      const result: ViewState = await res.json();
       assert.equal(result.actor_id, data.actor.id);
-      assert.equal(result.target_id, target);
-      assert(result.revision > res.request().postDataJSON().p_expected_revision);
-      return result.revision;
+      assert.equal(result.target_id, data.target);
+      assert(Number.isSafeInteger(result.revision) && result.revision > res.request().postDataJSON().p_expected_revision);
+      return result;
     };
     await login(page, "cedar", "platform", data.actor);
     stage = "owner-only View As selection";
@@ -782,7 +796,7 @@ async function platformExercise(browser: Browser, data: Platform, problems: Set<
     const receiver = chooser.getByText(label("cedar","receiver"), {exact:true});
     await receiver.waitFor();
     assert.equal(await chooser.getByText(/af09-harbor-/).count(), 0);
-    const [revision] = await Promise.all([transition(data.target), receiver.click()]);
+    const [viewing] = await Promise.all([enter(), receiver.click()]);
     const exit = page.getByRole("button", {name:"Exit View As",exact:true});
     await exit.waitFor();
     await page.waitForURL(u => u.origin === app && u.pathname === "/contacts");
@@ -805,18 +819,20 @@ async function platformExercise(browser: Browser, data: Platform, problems: Set<
     assert.equal(await preview(page,marker("cedar","recruit")).count(),0);
     await absent(page,"harbor",["history","latest","control","client","recruit"]);
     stage = "View As exit and restored owner identity";
-    // AuthContext immediately replaces the document after a successful exit.
-    // Keep Chromium from discarding the real RPC body before we inspect it.
-    // The subsequent navigation still goes through the context's allowlist.
-    let release!: () => void;
-    const inspected = new Promise<void>(resolve => { release = resolve; });
-    await page.route(app + "/super-admin", async route => {
-      await inspected;
-      return route.fallback();
-    }, { times: 1 });
-    const [restored] = await Promise.all([transition(null).finally(release), exit.click()]);
-    assert(restored > revision);
-    await page.waitForURL(u => u.origin === app && u.pathname === "/super-admin");
+    // Exit replaces the document. Require the successful, revision-bound exit
+    // and the persisted server read made by the newly loaded owner dashboard.
+    const dashboard = (u: URL) => u.origin === app && u.pathname === "/super-admin";
+    const [, context] = await Promise.all([
+      page.waitForResponse(r => {
+        if (!isApi(r,"/rest/v1/rpc/automation_session_transition")) return false;
+        const body = r.request().postDataJSON();
+        return body.p_target_id === null && body.p_expected_revision === viewing.revision;
+      }),
+      page.waitForResponse(r => isApi(r,"/rest/v1/rpc/automation_session_context") && dashboard(new URL(page.url()))),
+      page.waitForURL(dashboard),
+      exit.click(),
+    ]);
+    restoredOwner(viewing, await context.json());
     await menu.click();
     await page.getByText("Cedar Platform", {exact:true}).first().waitFor();
     await page.getByText(label("cedar","platform"), {exact:true}).first().waitFor();
@@ -844,6 +860,12 @@ async function main() {
     assert(!permit(api + "/rest/v1/sms_dispatches", "PATCH"));
     assert(!permit("https://fonts.googleapis.com/css2", "GET"));
     assert(!permit(api + "/functions/v1/twilio-sms-webhook", "POST"));
+    const viewing = {actor_id:"owner",target_id:"agent",session_id:"same",revision:7};
+    const restored = {...viewing,target_id:null,revision:8};
+    restoredOwner(viewing, restored);
+    for (const change of [{actor_id:"other"},{session_id:"new"},{target_id:"agent"},{revision:7},{revision:0}]) {
+      assert.throws(() => restoredOwner(viewing, {...restored, ...change}));
+    }
     assert.throws(() => validate({} as Input));
     // In-memory parser controls only. There are no user records or sessions.
     let serial = 0;

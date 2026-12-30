@@ -67,7 +67,7 @@ c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sq
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
 1e1a8461560ec0992361e674a18ee81393e97a25 e2e/automations-local/agentflow-09-fixture.mjs
-16f97c398de7aacf438ed90ab8c52103aa2ae4b6 e2e/automations-local/agentflow-09-acceptance.spec.ts
+88dc2b1e93dc41bd4d99363cca46da99c021a102 e2e/automations-local/agentflow-09-acceptance.spec.ts
 f5175a64533d9bf930fcf7bcd442a2f558e0160b services/sms-intake
 deae4bba7fc388a27a2f597240c7a7acb7440a4b scripts/tests/automations/sms-intake-recovery.ts
 50a3e029672fc1dda1e31882e32dadeb1f58ba6a scripts/tests/automations/sms-number-protection.ts

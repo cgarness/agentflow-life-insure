@@ -1,3 +1,10 @@
+## December 30, 2026 Pacific · V1 09 · Verify owner after navigation · Draft follow-up
+
+Codex on #566 under the same approval. The services and outage jobs passed on `ba61d4c3`. Both agencies passed the eight signed-in user checks. The owner exit test registered another handler for the dashboard load and Playwright reported an already handled route.
+
+- Changed `e2e/automations-local/agentflow-09-acceptance.spec.ts` and its reviewed input in `e2e/automations-local/run.sh`. Observe the real exit request and successful response, then require a fresh session read on the restored dashboard with the same owner and session, higher revision and no effective target. Check host and member controls for renaming, group deletion, invitations, upload and departure without invoking them. This entry records the correction.
+- Both offline runs passed including wrong actor, wrong session, retained target and non-increasing revision controls. TypeScript, focused lint, JS and shell checks passed. Verify the full revised draft before signoff. No application, hosted, provider or production change. No merge, calls or sends.
+
 ## December 30, 2026 Pacific · V1 09 · Transfer and owner checks · Draft follow-up
 
 Codex on #566, same approved scope and base. The outage job on `94c09f69` restored and compared the receipt evidence, recovered ten interrupted deliveries and two controls, and returned to paused. Its measured run took 17.117 seconds. Neither agency sent a message. All eight signed-in roles passed the populated reporting, export, transfer and alert checks. The additional owner entered read-only View As. Two new checks still needed correction.
