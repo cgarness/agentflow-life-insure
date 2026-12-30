@@ -2,6 +2,7 @@ import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.
 import { affinityGuard, isGuarded } from "../_shared/sms/affinity.ts";
 import { describeSender } from "../_shared/sms/readiness.ts";
 import { dispatch } from "../_shared/sms/dispatch.ts";
+import { checkIntakeConfiguration } from "../_shared/sms/intakeGate.ts";
 import type { FirstContactSender } from "../_shared/sms/dispatch.ts";
 import { policy } from "../_shared/sms/consent.ts";
 import {
@@ -191,6 +192,9 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
     };
     const prior = await priorManual(supabase, input);
     if (prior) return jsonResponse({ ...prior }, 200);
+    // Previews and existing receipts remain readable. All new submissions,
+    // including direct and shadow, share the final check in manualHandoff.
+    checkIntakeConfiguration();
     const guard = await affinityGuard(supabase, organizationId);
     const current = await policy(supabase, organizationId);
     const direct = !current?.enforced && !first;

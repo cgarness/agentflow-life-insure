@@ -3,8 +3,9 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { fstatSync } from "node:fs";
+import { createInterface } from "node:readline";
 
-const revision = "2c6e13a357eb0988bf2ac30fb3d590531ad57afe";
+const revision = "e9fc3d9a730e336b967ad70334e2de52eb412927";
 const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver: "Agent" };
 const title = key => key[0].toUpperCase() + key.slice(1);
 const address = (agency, key) => `af09-${agency}-${key}@example.invalid`;
@@ -57,6 +58,9 @@ DO $$ BEGIN
     OR EXISTS (SELECT FROM private.workflow_engine_config WHERE supabase_url <> '')
     OR EXISTS (SELECT FROM auth.users) OR EXISTS (SELECT FROM auth.sessions)
     OR EXISTS (SELECT FROM public.profiles) OR EXISTS (SELECT FROM public.leads)
+    OR EXISTS (SELECT FROM public.clients) OR EXISTS (SELECT FROM public.recruits)
+    OR EXISTS (SELECT FROM public.agency_groups) OR EXISTS (SELECT FROM public.agency_group_members)
+    OR EXISTS (SELECT FROM public.agency_group_resources)
     OR EXISTS (SELECT FROM public.messages) OR EXISTS (SELECT FROM public.contact_emails)
     OR EXISTS (SELECT FROM public.sms_dispatches) OR EXISTS (SELECT FROM public.calls)
     OR EXISTS (SELECT FROM private.inbound_sms_writer_gates)
@@ -82,7 +86,7 @@ function actors(agency, { org, users }) {
     ${key === "owner" ? "'"+users.leader.id+"'::uuid" : "NULL::uuid"})`).join(",\n");
 }
 
-function history(agency, { org, users, lead, control }) {
+function history(agency, { org, users, lead, control, contacts }) {
   const area = agency === "cedar" ? "202" : "206";
   const phone = n => `+1${area}55501${n}`;
   const account = sid("AC");
@@ -97,6 +101,20 @@ function history(agency, { org, users, lead, control }) {
         THEN RAISE EXCEPTION 'Missing inbound evidence'; END IF;`;
   }
   return `
+    INSERT INTO public.company_settings(organization_id,company_name,timezone)
+      SELECT '${org}','AF09 ${title(agency)}','America/Los_Angeles'
+      WHERE NOT EXISTS (SELECT FROM public.company_settings WHERE organization_id='${org}');
+    UPDATE public.company_settings SET timezone='America/Los_Angeles' WHERE organization_id='${org}'
+      AND timezone IS DISTINCT FROM 'America/Los_Angeles';
+    -- Seven search records per agency. Only the primary lead will change owners.
+    -- The same two fictional phone numbers across agencies exercise typed search.
+    INSERT INTO public.clients(id,organization_id,assigned_agent_id,first_name,last_name,phone)
+      VALUES ('${contacts[0]}','${org}','${users.owner.id}','${title(agency)}','ClientA','2025550141'),
+             ('${contacts[1]}','${org}','${users.receiver.id}','${title(agency)}','ClientB','2025550142'),
+             ('${contacts[2]}','${org}','${users.leader.id}','${title(agency)}','Personal','${phone(43)}');
+    INSERT INTO public.recruits(id,organization_id,assigned_agent_id,first_name,last_name,phone)
+      VALUES ('${contacts[3]}','${org}','${users.owner.id}','${title(agency)}','RecruitA','${phone(44)}'),
+             ('${contacts[4]}','${org}','${users.receiver.id}','${title(agency)}','RecruitB','${phone(45)}');
     INSERT INTO public.phone_numbers(organization_id,phone_number,twilio_sid,status,assignment_type,is_default,inbounds_only)
       VALUES ('${org}','${phone(90)}','${sid("PN")}','active','agency',true,false);
     INSERT INTO private.contact_number_settings(organization_id,voice_mode,sms_mode) VALUES ('${org}','off','off');
@@ -135,19 +153,67 @@ function history(agency, { org, users, lead, control }) {
     END $$;`;
 }
 
+// Run on the fixture side of the Docker pipe. The browser cannot supply SQL,
+// actor IDs, network addresses or paths. Each marker can advance only one
+// predetermined step on the fresh fixture after its normal UI transfer.
+function transition(agency) {
+  return `
+    BEGIN;
+    SET LOCAL lock_timeout='3s';
+    DO $$ DECLARE lab uuid; expected uuid; BEGIN
+      SELECT id INTO STRICT lab FROM public.organizations WHERE slug='af09-${agency}';
+      SELECT id INTO STRICT expected FROM public.profiles WHERE organization_id=lab
+        AND email='${address(agency,"receiver")}' AND role='Agent' AND NOT is_super_admin;
+      IF current_database()<>'postgres' OR current_user<>'postgres'
+        OR current_setting('agentflow.synthetic_channels',true) IS DISTINCT FROM 'on'
+        OR current_setting('cron.launch_active_jobs',true) IS DISTINCT FROM 'off'
+        OR NOT EXISTS (SELECT FROM private.twilio_provisioning_gate WHERE singleton AND NOT enabled)
+        OR EXISTS (SELECT FROM private.workflow_engine_config WHERE supabase_url <> '')
+        OR (SELECT count(*) FROM auth.users)<>8 OR (SELECT count(*) FROM public.profiles)<>8
+        OR (SELECT count(*) FROM public.profiles WHERE organization_id=lab AND NOT is_super_admin)<>4
+        OR (SELECT count(*) FROM public.leads WHERE organization_id=lab
+              AND assigned_agent_id=expected AND user_id=expected)<>2
+        OR EXISTS (SELECT FROM public.sms_dispatches) OR EXISTS (SELECT FROM public.calls)
+        THEN RAISE EXCEPTION 'Unexpected transition state'; END IF;
+      UPDATE public.profiles SET role='Agent' WHERE organization_id=lab AND role='Team Leader'
+        AND email='${address(agency,"leader")}' AND NOT is_super_admin RETURNING id INTO STRICT expected;
+      IF NOT EXISTS (SELECT FROM auth.users WHERE id=expected AND raw_app_meta_data->>'role'='Agent')
+        THEN RAISE EXCEPTION 'Role update did not propagate'; END IF;
+      ${agency === "harbor" ? `
+        UPDATE public.agency_group_members SET status='left'
+          WHERE organization_id=lab AND role='member' AND status='active' RETURNING id INTO STRICT expected;
+      ` : ""}
+    END $$;
+    COMMIT;`;
+}
+
+async function watch() {
+  const remaining = ["cedar", "harbor"];
+  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    if (!line.startsWith("AF09-transition ")) { console.log(line); continue; }
+    const agency = remaining.shift();
+    requireFixture(agency && line === "AF09-transition " + agency);
+    stage = "isolated membership change " + agency;
+    sql(transition(agency));
+  }
+  requireFixture(remaining.length === 0);
+}
+
 async function main() {
   const env = process.env;
-  requireFixture(process.argv.length === 2 && env.AF09_DISPOSABLE_STACK === revision &&
+  const watching = process.argv.length === 3 && process.argv[2] === "--watch";
+  requireFixture((watching || process.argv.length === 2) && env.AF09_DISPOSABLE_STACK === revision &&
     env.PGOPTIONS === "-c agentflow.synthetic_channels=on" && env.PGPASSWORD &&
-    /^af-auto-test-[0-9]+-db$/.test(env.AUTOMATIONS_DB_CONTAINER) && fstatSync(1).isFIFO() &&
+    /^af-auto-test-[0-9]+-db$/.test(env.AUTOMATIONS_DB_CONTAINER) && fstatSync(watching ? 0 : 1).isFIFO() &&
     !env.DEBUG && !env.NODE_DEBUG && !env.NODE_USE_ENV_PROXY && !env.DOCKER_HOST && !env.DOCKER_CONTEXT);
   const { settings } = await import("./fixture.mjs");
   requireFixture(settings.API_URL === "http://127.0.0.1:54340" &&
     settings.DB_CONTAINER === env.AUTOMATIONS_DB_CONTAINER);
+  if (watching) return watch();
   const agencies = ["cedar", "harbor"];
-  const input = { revision };
+  const input = { revision, group: randomUUID() };
   for (const agency of agencies)
-    input[agency] = { org: randomUUID(), lead: randomUUID(), control: randomUUID(), users: {} };
+    input[agency] = { org: randomUUID(), lead: randomUUID(), control: randomUUID(), contacts: Array.from({length: 5}, () => randomUUID()), users: {} };
 
   stage = "fresh database";
   sql(prepare + agencies.map(key => `
@@ -186,8 +252,19 @@ async function main() {
       FROM public.profiles p CROSS JOIN private.current_communications_agreement() t
       WHERE p.organization_id IN ('${input.cedar.org}','${input.harbor.org}');
     ${agencies.map(key => history(key,input[key])).join("\n")}
+    INSERT INTO public.agency_groups(id,name,master_organization_id,created_by)
+      VALUES ('${input.group}','AF09 Shared','${input.cedar.org}','${input.cedar.users.admin.id}');
+    INSERT INTO public.agency_group_members(agency_group_id,organization_id,role,status)
+      VALUES ('${input.group}','${input.cedar.org}','leader','active'),
+             ('${input.group}','${input.harbor.org}','member','active');
+    -- A private, synthetic listing only. No Storage service is in this history.
+    INSERT INTO public.agency_group_resources(agency_group_id,uploaded_by_org_id,uploaded_by_user_id,title,file_url)
+      VALUES ('${input.group}','${input.cedar.org}','${input.cedar.users.admin.id}',
+              'AF09 Practice Sheet','${input.group}/practice.pdf');
     DO $$ BEGIN
       IF (SELECT count(*) FROM public.profiles WHERE onboarding_complete)<>8
+        OR (SELECT count(*) FROM public.clients)<>6 OR (SELECT count(*) FROM public.recruits)<>4
+        OR (SELECT count(*) FROM public.agency_group_members WHERE status='active')<>2
         OR (SELECT count(*) FROM private.communications_agreement_acceptances)<>8
         OR (SELECT count(*) FROM public.messages)<>6
         OR EXISTS (SELECT FROM public.sms_dispatches) OR EXISTS (SELECT FROM public.calls)

@@ -1,4 +1,5 @@
 import { manualHandoff } from "./manualHandoff.ts";
+import { requireIntakeAdmission } from "./intakeGate.ts";
 import { affinityGuard, cancelPrepared, isGuarded } from "./affinity.ts";
 import { authorizeSender } from "./readiness.ts";
 import type { Db } from "../a2p/types.ts";
@@ -266,6 +267,7 @@ export async function dispatch(
   await currentWebsiteEvidence(null);
   await input.verifyRecipient?.();
   await checkConversion(db, input);
+  await requireIntakeAdmission(input.org, to);
   if (input.authorizeHandoff) {
     callbackUrl = await input.authorizeHandoff(from);
   } else {
@@ -277,7 +279,11 @@ export async function dispatch(
     }
   }
   } catch (error) {
-    if (sticky) await cancelPrepared(db, input.org, input.key);
+    if (error instanceof SmsError && error.code === "SMS_INTAKE_HOLD") {
+      if (await cancelPrepared(db, input.org, input.key) !== true) {
+        throw new SmsError("SEND_UNCERTAIN", "The original SMS handoff is awaiting confirmation.", 503);
+      }
+    } else if (sticky) await cancelPrepared(db, input.org, input.key);
     throw error;
   }
   if (!registered) throw new SmsError("A2P_NOT_READY", "Texting setup needs review.");
@@ -303,11 +309,19 @@ export async function dispatch(
     await finish("uncertain", sid, status, reason);
     return new SmsError("SEND_UNCERTAIN", "Delivery could not be confirmed. This message will not be sent again automatically.", 503);
   };
+  // A committed local handoff can never be cancelled or reused. A late
+  // intake hold gets a distinct audit reason and no provider request.
+  try {
+    await requireIntakeAdmission(input.org, to);
+  } catch {
+    throw await unresolved("intake_hold");
+  }
   try {
     response = await transport(
       `https://api.twilio.com/2010-04-01/Accounts/${registered.accountSid}/Messages.json`,
       {
         method: "POST",
+        redirect: "error",
         headers: {
           Authorization: "Basic " +
             btoa(`${registered.accountSid}:${registered.authToken}`),

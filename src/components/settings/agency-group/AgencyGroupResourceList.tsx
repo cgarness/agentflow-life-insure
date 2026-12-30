@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Upload, Trash2, FileText } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -11,18 +11,67 @@ interface Props {
   resources: AgencyGroupResource[];
   ownOrgId: string;
   canManageResources: boolean;
-  onChange: () => void;
+  onChange: (reason?: "denied") => void;
 }
 
 const BUCKET = "agency-group-resources";
 
-const AgencyGroupResourceList: React.FC<Props> = ({
-  groupId,
-  resources,
-  ownOrgId,
-  canManageResources,
-  onChange,
-}) => {
+function isDenied(error: unknown) {
+  const e = error as { status?: number; statusCode?: string; code?: string };
+  return e?.code === "42501" || [e?.status, e?.statusCode].some(status => [401, 403, 404].includes(Number(status)));
+}
+
+function useGroupDownload({ groupId, ownOrgId, onChange, resources }: Props) {
+  const { toast } = useToast();
+  const sequence = useRef(0);
+  useLayoutEffect(() => {
+    const cancel = () => { sequence.current++; };
+    window.addEventListener("blur", cancel);
+    window.addEventListener("offline", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      cancel();
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("offline", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [groupId, ownOrgId, resources]);
+
+  async function activeMembership() {
+    const { data, error } = await supabase.from("agency_group_members").select("id")
+      .eq("organization_id", ownOrgId).eq("agency_group_id", groupId).eq("status", "active")
+      .maybeSingle();
+    if (error) throw error;
+    return data?.id;
+  }
+
+  return async (resource: AgencyGroupResource) => {
+    const id = ++sequence.current;
+    const stale = () => id !== sequence.current || document.hidden || !navigator.onLine;
+    try {
+      if (stale()) return;
+      const member = await activeMembership();
+      if (stale()) return;
+      if (!member || resource.agency_group_id !== groupId) return onChange();
+      const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(resource.file_url, 60);
+      if (stale()) return;
+      if (error || !data?.signedUrl) throw error;
+      // A signed link may arrive after removal. Never open it on a stale grant.
+      const current = await activeMembership();
+      if (stale()) return;
+      if (current !== member) return onChange();
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      if (stale()) return;
+      if (isDenied(error)) return onChange("denied");
+      toast({ title: "Couldn't download this file. Please retry.", variant: "destructive" });
+    }
+  };
+}
+
+const AgencyGroupResourceList: React.FC<Props> = (props) => {
+  const { groupId, resources, ownOrgId, canManageResources, onChange } = props;
+  const onDownload = useGroupDownload(props);
   const { user } = useAuth();
   const { toast } = useToast();
   const [uploading, setUploading] = useState(false);
@@ -88,15 +137,6 @@ const AgencyGroupResourceList: React.FC<Props> = ({
     setUploading(false);
     toast({ title: "Resource uploaded" });
     onChange();
-  };
-
-  const onDownload = async (r: AgencyGroupResource) => {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.file_url, 60);
-    if (error || !data) {
-      toast({ title: "Download failed", description: error?.message, variant: "destructive" });
-      return;
-    }
-    window.open(data.signedUrl, "_blank");
   };
 
   const onDelete = async (r: AgencyGroupResource) => {

@@ -2,7 +2,7 @@
 import type { Db } from "../a2p/types.ts";
 import { loadOutboundTwilioCreds } from "../twilioOutboundCreds.ts";
 import { inboundCredential, recordInboundStop } from "./webhook.ts";
-import { digest, SmsError, UUID } from "./wire.ts";
+import { digest, signedHeaders, SmsError, UUID, verifyRequest } from "./wire.ts";
 
 function supabasePublicOrigin(): string {
   return (Deno.env.get("SUPABASE_URL") ?? "").trim().replace(/\/+$/, "");
@@ -27,7 +27,7 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function validateTwilioSignature(
+export async function validateTwilioSignature(
   fullUrl: string,
   signature: string,
   authToken: string,
@@ -131,6 +131,65 @@ export interface Delivery {
 type Lease = { org: string; sid: string; fingerprint: string; envelope: string; lease: string };
 type Result = "stored" | "replay" | "review" | "held";
 
+export const relayPath = "/functions/v1/twilio-sms-webhook";
+export const receiptPath = relayPath + "/receipt";
+
+// A retained external URL is a fixed, independently configured signing context.
+// Never infer it from Host, forwarded headers, form fields or an operator input.
+export function intakeUrl(value: string): string {
+  const u = new URL(value);
+  if (u.href !== value || u.hash || value.includes("#") || u.username || u.password ||
+      u.pathname !== "/v1/inbound" || (u.protocol !== "https:" &&
+      !(u.protocol === "http:" && u.hostname === "127.0.0.1"))) {
+    throw new Error("Invalid intake endpoint");
+  }
+  return value;
+}
+
+export function relaySecret(secret: string): string {
+  if (decode64(secret).length !== 32) throw new Error("Invalid intake credentials");
+  return secret;
+}
+
+export function relayConfig() {
+  const secret = relaySecret(Deno.env.get("SMS_INTAKE_SECRET") ?? "");
+  const url = intakeUrl(Deno.env.get("SMS_INTAKE_CALLBACK_URL") ?? "");
+  if (!retentionEnabled() || Deno.env.get("SMS_INTAKE_GATE") !== "v1" ||
+      Deno.env.get("SMS_INTAKE_GATE_URL") !== new URL(url).origin + "/v1/admit" ||
+      secret === Deno.env.get("SMS_INBOUND_RETENTION_KEY")) throw new Error("Intake unavailable");
+  return { secret, url };
+}
+
+export function checkEnvelope(d: Delivery) {
+  if (!d || typeof d.raw !== "string" || utf8.encode(d.raw).length > 16384 ||
+      d.raw.includes("\uFFFD") || typeof d.contentType !== "string" ||
+      !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(d.contentType) ||
+      typeof d.signature !== "string" || !/^[A-Za-z0-9+/]{27}=$/.test(d.signature) ||
+      !(d.deliveryId === null || (typeof d.deliveryId === "string" &&
+      /^[\x21-\x7e]{1,256}$/.test(d.deliveryId)))) {
+    throw new SmsError("ENVELOPE", "Invalid delivery.", 400);
+  }
+}
+
+export async function acceptRelay(req: Request, body: string) {
+  const { secret, url } = relayConfig();
+  const nonce = await verifyRequest(req, body, secret, relayPath);
+  const { organization_id: org, delivery } = JSON.parse(body);
+  if (typeof org !== "string" || !UUID.test(org) || delivery?.url !== url) {
+    throw new SmsError("RELAY_SCOPE", "Invalid delivery.", 403);
+  }
+  checkEnvelope(delivery);
+  return { org, delivery: delivery as Delivery, nonce, secret };
+}
+
+export async function relayReceipt(relay: Awaited<ReturnType<typeof acceptRelay>>,
+  result: "stored" | "replay", fields: Fields) {
+  const fingerprint = await fingerprintOf(relay.org, relay.delivery, fields);
+  const body = JSON.stringify({ result, nonce: relay.nonce, organization_id: relay.org, fingerprint });
+  const headers = await signedHeaders(relay.secret, receiptPath, body);
+  return new Response(body, { headers: { ...headers, "Cache-Control": "no-store" } });
+}
+
 export async function verifyDelivery(db: Db, org: string, delivery: Delivery, fields: Fields) {
   const scoped = await inboundCredential(db, org, fields);
   let token = scoped ?? Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -171,7 +230,7 @@ async function encryptionKey() {
 function binding(org: string, sid: string, fingerprint: string) {
   return utf8.encode(JSON.stringify(["agentflow-inbound-v1", org, sid, fingerprint]));
 }
-function fingerprintOf(org: string, d: Delivery, fields: Fields) {
+export function fingerprintOf(org: string, d: Delivery, fields: Fields) {
   // Bind all signed fields, including unrecognized future ones. Delivery attempt
   // headers and form ordering may vary across otherwise identical retries.
   const sorted = Object.keys(fields).sort().map(k => [k, fields[k]]);
@@ -193,8 +252,13 @@ async function openDelivery(key: CryptoKey, claim: Lease): Promise<Delivery> {
   const additionalData = binding(claim.org, claim.sid, claim.fingerprint);
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData }, key, decode64(parts[2]));
   const d = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain));
-  if (typeof d?.raw !== "string" || typeof d?.signature !== "string" || typeof d?.url !== "string" ||
-      d.url !== edgeFunctionAbsoluteUrl(new Request(d.url))) throw new Error("Unexpected delivery context");
+  if (typeof d?.raw !== "string" || typeof d?.signature !== "string" || typeof d?.url !== "string") {
+    throw new Error("Unexpected delivery context");
+  }
+  if (d.url !== edgeFunctionAbsoluteUrl(new Request(d.url))) {
+    if (d.url !== relayConfig().url) throw new Error("Unexpected delivery context");
+    checkEnvelope(d);
+  }
   return d;
 }
 

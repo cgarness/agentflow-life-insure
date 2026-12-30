@@ -3,6 +3,7 @@ import { registeredSender } from "../a2p/sending.ts";
 import type { Dispatch, Receipt } from "./dispatch.ts";
 import { affinityGuard, isGuarded } from "./affinity.ts";
 import { checked, policy } from "./consent.ts";
+import { requireIntakeAdmission } from "./intakeGate.ts";
 import { phone, SmsError, UUID } from "./wire.ts";
 
 type Fields = Record<string, unknown>;
@@ -212,6 +213,7 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
   }
   try {
     await verify(db, i);
+    await requireIntakeAdmission(p.org, p.to);
     const grant = await call(db, "begin", { ...p, proof: owner });
     if (grant.result === "denied") throw denied();
     if (grant.result !== "granted") throw review();
@@ -226,8 +228,12 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
 
   // The only submission site. Never follow a redirect or resubmit on timeout.
   let state = "uncertain", sid: string | null = null, status: string | null = null;
-  let error: string | null = "transport_unknown";
+  let error: string | null = "intake_hold";
   try {
+    // A STOP may arrive while begin waits. After a committed grant there
+    // is no cancellable reservation. Retain it for review if admission fails.
+    await requireIntakeAdmission(p.org, p.to);
+    error = "transport_unknown";
     const response = await transport(
       "https://api.twilio.com/2010-04-01/Accounts/" + encodeURIComponent(accountSid) + "/Messages.json",
       {
@@ -239,9 +245,9 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
           "Content-Type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({
-          To: i.to,
+          To: p.to,
           From: from,
-          Body: i.body,
+          Body: p.body,
           ...(messagingServiceSid ? { MessagingServiceSid: messagingServiceSid } : {}),
         }),
       },

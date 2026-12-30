@@ -23,7 +23,10 @@ Deno.serve(async (req) => {
     const outcome = await processOne(db, input.organization_id.toLowerCase());
     if (outcome === "held") return reply(409, "no_commit");
     if (outcome === "review") return reply(409, "review");
-    return reply(200, outcome);
+    // This result describes the single leased row only. An external intake
+    // still needs an independently matched receipt before clearing its hold.
+    if (outcome === "stored" || outcome === "replay") return reply(200, outcome);
+    return reply(503, "unconfirmed");
   } catch (e) {
     if (e instanceof SyntaxError) return reply(400, "invalid");
     if (e instanceof SmsError && e.status < 500) return reply(e.status, "refused");

@@ -1,6 +1,6 @@
 import { recordInboundStop } from "../_shared/sms/webhook.ts";
 import {
-  captureAndProcess, edgeFunctionAbsoluteUrl, parseFormBody, resolveOrgFromToNumber,
+  acceptRelay, captureAndProcess, edgeFunctionAbsoluteUrl, parseFormBody, relayReceipt, resolveOrgFromToNumber,
   retentionEnabled, verifyDelivery,
 } from "../_shared/sms/inboundRetention.ts";
 import { boundedBody, digest, SmsError } from "../_shared/sms/wire.ts";
@@ -33,7 +33,9 @@ Deno.serve(async (req) => {
   let phase = "request";
   let signedSid = "";
   try {
-    const raw = await boundedBody(req);
+    const forwarded = req.headers.has("x-agentflow-intake") || req.headers.has("x-sms-signature");
+    const relay = forwarded ? await acceptRelay(req, await boundedBody(req, 36000)) : null;
+    const raw = relay?.delivery.raw ?? await boundedBody(req);
     const params = parseFormBody(raw);
     const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
     phase = "destination";
@@ -42,7 +44,8 @@ Deno.serve(async (req) => {
       return new Response(EMPTY_TWIML, { status: retentionEnabled() ? 503 : 200, headers: twimlHeaders });
     }
     phase = "authentication";
-    const delivery = {
+    if (relay && relay.org !== organizationId) throw new SmsError("SCOPE", "Invalid agency.", 403);
+    const delivery = relay?.delivery ?? {
       url: edgeFunctionAbsoluteUrl(req),
       signature: req.headers.get("x-twilio-signature") ?? "",
       contentType: req.headers.get("content-type") ?? "",
@@ -66,8 +69,10 @@ Deno.serve(async (req) => {
       phase = "retention";
       const state = await captureAndProcess(supabase, organizationId, delivery, params, suppressed);
       if (state !== "stored" && state !== "replay") throw new Error("Receipt pending");
+      if (relay) return await relayReceipt(relay, state, params);
       return new Response(EMPTY_TWIML, { status: 200, headers: twimlHeaders });
     }
+    if (relay) throw new Error("Intake requires retention");
     // Before activation, preserve the existing receipt-aware writer only.
     if (!suppressed) throw new Error("Opt-out not confirmed");
     const signed = {

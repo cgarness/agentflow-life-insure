@@ -1,5 +1,31 @@
 # Recovering manual and inbound SMS across releases
 
+## Item 09 · Local intake rehearsal over e9fc3d9a · December 29, 2026 Pacific
+
+**Keep S1 on hold.** The private intake adapter has only run in isolation. Its separate encrypted SQLite journal was on the same machine as the primary database. It cannot protect a callback that never reaches it. The earlier queue alone also depends on a reachable primary receiver and database. No live line has been redirected. The older procedure below still applies to direct traffic.
+
+### Conditions for a future rehearsal
+
+1. Use a separately operated receiver and persistent volume with monitored storage, backups, restore tests, key custody and an approved retention period. Supply an independent, complete map of account, service, line, credential and organization. Confirm the exact signed callback URL, including any query. Check all 23 existing lines and the provisioning and URL update paths for future lines. Stop on a missing, duplicated or ambiguous route.
+2. Supply a trusted reader for the full receipt and opt-out inventory per organization and active revision. Reconcile all instances against the same pause. The lab used synthetic routes and local evidence. The adapter is not a hosted listener or a scheduled worker. A second host, inventory service, operator and provider routing remain outstanding.
+3. Keep gate configuration together. With all four intake values absent, the old sender behavior remains. For the isolated gate use `SMS_INTAKE_GATE=v1`, `SMS_INTAKE_CALLBACK_URL` on the exact HTTPS path `/v1/inbound`, `SMS_INTAKE_GATE_URL` on the same origin at `/v1/admit`, and a distinct base64 32-byte `SMS_INTAKE_SECRET`. Keep `SMS_INBOUND_RETENTION=v1`, its separate `SMS_INBOUND_RETENTION_KEY` and a third journal key independent. Keep keys off clients and out of logs. Reject partial settings. Never remove the gate to clear a hold.
+4. Inventory the six senders before any later rollout. Check `twilio-sms`, `workflow-executor`, `clearpath-lead-alert`, `sms-consent-worker`, `automation-organization-worker` and `workflow-resume-paused` including shared imports. Pair the webhook and recovery worker with the same reviewed revision. Cover all old processes, queued work and manual, first-use, shadow, managed and legacy paths. Neither an inactive gate nor a successful build proves these are paused.
+
+### Pause and reconcile in isolation
+
+- Disable outbound work and drain outstanding submissions. Keep contact and request IDs. Record attempts, in-flight counts and independent outcomes. Omit `onCaptured` while writers are unavailable. Keep the receiver and journal running. Validate the exact provider request before durable capture. Protect opt-outs immediately by organization and sender. A journal entry alone does not authorize a successful callback response. Require current proof of the matching committed receipt and any applicable suppression.
+- Record total, pending, active, review, confirmed, conflicts, stops and oldest outstanding age per agency. Inspect storage health and the evidence source. Escalate any conflict, missing receipt, lost key, stopped listener, failed write or unexplained backlog to the release operator. Keep sending paused through uncertain outcomes. Preserve the journal, keys and snapshots.
+- After validating the primary inventory, the operator can run `reconcileOne` for one pending delivery in one organization. Process opt-outs first. A single claim expires after 30 seconds. The relay request times out after eight seconds. A missing or mismatched acknowledgment goes to review. Only matching independent committed evidence can clear uncertainty through operator reconciliation. No automatic retry, automatic opt-in or re-creation from a missing row. Check the primary worker separately for paused writes.
+- After a restore compare both inventories, suppression state, timelines, dismissed alerts and the independent provider record. Keep every unresolved intent held. Verify zero pending, active, review and conflicting items before reopening. Require complete evidence no more than two seconds old and a fresh decision for the destination immediately before each handoff. A STOP remains binding after a healthy check. Never test with a real send. Reopening any live path requires Chris's separate approval.
+
+### Local evidence and limits
+
+In the isolated harness, `checkIntakeRecovery(lab)` ran with both local SQL and PostgREST transports. For each run, four requests arrived during database shutdown and four with the primary listener absent. Two agencies recovered eight histories plus two controls, with receipts, activities and alerts. Four opt-out requests suppressed two contacts before ordinary processing. Sixteen repeats after transfer did not expand alerts. A lost acknowledgment was resolved from committed evidence. A conflicting delivery and an invalid proof were held. Restoring a snapshot missing eight entries prevented admission and caused zero automatic retries. Zero calls or live dispatches. Two intake restarts preserved all eight deliveries. A separate race had one claim winner. Two expired claims were refused.
+
+The sender exercise checked nine variants with 27 holds and nine allowed controls at a fake destination. Sixteen repeat attempts added no submissions. Eight late or uncertain results stayed held. The admission unit check held 45 invalid or unavailable decisions and passed two valid controls and one unconfigured path. The original direct recovery test still produced eight histories, eight activities, eight alerts, three review holds and zero dispatches.
+
+These checks cover process failures on one machine. A host outage, simultaneous real provider traffic, an independent operational inventory, timed disaster recovery and live drain remain unverified. Existing rollback requirements below continue to apply.
+
 Local review for V1 item 09. This is not authorization to change a hosted service. Keep S1 and paid rollout on hold. Never send a message to discover whether an earlier send succeeded.
 
 ## Item 09 local retention candidate · December 29, 2026

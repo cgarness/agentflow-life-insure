@@ -1,3 +1,51 @@
+# December 29, 2026 Pacific · Item 09 · Local intake and access fixes
+
+December 29, 2026 Pacific · Draft #566 · Baseline e9fc3d9a over afb67d58 · Owner Codex · **Chris approved the 23 paths below for local implementation and isolated tests only.** This plan does not authorize publication, hosting, changing permissions, production access changes, cutover, spending or cleanup. Item 01 remains passive.
+
+## Outcome
+
+Keep incoming texts through a planned interruption and stop sending whenever the latest STOP requests cannot be confirmed. Clear the file list on an open group page when membership is lost. Keep current recording access and call credit unchanged while the storage service is tested. Continue the existing eight-user acceptance work in the same two synthetic agencies. No additional Super Admin.
+
+## Approved local paths
+
+| File | Local work |
+| --- | --- |
+| `implementation_plan.md` | Record the approval, limits, owner, baseline and stop conditions before edits. |
+| `services/sms-intake/receiver.ts` | A separate test receiver validates signed, bounded requests against configured routes and preserves the exact signed context. Use a trusted agency, account and line map, independent of the primary database. |
+| `services/sms-intake/journal.ts` | Store encrypted events, opt-out holds and acknowledgments durably. Keep keys separate. Protect the agency boundary and detect repeats and conflicting deliveries. |
+| `services/sms-intake/reconcile.ts` | Process pending opt-outs first. Reconcile committed and uncertain entries after interruption or restore with one receipt writer. Check queue age, abandoned claims, counts and review holds. |
+| `supabase/functions/_shared/sms/inboundRetention.ts` | Validate the exact approved callback origin and request during capture and replay. Keep the original direct route and signature verification intact. |
+| `supabase/functions/twilio-sms-webhook/index.ts` | Accept the independently retained delivery only with trusted origin and complete provider verification. Preserve the direct workflow and receipt requirement. |
+| `supabase/functions/sms-inbound-recovery/index.ts` | Preserve internal authorization and single-claim handling. Return reliable outcomes to the reconciler. |
+| `supabase/functions/_shared/sms/intakeGate.ts` | Check that opt-outs are current and sending is allowed. Default to a hold during the rehearsal whenever evidence is missing or stale. |
+| `supabase/functions/_shared/sms/manualHandoff.ts` | Check admission immediately before manual handoff, including first use. Keep mandatory contact and request IDs. |
+| `supabase/functions/_shared/sms/dispatch.ts` | Apply the same hold to managed and automated submissions. |
+| `supabase/functions/twilio-sms/index.ts` | Cover direct and shadow routes without creating an alternate sender. |
+| `supabase/functions/workflow-executor/index.ts` | Cover legacy workflow SMS only. Leave other workflow behavior unchanged. |
+| `scripts/tests/automations/sms-intake-recovery.ts` | Test restart, lost responses, parallel duplicates, stale evidence, key recovery, restore, holds and all send paths against an inert sink. |
+| `src/components/settings/AgencyGroupSettings.tsx` | Refresh active membership while open, on return and after denial. Clear stale group information and prevent late responses from restoring it. |
+| `src/components/settings/agency-group/AgencyGroupResourceList.tsx` | Recheck permission before opening a file. Clear stale UI on an authoritative denial and keep temporary errors distinct. |
+| `src/components/settings/__tests__/AgencyGroupSettings.test.tsx` | Verify both directions of removal, loss of focus, reconnect, delayed responses and retained home access. |
+| `e2e/automations-local/agentflow-09-fixture.mjs` | Extend existing two-agency fixtures with predetermined allowed and denied counts. Use temporary synthetic files only. |
+| `e2e/automations-local/agentflow-09-acceptance.spec.ts` | Expand signed-in checks for search, communication surfaces, role changes, reports, exports, group removal, media and events. Keep the real owner-only scenario separate. |
+| `e2e/automations-local/run.sh` | Add isolated stages only where the required services and enforced network isolation are available. Verify every new source pin. Retain both historical paths and original tests. |
+| `docs/operations/agentflow-09-acceptance.md` | Record coverage and remaining real-service checks for all 44 rows. |
+| `docs/operations/sms-writer-recovery.md` | Document operation, pause, independent evidence, restore, operator escalation and conditions to reopen. |
+| `AGENT_RULES.md` | Record the verified dependency of the internal queue on receiver and database availability. Do not describe an unshipped capability as live. |
+| `WORK_LOG.md` | Add a newest-first entry with checks, implementation limits and the next decision. |
+
+## Safeguards and release boundary
+
+1. Re-read the project rules, vision, latest plan and work log. Pin the same draft and baseline. Stop on competing edits or unexplained drift. No edits to the approved 14 migrations, role policies, provider settings or deployed endpoints. The independent receiver uses its own private durable store with synthetic keys and routing data in the rehearsal. No browser secrets or customer traffic.
+2. Test only on isolated processes with external delivery disabled. Preserve the exact signed URL and fields. Isolate each agency before storing or acknowledging anything. Stop on ambiguous routing. Keep a separate record of a verified STOP before any ordinary work. A network failure, uncertain consent, missing key or incomplete inventory must keep outbound activity paused. Recheck every previously accepted manual intent before allowing progress. No automatic resend.
+3. Stop the primary receiver and database separately, restart intake itself, then restore an older application snapshot. Require documented reconciliation, one receipt per delivery and no expansion of notifications. Test a lost acknowledgment and a second live test process racing the first. Compare independent sink counts for all paths. Verify both application versions, the queue, file access and opt-outs before reopening in the lab.
+4. Run the root TypeScript check, targeted UI tests, offline server type checks and the isolated SQL and browser tests that the local environment supports. Preserve the known app-level baseline. A simulated browser result cannot close a real sign-in, live event, file retrieval or expiry case. Keep the matrix open wherever independent results are absent.
+5. No automatic deployment or routing. A separate hosting, key custody, retention and provider routing plan must establish genuine independence, continuity and operational ownership before rollout. Verify existing and newly configured phone lines, including the provisioning and URL-update functions, under that future plan. Preserve current call roles and credit. Seek an exact separate decision for any storage policy or playback audience change. GitHub publication beyond e9fc3d9a also requires explicit authorization.
+
+Approval record · Use the verified December 1 ledger for the review and retain its missing-file caveat. Preserve current recording permissions and call attribution. No live approval.
+
+Local result · Implemented the listed changes. The independent process rehearsal, rollback tests and offline UI checks passed. The December 1 database ledger for `20261201183756` has 316 bytes and SHA-256 `c90772e7e2aad04277b77df2e3cc1448fd3c31e2244471d2573a8ec4c94a0c45`. Its standalone original is missing. This record supplies review evidence only. The migration tree is unchanged. See WORK_LOG.md and the two operations guides for test limits and the outstanding release checks. The new signed-in run requires separate draft publication approval.
+
 # December 29, 2026 Pacific · V1 09 · Approved test-only integration
 
 Chris approved the six paths and publication to existing draft #566 after the prior GitHub checks pass. Owner Codex. Item 01 remains passive. No new project, paid resource, live change or provider traffic.

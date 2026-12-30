@@ -1,5 +1,30 @@
 # AgentFlow 09 signed-in and recovery checks
 
+## December 29, 2026 Pacific · Local additions over e9fc3d9a
+
+This section supersedes the coverage summary below for the local candidate. The existing draft results belong to the earlier revision. With the two histories and both original stages intact, the recovery stage also checks admission in synthetic mode. Require `PASS item 09 intake admission` together with both existing stage results and both agencies' search, Reports, CSV, membership and role reduction messages. Verify the exact revision, unchanged migration tree and all 25 input pins. Do not infer a signed-in result from the fixture or a smoke test.
+
+The local run used PostgreSQL 17.6, a separate PostgREST 12.2.12 run, Deno 2.9.6 and offline UI tests. All 14 SQL suites passed and rolled back. The same 25 counters were empty before and after. Both recovery transports passed separately. See the writer runbook for the independent journal drill. The draft runner's admission test uses no SQLite. The full interruption exercise needs a separate lab harness and is outside that job.
+
+### Two-agency coverage
+
+Each number below applies to both C (Cedar) and H (Harbor), 22 scenarios in each direction. Keep all 44 open for independent review. The receiving agent keeps authorized conversation history after a transfer. This does not transfer call credit or automatically grant playback. Preserve the original caller and currently authorized hierarchy and administrator rules. No Storage permission change was made or verified here.
+
+| Cases | Evidence added or retained | Before signoff |
+| --- | --- | --- |
+| 01–05 | Prior login and transfer results retained. Verified 20 synthetic SQL search outcomes including both leader changes. | Run the expanded signed-in checks for eight users. Compare lead, client, recruit and ambiguous historical links and overlapping numbers across all views. |
+| 06–08 | Nine sending variants exercised against an inert sink. Prior conversation results retained. | Reconcile pending typed requests and contact IDs, old and new versions, activity, threads, alerts and exports. |
+| 09 | Added assertions for Reports permissions and downloaded summaries. | Verify actual downloaded rows, fields and totals by role. |
+| 10–11 | Six offline Chromium scenarios and 16 component tests used simulated membership and link services. | Use authenticated Storage to check files, recording audiences and expiry of existing links. Count real subscription events and fallback updates. |
+| 12–14 | Prior transfer and account switch evidence retained. Added stale and refreshed leader checks. | Verify a pending handoff through transfer, open views, reconnect, fresh login and retained rights. |
+| 15 | No additional Super Admin created. | Owner-only View As, exit and attribution need a separately authorized session. |
+| 16–18 | Checked 16 home and group standings pairs in SQL. Added UI checks for permitted exports, listed file metadata, departure and management controls. | Compare cached standings, home results, TV, scorecards, access controls and active file views with actual services. No invitations. |
+| 19–22 | Local interruption, duplicate, STOP, uncertain handoff and old snapshot checks passed with synthetic data. | Demonstrate independent hosting, inventory, key recovery, drain, version overlap and full timed restore with independent review. |
+
+Docker and local Auth were unavailable for the new full signed-in run. The offline checks do not settle service behavior. Item 09 stays blocked before S1.
+
+## Earlier draft procedure
+
 These checks belong to the existing SMS eligibility job for [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566). They use the client, migrations and recovery code pinned to [2c6e13a3](https://github.com/cgarness/agentflow-life-insure/commit/2c6e13a357eb0988bf2ac30fb3d590531ad57afe). They provide partial evidence for item 09. Production remains on hold.
 
 ## Execution

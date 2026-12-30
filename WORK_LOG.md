@@ -1,3 +1,13 @@
+## December 29, 2026 Pacific · V1 09 · Local intake and access changes · Blocked before S1
+
+Owner Codex. Chris approved the 23 local paths in the newest implementation plan over draft #566 at e9fc3d9a. Item 01 remains passive. No publication, migration, RLS, Storage, hosted service, deployment, route, real send, spend or cleanup in this update.
+
+- Added an isolated encrypted journal, callback validation and operator reconciliation under services/sms-intake. Updated inboundRetention, twilio-sms-webhook, sms-inbound-recovery, intakeGate, manualHandoff, dispatch, twilio-sms and workflow-executor. Added scripts/tests/automations/sms-intake-recovery.ts. Opt-outs come first. Uncertain attempts stay held.
+- Updated AgencyGroupSettings, AgencyGroupResourceList and the settings tests to clear stale file details and recheck access when opening a link. Updated the item 09 fixture, browser spec and run.sh. Updated both operations guides, implementation_plan.md, AGENT_RULES.md and WORK_LOG.md. See the plan for the full list.
+- Verified 14 rollback suites, eight outage deliveries per transport, ten committed controls and deliveries combined, two suppressed contacts, one claim winner and no retry after an older snapshot. The original recovery case passed. Nine sender paths produced 27 holds and nine single simulated submissions. All 54 existing sender tests passed. Passed 20 search outcomes, 16 standings pairs, 16 component tests and six offline browser scenarios.
+- Root TypeScript, targeted lint and Deno checks, offline browser checks and both client builds passed. The broader app configuration reported 132 identical diagnostics on the same partial source before and after. This comparison omitted 102 test files. Docker and local Auth were unavailable. The earlier draft's signed-in pass does not verify this revision.
+- Preserved recording permissions and call attribution. Accepted the verified December 1 ledger for review only. Original standalone file unavailable. No permission expansion. Next decision is publication to the existing draft for isolated checks. Require independent intake hosting and inventory, real file and event checks, full restore and independent review before any live decision.
+
 ## December 29, 2026 Pacific · V1 09 · Distinguish inbox readiness from direct navigation · Draft only
 
 At 13e983b5 the first Admin signed in and reached the account menu. The direct conversation check timed out without a recorded inbox or lead response. No access result was inferred. Recovery passed. The compiled client separately served a signed-out deep link and required login.

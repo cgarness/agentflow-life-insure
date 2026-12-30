@@ -3,20 +3,20 @@
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { text } from "node:stream/consumers";
-import type { Browser, Page, Response } from "playwright-core";
+import type { Browser, Download, Page, Response } from "playwright-core";
 
 const app = "http://127.0.0.1:8089";
 const api = "http://127.0.0.1:54340";
-// run.sh independently verifies this client input tree before building the app.
-const revision = "2c6e13a357eb0988bf2ac30fb3d590531ad57afe";
+// Draft baseline. run.sh independently verifies the new input tree before build.
+const revision = "e9fc3d9a730e336b967ad70334e2de52eb412927";
 const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver: "Agent" } as const;
 type Role = keyof typeof roles;
 const actors = Object.keys(roles) as Role[];
 const agencies = ["cedar", "harbor"] as const;
 type Agency = typeof agencies[number];
 type User = { id: string; password: string };
-type Fixture = { org: string; lead: string; control: string; users: Record<Role, User> };
-type Input = { revision: string } & Record<Agency, Fixture>;
+type Fixture = { org: string; lead: string; control: string; contacts: string[]; users: Record<Role, User> };
+type Input = { revision: string; group: string } & Record<Agency, Fixture>;
 const label = (agency: Agency, role: Role) => "af09-" + agency + "-" + role + "@example.invalid";
 const marker = (agency: Agency, kind: string) => "AF09-" + agency + "-" + kind;
 let stage = "isolation";
@@ -29,6 +29,9 @@ const observed = new Map([
   ["/rest/v1/rpc/automation_session_context", "session"],
   ["/rest/v1/rpc/preview_contact_numbers", "numbers"],
   ["/auth/v1/token", "login"], ["/auth/v1/logout", "logout"],
+  ["/rest/v1/rpc/global_search", "search"], ["/rest/v1/agency_group_members", "membership"],
+  ["/rest/v1/rpc/get_leaderboard_snapshot", "standings"], ["/rest/v1/rpc/get_report_scope_v3", "report scope"],
+  ["/rest/v1/rpc/get_report_summary_v3", "summary"], ["/rest/v1/agency_group_resources", "resources"],
   ["/rest/v1/leads", "leads"], ["/rest/v1/notifications", "alerts"],
   ["/rest/v1/rpc/conversation_inbox_revision", "inbox"], ["/rest/v1/messages", "history"],
 ]);
@@ -42,9 +45,12 @@ function validate(data: Input) {
     assert(!ids.has(id) && !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id));
     ids.add(id);
   };
+  add(data.group);
   for (const agency of agencies) {
     const x = data[agency];
     add(x.org); add(x.lead); add(x.control);
+    assert(Array.isArray(x.contacts) && x.contacts.length === 5);
+    x.contacts.forEach(add);
     assert.deepEqual(Object.keys(x.users).sort(), [...actors].sort());
     for (const role of actors) {
       const user = x.users[role];
@@ -82,7 +88,7 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
   const context = await browser.newContext({
     // Give Chromium a known network state on a loopback-only host. The browser
     // still has no interface to the outside. Only the two local sockets work.
-    offline: true, viewport: { width: 1440, height: 1000 }, acceptDownloads: false, serviceWorkers: "block",
+    offline: true, viewport: { width: 1440, height: 1000 }, acceptDownloads: true, serviceWorkers: "block",
   });
   await context.route("**/*", route => {
     const request = route.request();
@@ -117,6 +123,11 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
     return socket.close();
   });
   const page = await context.newPage();
+  page.on("download", download => {
+    const expected = download.url().startsWith("blob:" + app + "/") &&
+      /^(?:leaderboard-today|report-summary-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2})\.csv$/.test(download.suggestedFilename());
+    if (!expected) { problems.add("unexpected download"); void download.cancel().catch(() => {}); }
+  });
   await context.setOffline(false);
   await page.waitForFunction(() => navigator.onLine && !document.hidden);
   const note = (key: string) => observations.set(key, (observations.get(key) ?? 0) + 1);
@@ -318,6 +329,180 @@ async function signOut(page: Page, agency: Agency) {
   await absent(page, agency, ["history", "latest", "draft", "control"]);
 }
 
+const agencyTitle = (agency: Agency) => agency === "cedar" ? "Cedar" : "Harbor";
+const searchBox = (page: Page) => page.getByPlaceholder("Search contacts, campaigns, conversations...", { exact: true });
+const searchButtons = (page: Page) => page.locator("header button").filter({ hasText: /(?:Cedar|Harbor) (?:Primary|Control|Personal|(?:Client|Recruit)[AB])/ });
+
+// An explicit ledger independent of both the current UI and database responses.
+// Each actor must see *exactly* these rows including their IDs and types.
+function expectedSearch(f: Fixture, role: Role, moved: boolean, reduced = false) {
+  const records = [
+    ["lead", f.lead, "Primary"], ["lead", f.control, "Control"],
+    ["client", f.contacts[0], "ClientA"], ["client", f.contacts[1], "ClientB"],
+    ["client", f.contacts[2], "Personal"], ["recruit", f.contacts[3], "RecruitA"],
+    ["recruit", f.contacts[4], "RecruitB"],
+  ];
+  const indices = reduced ? [4] :
+    { admin: [0,1,2,3,4,5,6], leader: moved ? [2,4,5] : [0,2,4,5],
+      owner: moved ? [2,5] : [0,2,5], receiver: moved ? [0,1,3,6] : [1,3,6] }[role];
+  return indices.map(i => records[i]);
+}
+
+async function search(page: Page, agency: Agency, query: string, expected: string[][], keep = false) {
+  const box = searchBox(page);
+  const [reply] = await Promise.all([
+    page.waitForResponse(r => isApi(r, "/rest/v1/rpc/global_search") &&
+      r.request().postDataJSON()?.search_query === query),
+    box.fill(query),
+  ]);
+  const rows = await reply.json();
+  assert(Array.isArray(rows));
+  const wanted = expected.map(([type, id, name]) => [type, id, agencyTitle(agency) + " " + name]);
+  assert.deepEqual(rows.map(r => [r.result_type, r.id, r.title]).sort(), wanted.sort());
+  const results = searchButtons(page);
+  if (!expected.length) {
+    await page.getByText("No results for “" + query + "”", { exact: true }).waitFor();
+  } else {
+    for (const [, , name] of wanted) await results.getByText(name, { exact: true }).waitFor();
+  }
+  assert.equal(await results.count(), expected.length);
+  if (!keep) await box.press("Escape");
+}
+
+async function report(page: Page, fixture: Fixture, role: Role | "demoted") {
+  assert.equal(activeRole.get(page), role === "demoted" ? "leader" : role);
+  const go = () => page.goto(app + "/reports", { waitUntil: "domcontentloaded" });
+  if (role === "owner" || role === "receiver" || role === "demoted") {
+    await go();
+    await page.getByRole("heading", { name: "Access Denied", exact: true }).waitFor();
+    assert.equal(await page.locator("[data-reports-workspace]").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^Export/ }).count(), 0);
+    return;
+  }
+  const [scope, summary] = await Promise.all([
+    page.waitForResponse(r => isApi(r, "/rest/v1/rpc/get_report_scope_v3")),
+    page.waitForResponse(r => isApi(r, "/rest/v1/rpc/get_report_summary_v3")), go(),
+  ]);
+  const s = await scope.json();
+  const totals = await summary.json();
+  const allowed = (role === "admin" ? actors : ["leader", "owner"] as Role[]).map(k => fixture.users[k].id).sort();
+  assert.equal(s.self_id, fixture.users[role].id);
+  assert.equal(s.scope, role === "admin" ? "organization" : "team");
+  assert.equal(s.can_export, true);
+  assert.deepEqual(s.agents.map((v: {id:string}) => v.id).sort(), allowed);
+  assert.equal(totals.scope, s.scope);
+  assert.equal(totals.call_population.attempts, 0);
+  assert.deepEqual(totals.by_agent.map((v: {agent_id:string}) => v.agent_id).sort(), allowed);
+  assert.equal(totals.metrics.find((m: {id:number}) => m.id === 2)?.value, 0);
+  await page.locator("#reports-scope-panel").waitFor();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("menuitem", { name: "Report summary CSV", exact: true }).click(),
+  ]);
+  const csv = await readExport(download, /^report-summary-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert(csv.includes('"Scope","' + (role === "admin" ? "Organization" : "Your team") + '"'));
+  assert(csv.includes('"Time zone","America/Los_Angeles"'));
+  assert(csv.includes('"Metric ID","Metric","Status","In progress","Value"'));
+  assert.match(csv, /^2,"Policies sold","available","","0",/m);
+  assert.match(csv, /^5,"Calls","available","","0",/m);
+  assert(!/AF09-|Cedar|Harbor|@example|[a-f0-9]{8}-[a-f0-9]{4}-/i.test(csv));
+}
+
+// Playwright keeps these synthetic files inside the read-only container's tmpfs.
+// Only the two UI-generated Blob downloads are allowed. No link is opened.
+async function readExport(download: Download, name: RegExp) {
+  try {
+    assert.match(download.suggestedFilename(), name);
+    assert(download.url().startsWith("blob:" + app + "/"));
+    const stream = await download.createReadStream();
+    assert(stream);
+    const csv = (await text(stream)).replace(/^\uFEFF/, "");
+    assert(csv.length > 0 && csv.length < 150000);
+    return csv;
+  } finally { await download.delete(); }
+}
+
+async function rankings(page: Page, data: Input, agency: Agency, joined: boolean) {
+  const list = page.getByRole("table", {name: /^Full rankings by/});
+  const count = joined ? 8 : 4;
+  await list.getByRole("row").nth(count).waitFor();
+  if (!joined) await list.getByRole("row").nth(count + 1).waitFor({state:"detached"});
+  assert.equal(await list.getByRole("row").count(), count + 1);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV", exact: true }).click(),
+  ]);
+  const csv = await readExport(download, /^leaderboard-today\.csv$/);
+  const [header, ...rows] = csv.trimEnd().split(/\r?\n/);
+  assert.equal(rows.length, count);
+  assert(header.startsWith('"Rank","Agent","Agent ID","Organization","Organization ID","Calls Made"'));
+  assert(!/AF09-|@example|Practice Sheet|2025550|(?:Client|Recruit)[AB]|recording/i.test(csv));
+  // Fixture names and labels contain neither quotes nor commas.
+  const expected = (joined ? agencies : [agency]).flatMap(a => actors.map(role => [data[a].users[role].id, data[a].org]));
+  const ids = rows.map(line => {
+    const cells = line.split(",").map(v => v.slice(1,-1));
+    assert.equal(cells.length, 23);
+    assert.deepEqual(cells.slice(5,11), ["0","0","0.00","0","0","0"]);
+    assert.equal(cells[18], joined ? data.group : "");
+    assert.equal(cells[19], "current");
+    return [cells[2],cells[4]];
+  });
+  assert.deepEqual(ids.sort(), expected.sort());
+}
+
+async function accessChanges(pages: Record<Role, Page>, data: Input, agency: Agency) {
+  const { admin, owner, leader } = pages;
+  const f = data[agency];
+  const other = agency === "cedar" ? "harbor" : "cedar";
+  stage = agency + " shared standings and exports";
+  await owner.goto(app + "/leaderboard", { waitUntil: "domcontentloaded" });
+  await rankings(owner, data, agency, false);
+  const group = owner.getByRole("button", { name:"AF09 Shared", exact:true });
+  const [snapshot] = await Promise.all([
+    owner.waitForResponse(r => isApi(r,"/rest/v1/rpc/get_leaderboard_snapshot") &&
+      r.request().postDataJSON().p_group_id === data.group),
+    group.click(),
+  ]);
+  const board = await snapshot.json();
+  assert(board.organization_id === f.org && board.group_id === data.group && board.rows.length === 8);
+  assert(!/recording|contact_id|contact_name|campaign_id|coaching_notes/.test(JSON.stringify(board)));
+  await rankings(owner, data, agency, true);
+  stage = agency + " listed media and membership";
+  await admin.goto(app + "/settings?section=agency-group", {waitUntil:"domcontentloaded"});
+  const listing = admin.getByRole("button", { name:"AF09 Practice Sheet", exact:true });
+  await listing.waitFor();
+  assert.equal(await admin.getByRole("button",{name:"Delete group",exact:true}).count(),agency==="cedar"?1:0);
+  stage = agency + " leader downgrade with open search";
+  const term = agencyTitle(agency);
+  await search(leader, agency, term, expectedSearch(f, "leader", true), true);
+  // The tightly scoped fixture observer consumes this exact line on stdout.
+  const revoked = leader.waitForResponse(async r => isApi(r,"/rest/v1/rpc/global_search") &&
+    r.request().postDataJSON().search_query===term && (await r.json()).length===0);
+  console.log("AF09-transition " + agency);
+  await revoked;
+  await leader.getByText("No results for “" + term + "”",{exact:true}).waitFor();
+  assert.equal(await searchButtons(leader).count(),0);
+  await searchBox(leader).press("Escape");
+  await signOut(leader,agency);
+  await login(leader,agency,"leader",f.users.leader);
+  stage = agency + " demoted owner-only search after fresh login";
+  await search(leader,agency,term,expectedSearch(f,"leader",true,true));
+  await report(leader,f,"demoted"); // Newly demoted Agent lacks Reports.
+  if (agency === "harbor") {
+    stage = "harbor removal from active views";
+    await listing.waitFor({ state: "detached" });
+    await admin.getByText("Create an Agency Group", { exact:true }).waitFor();
+    await group.waitFor({ state: "detached" });
+    await rankings(owner, data, agency, false);
+    assert(!(await owner.getByRole("table",{name:/^Full rankings by/}).innerText()).includes(agencyTitle(other)));
+    await admin.reload({waitUntil:"domcontentloaded"});
+    await admin.getByText("Create an Agency Group",{exact:true}).waitFor();
+    assert.equal(await listing.count(),0);
+  } else {
+    await listing.waitFor();
+  }
+  console.log(agency + " signed-in search, Reports scope, synthetic CSVs, membership and role reduction checked");
+}
+
 async function exercise(browser: Browser, data: Input, agency: Agency, problems: Set<string>) {
   const fixture = data[agency];
   const other = agency === "cedar" ? "harbor" : "cedar";
@@ -346,6 +531,11 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
       await navigate(page, fixture, role, role === "receiver" ? fixture.control : fixture.lead, true);
       await allowed(page, agency, role === "receiver" ? "control" : "history");
       await absent(page, other, ["history", "latest", "control"]);
+      stage = agency + " " + role + " typed search and shared phone";
+      const expected = expectedSearch(fixture,role,false);
+      await search(page, agency, agencyTitle(agency), expected);
+      await search(page, agency, agencyTitle(other), []);
+      await search(page, agency, "2025550141", expected.filter(row => row[1] === fixture.contacts[0]));
       stage = agency + " " + role + " cross-agency denial";
       await navigate(page, fixture, role, data[other].lead, false);
       await denied(page, other);
@@ -393,6 +583,15 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     await denied(owner, agency);
     await navigate(owner, fixture, "owner", fixture.lead, false);
     await denied(owner, agency);
+    for (const role of actors) {
+      stage = agency + " " + role + " post-transfer search";
+      await search(pages[role],agency,agencyTitle(agency),expectedSearch(fixture,role,true));
+    }
+    // Check each identity before the receiver's browser changes accounts.
+    for (const role of actors) {
+      stage = agency + " " + role + " report access and exports";
+      await report(pages[role],fixture,role);
+    }
     stage = agency + " sign-out and account change";
     await signOut(receiver, agency);
     await login(receiver, agency, "owner", fixture.users.owner);
@@ -400,6 +599,9 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     await denied(receiver, agency);
     assert.equal(problems.size, 0);
     console.log(agency + " login, cross-agency denial, transfer, reconnect and account change passed");
+    await search(receiver,agency,agencyTitle(agency),expectedSearch(fixture,"owner",true));
+    await accessChanges(pages,data,agency);
+    assert.equal(problems.size, 0);
   } catch (error) {
     if (problems.size) console.error("Isolation checks", [...problems]);
     for (const [key, page] of Object.entries(pages)) {
@@ -441,13 +643,17 @@ async function main() {
     // In-memory parser controls only. There are no user records or sessions.
     let serial = 0;
     const syntheticId = () => "09001000-0000-4000-8000-" + String(++serial).padStart(12, "0");
-    const sample = { revision } as Input;
+    const sample = { revision, group: syntheticId() } as Input;
     for (const agency of agencies) {
       const users = {} as Record<Role, User>;
       for (const role of actors) users[role] = { id: syntheticId(), password: syntheticId() };
-      sample[agency] = { org: syntheticId(), lead: syntheticId(), control: syntheticId(), users };
+      sample[agency] = { org: syntheticId(), lead: syntheticId(), control: syntheticId(), contacts: Array.from({length:5},syntheticId), users };
     }
     validate(sample);
+    assert.deepEqual(actors.map(role => expectedSearch(sample.cedar,role,false).length),[7,4,3,3]);
+    assert.deepEqual(actors.map(role => expectedSearch(sample.cedar,role,true).length),[7,3,2,4]);
+    assert.deepEqual(expectedSearch(sample.cedar,"leader",true,true),[["client",sample.cedar.contacts[2],"Personal"]]);
+    assert.throws(()=>validate({...sample,cedar:{...sample.cedar,contacts:[]}}));
     const id = sample.cedar.users.receiver.id;
     const url = new URL(api + "/rest/v1/leads?id=eq." + sample.cedar.lead);
     const change = { assigned_agent_id: id, user_id: id };
