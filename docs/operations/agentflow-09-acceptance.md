@@ -1,5 +1,21 @@
 # AgentFlow 09 signed-in and recovery checks
 
+## Automatic coverage · Local candidate over 6420a850 · December 29, 2026 Pacific
+
+These results describe the 29-path update. The 17 successful workflows on the earlier draft cover its own revision only. The signed-in workflow must run on the proposed revision. Keep both agency directions and all 44 independent review cases open.
+
+| Verification | Observed in isolation |
+| --- | --- |
+| Setup and sending | Deno passed 93 setup, attachment and search tests, 14 repair tests and 55 SMS and workflow tests. Vitest passed 17 number reconciliation tests. |
+| Inventory | Started with 23 synthetic lines. Added a local line and a new agency’s first toll-free line. Excluded a voice-only control. Checked a missed confirmation, lost responses during a three-line update, restart, scheduled discovery, partial inventory, service override, reactivation, transfer and number reuse. |
+| Delivery | The inventory exercise confirmed six events. One old-service STOP remained private while a later verified STOP proceeded once. In the separate outage exercise, ten interrupted deliveries recovered, including a first reply and STOP during setup. Two controls brought the total to twelve. See the recovery guide for accounting. |
+| Send controls | The admission exercise held 59 cases, permitted two and checked one unconfigured case. Across nine sending variants, 54 mismatches were held and each valid control reached the inert destination once. Forty repeat attempts added no submissions. Thirty-two uncertain outcomes stayed held. Also checked three routes without a service and a selected sender differing from the agency default. |
+| Static checks | Root `npx tsc --noEmit`, targeted Deno checks and lint, focused ESLint and runner syntax passed. Separate `tsc --noEmit -p tsconfig.app.json` output matched the base byte for byte, with 136 errors in each. Broader lint still flags existing code and remote import conventions. |
+
+The isolated runner checks 26 reviewed inputs and includes the offline `sms-number-protection.ts --contract` check. Run the separate `--durable` exercise with Deno 2.9.6, synthetic channel guard and disposable private storage. Run the outage exercise against a guarded disposable database and loopback PostgREST. Do not treat an offline contract pass as evidence of a working provider connection or independent hosting.
+
+Before signoff, repeat the eight-user signed-in run on the exact revision, review real Storage and Realtime behavior and owner-only View As, reconcile all current numbers, and demonstrate a full timed restore, version overlap and rollback. No real numbers, phone purchases, messages or production writes were used.
+
 ## December 29, 2026 Pacific · Local additions over e9fc3d9a
 
 This section supersedes the coverage summary below for the local candidate. The existing draft results belong to the earlier revision. With the two histories and both original stages intact, the recovery stage also checks admission in synthetic mode. Require `PASS item 09 intake admission` together with both existing stage results and both agencies' search, Reports, CSV, membership and role reduction messages. Verify the exact revision, unchanged migration tree and all 25 input pins. Do not infer a signed-in result from the fixture or a smoke test.

@@ -122,6 +122,8 @@ export async function resolveOrgFromToNumber(
 
 type Fields = Record<string, string>;
 export interface Delivery {
+  // Set by independent intake only, inside the authenticated relay and sealed envelope.
+  route?: { period: string; phoneSid: string | null };
   url: string;
   signature: string;
   raw: string;
@@ -191,7 +193,16 @@ export async function relayReceipt(relay: Awaited<ReturnType<typeof acceptRelay>
 }
 
 export async function verifyDelivery(db: Db, org: string, delivery: Delivery, fields: Fields) {
-  const scoped = await inboundCredential(db, org, fields);
+  if (delivery.route) {
+    if (delivery.url !== relayConfig().url || !UUID.test(delivery.route.period) ||
+        !delivery.route.phoneSid || !/^PN[0-9a-f]{32}$/i.test(delivery.route.phoneSid) ||
+        !/^\+[1-9]\d{6,14}$/.test(fields.To)) return false;
+    const { data, error } = await db.from("phone_numbers")
+      .select("organization_id,twilio_sid,status").in("phone_number",buildPhoneCandidates(fields.To)).maybeSingle();
+    if (error || !data || data.organization_id !== org || data.twilio_sid !== delivery.route.phoneSid ||
+        !["active","Active"].includes(data.status)) return false;
+  }
+  const scoped = await inboundCredential(db, org, fields, !!delivery.route);
   let token = scoped ?? Deno.env.get("TWILIO_AUTH_TOKEN");
   if (!scoped && Deno.env.get("SMS_INBOUND_RETENTION") === "v1") {
     // A legacy line still requires an explicit platform account binding before

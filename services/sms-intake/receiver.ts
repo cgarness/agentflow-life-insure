@@ -1,5 +1,8 @@
 // Local-only intake adapter. Supply the line inventory and key material from
 // an independent trusted source. Never ask the primary DB to admit a callback.
+import type { RouteInventory } from "./routeInventory.ts";
+import { controlPath, routeResponse } from "../../supabase/functions/_shared/sms/numberProtection.ts";
+import { verifyRequest } from "../../supabase/functions/_shared/sms/wire.ts";
 import type { Evidence, IntakeJournal } from "./journal.ts";
 import {
   checkEnvelope,
@@ -22,7 +25,10 @@ export type Route = {
 type Settings = {
   callback: string;
   secret: string;
-  routes: readonly Route[];
+  // Static routes are reserved for the original, isolated regression fixture.
+  routes?: readonly Route[];
+  inventory?: RouteInventory;
+  controlSecret?: string;
   // An absent or unreachable evidence source means all sending stays on hold.
   evidence?: (organization_id: string) => Promise<Evidence>;
   // Supply only after verifying the primary is ready. During maintenance
@@ -40,9 +46,18 @@ export function receiver(store: IntakeJournal, options: Settings) {
   const secret = relaySecret(options.secret);
   const callback = intakeUrl(options.callback);
   const gate = new URL(callback).origin + "/v1/admit";
+  const controlUrl = new URL(callback).origin + controlPath;
+  const { inventory, controlSecret } = options;
+  if (inventory) {
+    if (
+      inventory.journal !== store || inventory.callback !== callback || options.routes ||
+      !controlSecret || relaySecret(controlSecret) === secret
+    ) throw Error("Invalid protection setup");
+  } else if (controlSecret !== undefined || store.routes() || new URL(callback).hostname !== "127.0.0.1") {
+    throw Error("Independent inventory required");
+  }
   const routes = new Map<string, Route>();
-  const organizations = new Set<string>();
-  for (const r of options.routes) {
+  for (const r of options.routes ?? []) {
     if (
       !UUID.test(r.organization_id) || r.organization_id !== r.organization_id.toLowerCase() ||
       !phone.test(r.line) || !/^AC[a-f0-9]{32}$/i.test(r.account) ||
@@ -52,13 +67,27 @@ export function receiver(store: IntakeJournal, options: Settings) {
       throw Error("Unverified intake inventory");
     }
     routes.set(r.line, { ...r });
-    organizations.add(r.organization_id);
   }
-  if (routes.size === 0) throw Error("Empty intake inventory");
+  if (!inventory && routes.size === 0) throw Error("Empty intake inventory");
   let healthy = true;
   const checking = new Set<symbol>();
   const evidence = options.evidence;
   const onCaptured = options.onCaptured;
+  async function change(req: Request) {
+    if (!healthy || !inventory || !controlSecret || req.headers.get("content-type") !== "application/json") {
+      return reject(403);
+    }
+    try {
+      const raw = await boundedBody(req, 4096);
+      const nonce = await verifyRequest(req, raw, controlSecret, controlPath);
+      const data = JSON.parse(raw);
+      if (data.callback !== callback || Object.keys(data).length !== 3) return reject(400);
+      await inventory.control(data.action, data.change, nonce);
+      return await routeResponse(controlSecret, nonce, raw);
+    } catch (e) {
+      return reject(e instanceof SmsError ? e.status : 503);
+    }
+  }
   async function admit(req: Request) {
     if (!equal(req.headers.get("authorization") ?? "", "Bearer " + secret)) return reject(403);
     const raw = await boundedBody(req, 512);
@@ -68,15 +97,29 @@ export function receiver(store: IntakeJournal, options: Settings) {
     } catch {
       return reject(400);
     }
-    const { organization_id: org, to, challenge } = input ?? {};
+    const { organization_id: org, to, challenge, line, account, service } = input ?? {};
     if (
-      !organizations.has(org) || !phone.test(to) || typeof to !== "string" ||
-      typeof challenge !== "string" || !UUID.test(challenge) || Object.keys(input).length !== 3
+      !UUID.test(org) || !phone.test(to) || typeof to !== "string" || typeof line !== "string" ||
+      typeof challenge !== "string" || !UUID.test(challenge) || Object.keys(input).length !== 6
     ) return reject(400);
-    if (!healthy || !evidence || checking.size > 0) return reject(503);
+    const permitted = () => {
+      if (inventory) return inventory.permits(org, line, account, service);
+      const r = routes.get(line);
+      return !!r && r.organization_id === org && r.account === account && r.service === service;
+    };
+    if (!healthy || !evidence || checking.size > 0 || !permitted()) return reject(503);
     const proof = await evidence(org);
-    const allowed = healthy && !checking.size && store.reconcile(org, proof, to);
-    return json({ organization_id: org, to, challenge, allowed, checked_at: proof.checked_at });
+    const allowed = healthy && !checking.size && permitted() && store.reconcile(org, proof, to);
+    return json({
+      organization_id: org,
+      to,
+      challenge,
+      line,
+      account,
+      service,
+      allowed,
+      checked_at: proof.checked_at,
+    });
   }
   async function receive(req: Request) {
     const delivery = {
@@ -88,29 +131,43 @@ export function receiver(store: IntakeJournal, options: Settings) {
     };
     checkEnvelope(delivery);
     const fields = parseFormBody(delivery.raw);
-    const route = routes.get(fields.To);
+    const selected = inventory?.capture(fields.To, fields.AccountSid, fields.MessagingServiceSid ?? null);
+    const route = selected
+      ? {
+        ...selected,
+        account: fields.AccountSid,
+        service: fields.MessagingServiceSid ?? null,
+        token: inventory?.token(fields.AccountSid),
+      }
+      : routes.get(fields.To);
     if (
-      !route || route.account !== fields.AccountSid || !phone.test(fields.From) ||
+      !route?.token || route.token === secret || route.token === controlSecret ||
+      route.account !== fields.AccountSid || !phone.test(fields.From) ||
       (fields.MessagingServiceSid ?? null) !== route.service ||
       !/^SM[0-9a-f]{32}$/i.test(fields.MessageSid) ||
       !await validateTwilioSignature(callback, delivery.signature, route.token, fields)
     ) return reject(403);
     const org = route.organization_id;
     const fingerprint = await fingerprintOf(org, delivery, fields);
+    const retained = selected
+      ? { ...delivery, route: { period: selected.period, phoneSid: selected.phoneSid } }
+      : delivery;
     const result = store.capture({
       organization_id: org,
       fingerprint,
-      delivery,
+      delivery: retained,
       from: fields.From,
       sid: fields.MessageSid,
       stop: isStop(fields),
     });
     // Capture and acknowledgment are different. Preserve the existing rule
     // that a successful provider response requires a known committed receipt.
+    if (inventory && !inventory.authorize(org, retained)) return reject(result === "conflict" ? 409 : 503);
     if (result === "new" && onCaptured) await onCaptured(org);
     if (
       (result === "confirmed" || (result === "new" && onCaptured)) &&
-      evidence && store.stillCommitted(org, fingerprint, await evidence(org))
+      evidence && store.stillCommitted(org, fingerprint, await evidence(org)) &&
+      (!inventory || inventory.authorize(org, retained))
     ) {
       return confirmed();
     }
@@ -118,6 +175,7 @@ export function receiver(store: IntakeJournal, options: Settings) {
   }
   return async (req: Request): Promise<Response> => {
     if (req.method !== "POST") return reject(405);
+    if (req.url === controlUrl) return await change(req);
     if (req.url !== callback && req.url !== gate) return reject(404);
     const id = Symbol();
     try {

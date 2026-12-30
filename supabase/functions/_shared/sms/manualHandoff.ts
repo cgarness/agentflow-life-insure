@@ -193,6 +193,7 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
   const action = intent(i);
   const sender = await binding(db, i);
   const { accountSid, authToken, messagingServiceSid, from, sticky, mode } = sender;
+  const intakeSender = { line: from, account: accountSid, service: messagingServiceSid };
   const p = {
     ...action,
     from,
@@ -213,7 +214,7 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
   }
   try {
     await verify(db, i);
-    await requireIntakeAdmission(p.org, p.to);
+    await requireIntakeAdmission(p.org, p.to, intakeSender);
     const grant = await call(db, "begin", { ...p, proof: owner });
     if (grant.result === "denied") throw denied();
     if (grant.result !== "granted") throw review();
@@ -232,7 +233,7 @@ export async function manualHandoff(db: Db, i: Dispatch, transport: typeof fetch
   try {
     // A STOP may arrive while begin waits. After a committed grant there
     // is no cancellable reservation. Retain it for review if admission fails.
-    await requireIntakeAdmission(p.org, p.to);
+    await requireIntakeAdmission(p.org, p.to, intakeSender);
     error = "transport_unknown";
     const response = await transport(
       "https://api.twilio.com/2010-04-01/Accounts/" + encodeURIComponent(accountSid) + "/Messages.json",

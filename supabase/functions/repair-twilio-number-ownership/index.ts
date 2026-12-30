@@ -17,6 +17,7 @@ import {
 } from "./repair.ts";
 import {
   type FleetNumberRow,
+  loadActiveNumbers,
   reconcileNumberCallbacks,
   type ReconcileTwilioClient,
 } from "./reconcile.ts";
@@ -41,6 +42,8 @@ async function twilioRequest(
   }/IncomingPhoneNumbers/${encodeURIComponent(phoneNumberSid)}.json`;
   const response = await fetch(url, {
     method: form ? "POST" : "GET",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Authorization: `Basic ${btoa(`${authAccountSid}:${authToken}`)}`,
       ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
@@ -63,12 +66,12 @@ function transferForm(masterAccountSid: string): URLSearchParams {
 
 function configurationForm(
   config: ReturnType<typeof canonicalNumberConfig>,
+  includeSms = true,
 ): URLSearchParams {
   return new URLSearchParams({
     VoiceUrl: config.voiceUrl,
     VoiceMethod: config.voiceMethod,
-    SmsUrl: config.smsUrl,
-    SmsMethod: config.smsMethod,
+    ...(includeSms ? { SmsUrl: config.smsUrl, SmsMethod: config.smsMethod } : {}),
     StatusCallback: config.statusCallback,
     StatusCallbackMethod: config.statusCallbackMethod,
   });
@@ -82,6 +85,8 @@ function repairErrorMessage(step: RepairStep): string {
       return "Number was not found in the expected Twilio subaccount";
     case "transfer":
       return "Twilio number transfer failed";
+    case "protection":
+      return "Incoming text protection requires verification. Do not repeat the transfer.";
     case "configure":
       return "Twilio callback configuration failed";
     case "verify":
@@ -111,16 +116,20 @@ async function handleFleetReconciliation(
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  let query = supabase
-    .from("phone_numbers")
-    .select("id, organization_id, phone_number, twilio_sid, status")
-    .in("status", ["active", "Active"])
-    .order("created_at", { ascending: true });
   const orgFilter = typeof body.organizationId === "string" ? body.organizationId.trim() : "";
-  if (orgFilter) query = query.eq("organization_id", orgFilter);
-
-  const { data: rows, error: rowsError } = await query;
-  if (rowsError) {
+  if (body.organizationId !== undefined && !orgFilter) return json({ error: "Invalid organization" }, 400);
+  let rows: FleetNumberRow[];
+  try {
+    rows = await loadActiveNumbers(async (offset, limit) => {
+      let query = supabase
+        .from("phone_numbers")
+        .select("id, organization_id, phone_number, twilio_sid, status", { count: "exact" })
+        .in("status", ["active", "Active"])
+        .order("created_at").order("id").range(offset, offset + limit - 1);
+      if (orgFilter) query = query.eq("organization_id", orgFilter);
+      return await query;
+    });
+  } catch {
     console.error(`${FN} Fleet lookup failed`);
     return json({ error: "Could not load reconciliation targets" }, 500);
   }
@@ -136,22 +145,22 @@ async function handleFleetReconciliation(
     return json({ error: "Twilio account topology is misconfigured" }, 500);
   }
 
-  const config = canonicalNumberConfig(supabaseUrl);
+  const config = canonicalNumberConfig(supabaseUrl, true);
   const client: ReconcileTwilioClient = {
     lookup: (accountSid, phoneNumberSid) =>
       twilioRequest(masterAccountSid, authToken, accountSid, phoneNumberSid),
-    configure: (accountSid, phoneNumberSid, cfg) =>
+    configure: (accountSid, phoneNumberSid, cfg, includeSms) =>
       twilioRequest(
         masterAccountSid,
         authToken,
         accountSid,
         phoneNumberSid,
-        configurationForm(cfg),
+        configurationForm(cfg, includeSms),
       ),
   };
 
   const report = await reconcileNumberCallbacks({
-    rows: (rows ?? []) as FleetNumberRow[],
+    rows,
     masterAccountSid,
     config,
     client,
@@ -236,7 +245,7 @@ Deno.serve(async (req) => {
 
   const { data: rawRows, error: rowsError } = await supabase
     .from("phone_numbers")
-    .select("id, organization_id, status, twilio_sid, created_at")
+    .select("id, organization_id, phone_number, status, twilio_sid, created_at")
     .in("id", repairRequest.phoneNumberIds);
   if (rowsError) {
     console.error(`${FN} Phone-number lookup failed`);
@@ -272,7 +281,7 @@ Deno.serve(async (req) => {
     return json({ error: "Twilio account topology is misconfigured" }, 500);
   }
 
-  const config = canonicalNumberConfig(supabaseUrl);
+  const config = canonicalNumberConfig(supabaseUrl, true);
   const results: Array<Record<string, unknown>> = [];
 
   const twilioClient: RepairTwilioClient = {
@@ -291,23 +300,26 @@ Deno.serve(async (req) => {
         phoneNumberSid,
         transferForm(targetAccountSid),
       ),
-    configure: (resourceAccountSid, phoneNumberSid, expectedConfig) =>
+    configure: (resourceAccountSid, phoneNumberSid, expectedConfig, includeSms) =>
       twilioRequest(
         masterAccountSid,
         authToken,
         resourceAccountSid,
         phoneNumberSid,
-        configurationForm(expectedConfig),
+        configurationForm(expectedConfig, includeSms),
       ),
   };
 
   for (const target of targets) {
     let ownershipStatus: "repaired" | "already_repaired";
+    const line = rawRows?.find((row) => row.id === target.id)?.phone_number;
+    if (typeof line !== "string" || !line) return json({ error: "Missing target number", results }, 409);
     try {
       const repaired = await repairNumberOwnership({
         masterAccountSid,
         subaccountSid,
         phoneNumberSid: target.twilio_sid,
+        binding: { organization_id: target.organization_id, line },
         config,
         client: twilioClient,
         markTrustHubPending: async () => {
@@ -316,6 +328,9 @@ Deno.serve(async (req) => {
             .update({ trust_hub_status: "pending" })
             .eq("id", target.id)
             .eq("organization_id", repairRequest.organizationId)
+            .eq("twilio_sid", target.twilio_sid)
+            .eq("phone_number", line)
+            .eq("status", target.status)
             .select("id")
             .maybeSingle();
           if (updateError || !updated) throw new Error("Update failed");
@@ -333,6 +348,9 @@ Deno.serve(async (req) => {
       console.error(`${FN} Repair failed`, error.step, error.httpStatus);
       if (error.step === "database_update") {
         return json({ error: repairErrorMessage(error.step), results }, 500);
+      }
+      if (error.step === "protection") {
+        return json({ error: repairErrorMessage(error.step), results }, 503);
       }
       const failure = sanitizeTwilioFailure(error.httpStatus, error.payload);
       return json({

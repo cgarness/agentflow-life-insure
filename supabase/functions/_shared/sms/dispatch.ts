@@ -248,6 +248,7 @@ export async function dispatch(
     );
   }
   let callbackUrl: string | undefined;
+  let intakeSender: { line: string; account: string; service: string };
   try {
   if (route && (row.automation_sms_basis !== route.basis || phone(row.from_number) !== route.from)) {
     throw new SmsError("SMS_ROUTE_CHANGED", "The authorized texting route changed before this message was reserved.");
@@ -267,7 +268,10 @@ export async function dispatch(
   await currentWebsiteEvidence(null);
   await input.verifyRecipient?.();
   await checkConversion(db, input);
-  await requireIntakeAdmission(input.org, to);
+  if (!registered) throw new SmsError("A2P_NOT_READY", "Texting setup needs review.");
+  // Bind both checks to the final reservation, including a sticky or workflow-selected line.
+  intakeSender = { line: from, account: registered.accountSid, service: registered.messagingServiceSid };
+  await requireIntakeAdmission(input.org, to, intakeSender);
   if (input.authorizeHandoff) {
     callbackUrl = await input.authorizeHandoff(from);
   } else {
@@ -286,7 +290,6 @@ export async function dispatch(
     } else if (sticky) await cancelPrepared(db, input.org, input.key);
     throw error;
   }
-  if (!registered) throw new SmsError("A2P_NOT_READY", "Texting setup needs review.");
   const finish = async (
     state: string,
     sid: string | null,
@@ -312,7 +315,7 @@ export async function dispatch(
   // A committed local handoff can never be cancelled or reused. A late
   // intake hold gets a distinct audit reason and no provider request.
   try {
-    await requireIntakeAdmission(input.org, to);
+    await requireIntakeAdmission(input.org, to, intakeSender);
   } catch {
     throw await unresolved("intake_hold");
   }

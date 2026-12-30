@@ -1,3 +1,77 @@
+# AgentFlow 09 · Automatic protection for incoming texts
+
+**December 29, 2026 Pacific · Codex · Release requirement approved by Chris.** Chris approved this 29-path plan for local implementation and isolated tests only. [Tracker](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) · [Draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) · [Starting revision](https://github.com/cgarness/agentflow-life-insure/commit/6420a850a1292a42574971c579d611c956e890e1)
+
+## What users should experience
+
+Once protection is enabled, every SMS-capable number must receive it automatically. Nobody should need to turn it on for individual lines. This covers the 23 previously reviewed lines, additional inventory discovered before launch, purchases, the first number at a new agency, reconnected lines, repairs and changes to service membership. A number that cannot be verified must not be shown as protected or allowed to send. Do not interrupt calling or grant new texting rights.
+
+The existing draft passed all 17 workflows. Those results predate automatic enrollment. The current test receiver loads a fixed list at startup. The current sending check identifies the agency and recipient but lacks the actual sending line. Read-only inspection confirmed that purchase, targeted repair, fleet repair and the separate URL updater still use the original direct SMS route. A service membership change can also alter where a reply goes.
+
+## How to implement this locally
+
+1. **Build the inventory.** Compare a complete, paginated agency inventory against the provider inventory and effective messaging-service routing. Use the provider number ID, owning account, exact number, service, agency and ownership period. Keep master provider ownership separate from AgentFlow agency ownership. Persist an ordered revision and refuse incomplete, conflicting or older snapshots. Use independent, protected test storage with references to credentials. Never place keys in public responses or logs.
+2. **Protect the first reply.** Before a simulated purchase or reconfiguration, prepare a durable route for the intended operation, verified agency and account. If unavailable, stop before any provider request. Verify the exact signed URL and identity. Retain an early authenticated reply or STOP privately until the purchase receipt and route are proven. Capture is distinct from acknowledging a committed message. Never expose uncertain events, move history between agencies, automatically opt anyone back in or repeat a purchase on a lost result.
+3. **Verify the actual destination.** Use one server-controlled address for protected SMS. Confirm the number, owning account, agency, SMS method, effective messaging-service behavior and callback through an independent read. A successful update response alone is insufficient. Preserve the existing voice address, status retry settings, caller ID, call records, attribution, browser dialer and permission checks. Never use a voice repair to perform routine SMS-only maintenance.
+4. **Keep coverage current.** Reconcile at startup, after each change and periodically. Refresh the receiver without restarting it. Detect reactivation, released and reassigned numbers, outside additions and changed service membership. A line added outside AgentFlow must be discovered and verified before use. Events that never reached a receiver cannot be recovered by this software. Do not claim uninterrupted coverage for unmanaged external changes. Retire the old binding safely while preserving its holds and audit trail.
+5. **Verify before sending.** Match the selected sender and current account and service to the approved inventory before authorization and at final handoff. Incomplete coverage or stale evidence pauses the affected agency’s sends. Continue retaining authenticated incoming traffic for verified lines. Unknown ownership stays quarantined. Keep STOP priority, existing quiet hours, DNC, A2P, consent and mandatory contact and request IDs. A valid route never creates permission to send.
+6. **Keep rollout separate.** Preserve the existing behavior on a completely unconfigured installation. Fail closed on partial protection settings. No deployment, migration, hosted storage, phone purchase, live rerouting, provider request, real communication, permission change, cost, cleanup or GitHub write is included. Use local inert substitutes at all external boundaries. The independent hosting, key custody, monitoring, controlled cutover and timed recovery plan still need separate verification and approval.
+
+## Local result on December 29
+
+All 29 paths were used. The two-agency outage drill recovered ten deliveries, including the first reply and STOP during a simulated purchase. The separate inventory drill discovered new lines without a restart and held stale or conflicting evidence. The runbook and acceptance guide below list the dependencies, limits and checks. Live inventory readers, a conditional provider writer and independent hosting remain separate work. The root compiler and 179 focused tests passed. The broader application compiler produced the same 136 diagnostics before and after. No approval to publish or launch is implied.
+
+## Approved local file list
+
+The allowlist below covers 29 paths, including three new files. Modify only the paths needed. Recheck the branch before starting. Read AGENT_RULES.md, VISION.md, WORK_LOG.md, the latest implementation plan and TwilioContext.tsx. Work stays under item 09 on `fix/09-ordinary-sms-visibility` at `6420a850` over main `afb67d58`. Item 01 stays in passive verification.
+
+| File | Local scope |
+| --- | --- |
+| `implementation_plan.md` | Record the approved scope, starting version, owner, review gates and results before code edits. |
+| `services/sms-intake/routeInventory.ts` | New. Keep a durable per-agency inventory of verified routes and pending changes. Reconcile on startup, on change and on a schedule against independent test records. Detect additions, reuse, retirement and partial lists. |
+| `services/sms-intake/receiver.ts` | Refresh routes without a restart. Authenticate capture, route changes and sender checks separately. Require the exact route and current evidence before permitting a send. |
+| `services/sms-intake/journal.ts` | Keep protected pending deliveries and opt-out holds separate by agency and ownership period, including across a restart. Preserve outstanding receipts. |
+| `services/sms-intake/reconcile.ts` | Keep uncertain ownership and missing receipts on hold. Release verified events once, in order, with opt-outs first. |
+| `supabase/functions/_shared/sms/numberProtection.ts` | New. Centralize the private server-side route reservation, confirmation and verification calls. Only trusted server configuration may supply destinations. |
+| `supabase/functions/_shared/twilioNumberConfig.ts` | Resolve the approved SMS destination centrally. Preserve existing voice and status addresses and methods. |
+| `supabase/functions/_shared/phoneNumbers/purchase.ts` | Prepare capture before the sole authorized purchase attempt. Bind the receipt and verify routing, including status recovery after a lost result. Never repurchase on uncertainty. |
+| `supabase/functions/repair-twilio-number-ownership/index.ts` | Apply protection to both targeted repair and fleet callback reconciliation. Keep existing permissions and repair limits. |
+| `supabase/functions/repair-twilio-number-ownership/reconcile.ts` | Check each actual line and agency, including lines reported as already current. Verify settings after updates. |
+| `supabase/functions/repair-twilio-number-ownership/repair.ts` | Require confirmed ownership and routing after the existing targeted operation. Hold unresolved transitions. |
+| `supabase/functions/update-sms-urls/index.ts` | Remove the independent hardcoded SMS destination. Verify each result, account and service. Report skipped or failed entries accurately. |
+| `supabase/functions/_shared/a2p/numberAttachment.ts` | Cover manual and automatic messaging-service joins, including pre-existing membership and the change of effective callback. |
+| `supabase/functions/_shared/sms/webhook.ts` | Verify already-authorized signing identities for new agency callbacks. Keep unconfirmed service or account transitions held, without relaxing the direct callback or consent rules. |
+| `supabase/functions/_shared/sms/inboundRetention.ts` | Check the exact signed route and agency during relay and recovery. Never infer a new owner from a phone number alone. |
+| `supabase/functions/_shared/sms/intakeGate.ts` | Require the resolved sending line and matching provider identity, recipient and agency in each fresh decision. Keep partial configuration closed. |
+| `supabase/functions/_shared/sms/manualHandoff.ts` | Use the actual selected sender for both checks, including first-use and direct sends. |
+| `supabase/functions/_shared/sms/dispatch.ts` | Check the resolved sending number for managed and automated submissions before authorization and again at handoff. |
+| `supabase/functions/workflow-executor/index.ts` | Apply the rule to the remaining legacy SMS route without altering other workflow steps. |
+| `supabase/functions/_shared/phoneNumbers/purchase_test.ts` | Exercise preflight, early delivery, single-purchase guarantees, interrupted results and recovered receipts with an inert provider. |
+| `supabase/functions/_shared/a2p/workflow_test.ts` | Check service routing and agency isolation before and after attachment. |
+| `src/lib/__tests__/numberReconciliation.test.ts` | Exercise fleet repair, partial success and preservation of voice settings. |
+| `scripts/tests/automations/sms-number-protection.ts` | New. Rehearse all setup and update paths, new agencies, mixed ownership, missed notifications, refresh, restart and outages with isolated synthetic records. |
+| `scripts/tests/automations/sms-intake-recovery.ts` | Extend the existing admission, STOP, duplicate delivery and recovery drills to check the actual sending route. |
+| `e2e/automations-local/run.sh` | Check reviewed input hashes and run the compatible offline tests without new credentials or network access. |
+| `docs/operations/sms-writer-recovery.md` | Record coverage, recovery, deployment prerequisites, pause conditions and the independent inventory checks. |
+| `docs/operations/agentflow-09-acceptance.md` | Document what the new tests prove and what still requires independent verification. |
+| `AGENT_RULES.md` | Record the automatic coverage requirement and preserve current voice and SMS safeguards. |
+| `WORK_LOG.md` | Add a newest-first entry with files, results, limitations and the remaining launch gates. |
+
+## Acceptance tests
+
+| Scenario | Required result |
+| --- | --- |
+| Baseline and automatic enrollment | Start with 23 synthetic lines. Add a local and an SMS-capable toll-free line, including the first line in a new agency. The original receiver process picks up the new routes automatically. Verify exact before and after sets, including no extra lines. A voice-only control stays outside SMS. |
+| First delivery during setup | Simulate a reply and STOP before receipt confirmation, during a service join, while the primary receiver is down and during database downtime. Restart the independent process. Keep opt-outs active and recover one authorized history, activity and alert per eligible message. No duplicate effect after replay. |
+| Uncertainty | Race workers, lose a purchase response, interrupt a route update, return a stale read or an incomplete provider page, and repeat discovery. At most one simulated purchase per claim. Hold any uncertain outcome. Prove no false success, blind retries or silent downgrade to the old address. |
+| Ownership and service changes | Exercise both repair paths, bulk updates, external additions, reactivation, disconnection, reuse across agencies and a service override. Verify old access cannot follow a reused number. Confirm voice, status and existing ownership protections stay intact. |
+| Outbound and isolation | Cover all nine sending variants, selected-line changes between checks, an unknown sender in a known agency, missing inventory, STOP during handoff and a healthy unrelated agency. Count inert submissions independently. No real network deliveries or browser secrets. |
+| Regression and handoff | Run root `npx tsc --noEmit`, focused Deno and Vitest tests, original purchase, repair and service setup checks, the isolated recovery drill, syntax checks and pin verification. Report unrun tests. Confirm zero live actions and keep the 44-case review open. |
+
+## Release decision
+
+The local result cannot authorize activation. Before launch, refresh the actual inventory across every agency. Require zero unexplained differences, prove the independent receiver survives a primary outage, verify real file and event delivery and owner-only View As, and rehearse timed recovery. Recheck every routing change under separate approval. Keep sending held through an uncertain restore. Do not bypass review, reset consent, resend or alter the existing migration history to obtain a pass.
+
 # December 29, 2026 Pacific · Item 09 · Local intake and access fixes
 
 December 29, 2026 Pacific · Draft #566 · Baseline e9fc3d9a over afb67d58 · Owner Codex · **Chris approved the 23 paths below for local implementation and isolated tests only.** This plan does not authorize publication, hosting, changing permissions, production access changes, cutover, spending or cleanup. Item 01 remains passive.

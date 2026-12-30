@@ -45,7 +45,7 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-fe04fed277ab7e526f9c746cf79056ef460cbf9c src
+8028d9c2644423602fdd2eb61e3067f2e79acfce src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
 f42a9d5bdfe7183b95f3f996ba0bd83f1536dc06 package.json
@@ -59,7 +59,7 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
 47abe1fa0a61414000741325862da0293b9ea53a supabase/migrations
-0e1f7941284d48ea1b463535332a64842ac8c12b supabase/functions
+0d2c97e27da6d443b11124b69143d6cd5c20c3ca supabase/functions
 c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sql
 08b40b75e95f0812a4146b9b909e17526270166f scripts/tests/automations/inbound-sms-retention.ts
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
@@ -68,8 +68,9 @@ b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
 6b45d1a550cb853638bf1f18e2e9f028ffb3eeaa e2e/automations-local/agentflow-09-fixture.mjs
 a4b318990e385d9bc9c85595afd9130413a86138 e2e/automations-local/agentflow-09-acceptance.spec.ts
-6b1aeca2ad8a669a4fecde389476c20fa1cfed0c services/sms-intake
-2151ef44f206b39e9aa5e01a8bd43ca1d46f511c scripts/tests/automations/sms-intake-recovery.ts
+e3e0dd1c6c61c2bc9c3fadd78de11ee25c46cc3c services/sms-intake
+e486904a084bc40471e3135e5361bebc31afb299 scripts/tests/automations/sms-intake-recovery.ts
+50a3e029672fc1dda1e31882e32dadeb1f58ba6a scripts/tests/automations/sms-number-protection.ts
 PINNED09
   paths+=(e2e/automations-local/run.sh)
   git diff --quiet HEAD -- "${paths[@]}"
@@ -300,6 +301,11 @@ READY09
       env -i PATH="$PATH" HOME="$dir" PGOPTIONS="$PGOPTIONS" "${DENO_BIN:-deno}" run \
         --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
         --allow-env --allow-read scripts/tests/automations/sms-intake-recovery.ts --gate
+      # Signed number-change contract. The durable SQLite drill stays in the
+      # separate Deno 2.9 lab. No provider access, write or socket permission.
+      env -i PATH="$PATH" HOME="$dir" PGOPTIONS="$PGOPTIONS" "${DENO_BIN:-deno}" run \
+        --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+        --allow-env --allow-read scripts/tests/automations/sms-number-protection.ts --contract
       "${clean[@]}" "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock \
         --import-map=e2e/automations-local/import-map.json --allow-env --allow-read \
         --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/inbound-sms-retention.ts

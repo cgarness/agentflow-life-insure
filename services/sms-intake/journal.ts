@@ -3,6 +3,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
+import type { InventoryState } from "./routeInventory.ts";
 import type { Delivery } from "../../supabase/functions/_shared/sms/inboundRetention.ts";
 import { UUID } from "../../supabase/functions/_shared/sms/wire.ts";
 
@@ -77,6 +78,10 @@ export class IntakeJournal {
       ) {
         throw Error("Journal identity unavailable");
       }
+      // Only the private lab journal changes. Existing deliveries and receipts stay intact.
+      this.#db.exec(
+        "CREATE TABLE IF NOT EXISTS route_snapshot (singleton INTEGER PRIMARY KEY CHECK(singleton=1), box TEXT NOT NULL)",
+      );
     } catch (e) {
       this.close();
       throw e;
@@ -100,6 +105,27 @@ export class IntakeJournal {
       this.#db.exec("ROLLBACK");
       throw e;
     }
+  }
+  // No provider token is stored here. Resolve it independently by trusted account.
+  routes(): InventoryState | null {
+    const row = this.#db.prepare("SELECT box FROM route_snapshot WHERE singleton=1").get();
+    if (!row) return null;
+    const bytes = Buffer.from(String(row.box), "base64");
+    const aes = createDecipheriv("aes-256-gcm", this.#key, bytes.subarray(0, 12));
+    aes.setAuthTag(bytes.subarray(12, 28));
+    aes.setAAD(Buffer.from("agentflow-route-inventory-v1"));
+    return JSON.parse(Buffer.concat([aes.update(bytes.subarray(28)), aes.final()]).toString("utf8"));
+  }
+  updateRoutes(update: (prior: InventoryState | null) => InventoryState) {
+    this.#transaction(() => {
+      const data = update(this.routes());
+      const iv = randomBytes(12);
+      const aes = createCipheriv("aes-256-gcm", this.#key, iv);
+      aes.setAAD(Buffer.from("agentflow-route-inventory-v1"));
+      const body = Buffer.concat([aes.update(JSON.stringify(data)), aes.final()]);
+      this.#db.prepare("INSERT OR REPLACE INTO route_snapshot VALUES(1,?)")
+        .run(Buffer.concat([iv, aes.getAuthTag(), body]).toString("base64"));
+    });
   }
   #seal(event: Event, ref: string) {
     const iv = randomBytes(12);
@@ -151,7 +177,7 @@ export class IntakeJournal {
     )
       .run(org, Date.now());
   }
-  claim(org: string): Ticket | null {
+  claim(org: string, authorize?: (delivery: Delivery) => boolean | "review"): Ticket | null {
     return this.#transaction(() => {
       this.#expire(org);
       if (this.#db.prepare("SELECT 1 FROM conflicts WHERE organization_id=?").get(org)) return null;
@@ -159,24 +185,40 @@ export class IntakeJournal {
       if (this.#db.prepare("SELECT 1 FROM events WHERE organization_id=? AND state='claimed'").get(org)) {
         return null;
       }
-      const row = this.#db.prepare(`SELECT * FROM events WHERE organization_id=? AND state='pending'
-        ORDER BY stop DESC,created,rowid LIMIT 1`).get(org) as Entry | undefined;
-      if (
-        !row ||
-        (!row.stop &&
-          this.#db.prepare("SELECT 1 FROM events WHERE organization_id=? AND state='review'").get(org))
-      ) return null;
-      const lease = crypto.randomUUID();
-      let delivery: Delivery;
-      try {
-        delivery = this.#read(org, row);
-      } catch {
-        this.#db.prepare("UPDATE events SET state='review' WHERE ref=?").run(row.ref);
-        return null;
+      let held = !!this.#db.prepare("SELECT 1 FROM events WHERE organization_id=? AND state='review'").get(
+        org,
+      );
+      const waiting = this.#db.prepare(`SELECT * FROM events WHERE organization_id=? AND state='pending'
+        ORDER BY stop DESC,created,rowid`);
+      // A blocked entry must never prevent a later verified STOP from being recorded.
+      for (const entry of waiting.iterate(org)) {
+        const row = entry as Entry;
+        if (!row.stop && held) return null;
+        const lease = crypto.randomUUID();
+        let delivery: Delivery;
+        try {
+          delivery = this.#read(org, row);
+        } catch {
+          this.#db.prepare("UPDATE events SET state='review' WHERE ref=?").run(row.ref);
+          held = true;
+          continue;
+        }
+        if (delivery.route || this.routes()) {
+          if (!authorize) return null;
+          const decision = delivery.route ? authorize(delivery) : "review";
+          if (decision !== true) {
+            if (decision === "review") {
+              this.#db.prepare("UPDATE events SET state='review' WHERE ref=?").run(row.ref);
+            }
+            held = true;
+            continue;
+          }
+        }
+        this.#db.prepare("UPDATE events SET state='claimed',lease=?,expires=? WHERE ref=?")
+          .run(lease, Date.now() + 30000, row.ref);
+        return { organization_id: org, fingerprint: row.fingerprint, delivery, lease };
       }
-      this.#db.prepare("UPDATE events SET state='claimed',lease=?,expires=? WHERE ref=?")
-        .run(lease, Date.now() + 30000, row.ref);
-      return { organization_id: org, fingerprint: row.fingerprint, delivery, lease };
+      return null;
     });
   }
   finish(t: Ticket, matched: boolean) {

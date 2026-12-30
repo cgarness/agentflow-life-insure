@@ -1,3 +1,13 @@
+## December 29, 2026 Pacific · V1 09 · Automatic SMS number protection · Local only, blocked before S1
+
+Owner Codex. Chris approved local work and isolated tests on 29 paths over [draft #566 at 6420a850](https://github.com/cgarness/agentflow-life-insure/commit/6420a850a1292a42574971c579d611c956e890e1). Item 01 remains passive. The automatic protection section of [implementation_plan.md](implementation_plan.md) lists each path and its purpose.
+
+- Updated all four intake modules, shared number configuration, purchase, ownership repair and reconciliation, bulk SMS URL maintenance and service attachment. Added private route control, pending capture, periodic discovery and independent readback. The bulk updater checks the current server-side Super Admin profile. No roles were granted.
+- Updated webhook and inbound retention, admission, manual and managed sends and the workflow executor. Check the selected line twice. Preserve STOP priority, agency boundaries, mandatory IDs, voice settings and telemetry.
+- Updated purchase, attachment and reconciliation tests, both isolated scripts, the local runner, both operations guides, the plan, proposed rules and this log. No migration, RLS, hosted setting, provider operation, GitHub write, deployment, spend, real communication or cleanup in this local step.
+- Root compiler, targeted checks and 179 tests passed. The broader application check returned the same 136 errors on both copies. Broader lint retains existing findings. Synthetic coverage included 23 starting lines, two additions, an excluded voice-only control, recovery of all ten interrupted texts including an early STOP, no duplicate effects, nine inert send variants and no live sends. See the [acceptance guide](docs/operations/agentflow-09-acceptance.md) and [recovery guide](docs/operations/sms-writer-recovery.md).
+- Next gates include permission to publish this revision for isolated checks, trusted inventory and provider adapters, independent hosting and key recovery, current inventory reconciliation, signed-in service checks, 44-case review and timed restore. Separate approval is required before any production action.
+
 ## December 29, 2026 Pacific · V1 09 · Local intake and access changes · Blocked before S1
 
 Owner Codex. Chris approved the 23 local paths in the newest implementation plan over draft #566 at e9fc3d9a. Item 01 remains passive. No publication, migration, RLS, Storage, hosted service, deployment, route, real send, spend or cleanup in this update.

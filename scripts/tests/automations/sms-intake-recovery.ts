@@ -74,7 +74,7 @@ const proofQuery = (org: string) =>
   JOIN public.messages m ON m.organization_id=t.organization_id AND m.id=r.message_id AND m.provider_message_id=t.provider_sid
   WHERE t.organization_id='${org}' AND t.state='committed'`;
 
-export async function checkIntakeRecovery(lab: Lab) {
+export async function checkIntakeRecovery(lab: Lab, includeFirstLine = false) {
   const { IntakeJournal } = await import("../../../services/sms-intake/journal.ts");
   assert.match(lab.api, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(Deno.env.get("PGOPTIONS") ?? "", /agentflow\.synthetic_channels=on\b/);
@@ -137,8 +137,8 @@ export async function checkIntakeRecovery(lab: Lab) {
     await res.text();
     return res.status;
   };
-  const hold = async (org: string, to = other) =>
-    await assert.rejects(() => requireIntakeAdmission(org, to), { code: "SMS_INTAKE_HOLD" });
+  const hold = async (org: string, to = other, sender: Route = homes.find((h) => h.organization_id === org)!) =>
+    await assert.rejects(() => requireIntakeAdmission(org, to, sender), { code: "SMS_INTAKE_HOLD" });
   const incoming = homes.map((r) =>
     ["ordinary & one", "STOP", "ordinary + two", "STOPALL"].map((text) => submission(callback, r, text))
   );
@@ -190,10 +190,16 @@ export async function checkIntakeRecovery(lab: Lab) {
       INSERT INTO private.contact_number_settings(organization_id,voice_mode,sms_mode) VALUES('${org}','off','off');
       INSERT INTO private.inbound_sms_writer_gates(organization_id,enabled) VALUES('${org}',true);
       COMMIT;`);
-      await requireIntakeAdmission(org, caller);
+      await requireIntakeAdmission(org, caller, r);
     }
     await lab.snapshot();
     const org = homes[0].organization_id;
+    // The agencies share a provider account. A known recipient and account alone
+    // cannot authorize another tenant's line, an unlisted number or a new service.
+    await hold(org, other, homes[1]);
+    await hold(org, other, { ...homes[0], line: "+12025550198" });
+    await hold(org, other, { ...homes[0], account: sid("AC") });
+    await hold(org, other, { ...homes[0], service: sid("MG") });
     assert.throws(() => receiver(journal, { ...config, routes: [...homes, homes[0]] }));
     const invalid = incoming[0][0]();
     invalid.headers.set("x-twilio-signature", "x".repeat(27) + "=");
@@ -206,7 +212,13 @@ export async function checkIntakeRecovery(lab: Lab) {
     assert.equal(await post(submission(callback + "&extra=1", homes[0], "STOP")()), 404);
     assert.equal(await post(submission(callback, homes[0], "x".repeat(16400))()), 413);
     assert.equal(journal.status(org).total, 0);
+    // Optional extended lab stage. Retain a second pair during the very
+    // same shutdown, before the new line has a committed purchase receipt.
+    const addition = includeFirstLine
+      ? await prepareAddition(dir, homes[0], callback, secret, edge, q)
+      : undefined;
     await lab.offline(async () => {
+      if (addition) await addition.duringOutage();
       for (const events of incoming) {
         for (const send of events.slice(0, 2)) assert.equal(await post(send()), 503);
       }
@@ -253,7 +265,7 @@ export async function checkIntakeRecovery(lab: Lab) {
       assert.deepEqual(orders[i], [true, true, false, false]);
       assert.equal(journal.status(id).confirmed, 4);
       await hold(id, caller);
-      await requireIntakeAdmission(id, other);
+      await requireIntakeAdmission(id, other, r);
     }
     // Compare against the earlier copy using the same ticket inventory. Neither
     // the gate nor the operator may assume missing commits are safe to submit.
@@ -385,7 +397,7 @@ export async function checkIntakeRecovery(lab: Lab) {
     assert.equal(journal.status(org).review, 1);
     assert.equal(journal.status(org).conflicts, 1);
     await hold(org);
-    await requireIntakeAdmission(homes[1].organization_id, other);
+    await requireIntakeAdmission(homes[1].organization_id, other, homes[1]);
     assert.equal(await post(submission(callback, homes[1], "held")()), 503);
     const fake = () => Promise.resolve(Response.json({ result: "stored" }));
     assert.equal(
@@ -393,20 +405,22 @@ export async function checkIntakeRecovery(lab: Lab) {
       "review",
     );
     await hold(homes[1].organization_id);
+    if (addition) await addition.afterRecovery();
     assert.equal(sent, 0);
     return {
       agencies: 2,
       offlineDatabase: 4,
       offlinePrimaryReceiver: 4,
-      committed: 10,
-      outageRecovered: 8,
+      committed: addition ? 12 : 10,
+      earlyPurchaseDeliveries: addition ? 2 : 0,
+      outageRecovered: addition ? 10 : 8,
       controlReady: 1,
       controlPausedThenRecovered: 1,
-      optOutRequests: 4,
-      suppressedContacts: 2,
+      optOutRequests: addition ? 5 : 4,
+      suppressedContacts: addition ? 3 : 2,
       orders: orders.map((order) => order.slice(0, 4)),
       recoveredLostReceipt: 1,
-      repeatAcknowledgments: 16,
+      repeatAcknowledgments: addition ? 18 : 16,
       restoredMissing: 8,
       retriedAfterRestore: 0,
       crossProcessClaimWinners: 1,
@@ -425,12 +439,164 @@ export async function checkIntakeRecovery(lab: Lab) {
   }
 }
 
+// This stage uses a separate private journal for the newly provisioned route.
+// It never calls the provider or substitutes for the independent production feed.
+async function prepareAddition(
+  dir: string,
+  home: Route & { next: string },
+  callback: string,
+  secret: string,
+  edge: Handler,
+  q: Lab["sql"],
+) {
+  const { RouteInventory } = await import("../../../services/sms-intake/routeInventory.ts");
+  const { IntakeJournal } = await import("../../../services/sms-intake/journal.ts");
+  const controlSecret = base64(), key = randomBytes(32), file = dir + "/first.db";
+  const org = home.organization_id;
+  const route = { ...home, line: "+12025550174" };
+  const row = {
+    organization_id: org,
+    line: route.line,
+    account: route.account,
+    phoneSid: sid("PN"),
+    service: null,
+    active: true,
+    sms: true,
+    period: uid(),
+    purchase: uid(),
+  };
+  let committed = false;
+  const source = {
+    agencies: () =>
+      Promise.resolve({
+        rows: committed ? [row] : [],
+        next: null,
+        total: +committed,
+        observedAt: Date.now(),
+        revision: committed ? 2 : 1,
+      }),
+    provider: () =>
+      Promise.resolve({
+        rows: committed ? [{ ...row, callback, method: "POST" }] : [],
+        next: null,
+        total: +committed,
+        observedAt: Date.now(),
+        revision: committed ? 2 : 1,
+      }),
+    token: (id: string) => id === route.account ? route.token : undefined,
+  };
+  const journal = new IntakeJournal(file, key, true);
+  const inventory = new RouteInventory(journal, callback, source);
+  const op = {
+    kind: "purchase" as const,
+    organization_id: org,
+    line: route.line,
+    account: route.account,
+    phoneSid: null,
+    service: null,
+    operation: row.purchase,
+  };
+  await inventory.control("prepare", op, uid());
+  const accept = receiver(journal, { inventory, callback, secret, controlSecret });
+  const firstCaller = "+12025550173";
+  const deliveries = ["first synthetic reply", "STOP"].map((text) =>
+    submission(callback, route, text, sid(), { From: firstCaller })
+  );
+  return {
+    duringOutage: async () => {
+      try {
+        for (const send of deliveries) assert.equal((await accept(send())).status, 503);
+        assert.equal(journal.status(org).stops, 1);
+        assert.equal(journal.status(org).pending, 2);
+        assert.equal(
+          await reconcileOne(journal, org, {
+            inventory,
+            callback,
+            secret,
+            target: "http://127.0.0.1:58761" + relayPath,
+            transport: () => {
+              throw Error("No relay before enrollment");
+            },
+          }),
+          "no_claim",
+        );
+      } finally {
+        journal.close();
+      }
+    },
+    afterRecovery: async () => {
+      const recovered = new IntakeJournal(file, key);
+      try {
+        const fresh = new RouteInventory(recovered, callback, source);
+        const restrictions = "SELECT count(*) FROM private.communications_local_sms_restrictions WHERE " +
+          "organization_id='" + org + "' AND phone_e164='" + firstCaller + "' AND reason='stop'";
+        assert.equal(await q(restrictions), "0");
+        await q(
+          `INSERT INTO public.leads(id,organization_id,user_id,assigned_agent_id,imported_by_user_id,phone)
+          VALUES(gen_random_uuid(),'${org}','${home.next}','${home.next}','${home.next}','${
+            firstCaller.slice(-10)
+          }');
+          INSERT INTO public.phone_numbers(id,organization_id,phone_number,twilio_sid,status,assignment_type)
+          VALUES(gen_random_uuid(),'${org}','${row.line}','${row.phoneSid}','active','agency');`,
+        );
+        committed = true;
+        await fresh.control("confirm", { ...op, phoneSid: row.phoneSid }, uid());
+        const order: boolean[] = [];
+        const link = {
+          inventory: fresh,
+          callback,
+          secret,
+          target: "http://127.0.0.1:58761" + relayPath,
+          transport: async (req: Request) => {
+            const { delivery } = await req.clone().json();
+            assert.equal(delivery.route.phoneSid, row.phoneSid);
+            order.push(isStop(Object.fromEntries(new URLSearchParams(delivery.raw))));
+            return await edge(req);
+          },
+        };
+        assert.equal(await reconcileOne(recovered, org, link), "confirmed");
+        assert.equal(await q(restrictions), "1");
+        assert.equal(await reconcileOne(recovered, org, link), "confirmed");
+        assert.equal(await reconcileOne(recovered, org, link), "no_claim");
+        assert.deepEqual(order, [true, false]);
+        const evidence = async () => ({
+          organization_id: org,
+          checked_at: Date.now(),
+          inventoryComplete: true,
+          committed: JSON.parse(await q(proofQuery(org))),
+        });
+        const again = receiver(recovered, { inventory: fresh, callback, secret, controlSecret, evidence });
+        for (const send of deliveries) assert.equal((await again(send())).status, 200);
+        assert.equal(await q(restrictions), "1");
+        assert.equal(await q("SELECT count(*) FROM public.messages"), "12");
+        assert.equal(await q("SELECT count(DISTINCT provider_message_id) FROM public.messages"), "12");
+        assert.equal(
+          await q("SELECT count(*) FROM public.contact_activities WHERE activity_type='sms'"),
+          "12",
+        );
+        assert.equal(await q("SELECT count(*) FROM public.notifications WHERE type='inbound_sms'"), "12");
+        // Ownership changes in the original fixture also generated two separate alerts.
+        assert.equal(await q("SELECT count(*) FROM public.notifications WHERE type='lead_claimed'"), "2");
+        assert.equal(await q("SELECT count(*) FROM private.inbound_sms_receipts"), "12");
+        assert.equal(await q("SELECT count(DISTINCT provider_sid) FROM private.inbound_sms_receipts"), "12");
+        for (const table of ["public.calls", "public.sms_dispatches"]) {
+          assert.equal(await q("SELECT count(*) FROM " + table), "0");
+        }
+      } finally {
+        recovered.close();
+      }
+    },
+  };
+}
+
 // Run serially in the disposable test process. No request leaves this function.
 export async function checkIntakeAdmission() {
   const org = crypto.randomUUID(), to = "+12025550186";
   const origin = "http://127.0.0.1:57999", endpoint = origin + "/v1/admit";
   const callback = origin + "/v1/inbound?mode=synthetic";
   const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  const sender = { line: "+12025550188", account: sid("AC"), service: sid("MG"), token: uid() };
+  const direct = { ...sender, service: null };
   const config = {
     SMS_INTAKE_GATE: "v1",
     SMS_INTAKE_GATE_URL: endpoint,
@@ -438,11 +604,12 @@ export async function checkIntakeAdmission() {
     SMS_INTAKE_SECRET: secret,
   };
   const keys = Object.keys(config), retention = "SMS_INBOUND_RETENTION_KEY";
-  const saved = new Map([...keys, retention].map((k) => [k, Deno.env.get(k)]));
+  const control = "SMS_INTAKE_CONTROL_SECRET";
+  const saved = new Map([...keys, retention, control].map((k) => [k, Deno.env.get(k)]));
   const original = globalThis.fetch, seen = new Set<string>();
   let held = 0, calls = 0, mode = "ok";
-  const hold = async (agency: string = org, phone = to) => {
-    await assert.rejects(requireIntakeAdmission(agency, phone), { code: "SMS_INTAKE_HOLD", status: 503 });
+  const hold = async (agency: string = org, phone = to, route: typeof sender | typeof direct = sender) => {
+    await assert.rejects(requireIntakeAdmission(agency, phone, route), { code: "SMS_INTAKE_HOLD", status: 503 });
     held++;
   };
   try {
@@ -455,9 +622,12 @@ export async function checkIntakeAdmission() {
       assert.equal(init?.credentials, "omit");
       assert.ok(init?.signal && new Headers(init.headers).get("authorization") === "Bearer " + secret);
       const request = JSON.parse(String(init?.body));
-      assert.deepEqual(Object.keys(request).sort(), ["challenge", "organization_id", "to"]);
+      assert.deepEqual(Object.keys(request).sort(), ["account", "challenge", "line", "organization_id", "service", "to"]);
       assert.equal(request.organization_id, org);
       assert.equal(request.to, to);
+      assert.equal(request.line, sender.line);
+      assert.equal(request.account, sender.account);
+      assert.equal(request.service, mode.startsWith("direct") ? null : sender.service);
       assert.ok(typeof request.challenge === "string" && !seen.has(request.challenge));
       const prior = seen.values().next().value;
       seen.add(request.challenge);
@@ -474,6 +644,24 @@ export async function checkIntakeAdmission() {
           break;
         case "phone":
           answer.to = "+12025550187";
+          break;
+        case "line":
+          answer.line = "+12025550189";
+          break;
+        case "account":
+          answer.account = sid("AC");
+          break;
+        case "service":
+          answer.service = sid("MG");
+          break;
+        case "service removed":
+          answer.service = null;
+          break;
+        case "direct missing service":
+          delete answer.service;
+          break;
+        case "direct service added":
+          answer.service = sender.service;
           break;
         case "replay":
           answer.challenge = prior;
@@ -507,8 +695,11 @@ export async function checkIntakeAdmission() {
       }
       return Response.json(answer, { status: Number(mode) || 200 });
     };
-    for (const k of keys) Deno.env.delete(k);
-    await requireIntakeAdmission(org, to);
+    for (const k of saved.keys()) Deno.env.delete(k);
+    await requireIntakeAdmission(org, to, sender);
+    Deno.env.set(control, base64());
+    await hold();
+    Deno.env.delete(control);
     for (const [k, value] of Object.entries(config)) {
       Deno.env.set(k, value);
       await hold();
@@ -549,16 +740,33 @@ export async function checkIntakeAdmission() {
     Deno.env.set(retention, secret);
     await hold();
     Deno.env.delete(retention);
+    Deno.env.set(control, secret);
+    await hold();
+    Deno.env.set(control, "");
+    await hold();
+    const alternate = base64();
+    Deno.env.set(control, alternate);
+    Deno.env.set(retention, alternate);
+    await hold();
+    Deno.env.delete(retention);
     await hold("invalid");
     await hold(org, "2025550186");
+    await hold(org, to, { ...sender, line: "2025550188" });
+    await hold(org, to, { ...sender, account: uid() });
+    await hold(org, to, { ...sender, service: "" });
+    await hold(org, to, { ...sender, service: undefined } as unknown as typeof sender);
     assert.equal(calls, 0);
-    await requireIntakeAdmission(org, to);
+    await requireIntakeAdmission(org, to, sender);
     for (
       mode of [
         "denied",
         "wrong type",
         "agency",
         "phone",
+        "line",
+        "account",
+        "service",
+        "service removed",
         "replay",
         "old",
         "future",
@@ -577,11 +785,16 @@ export async function checkIntakeAdmission() {
     ) {
       await hold();
     }
-    mode = "ok";
-    await requireIntakeAdmission(org, to);
-    assert.equal(calls, 20);
+    mode = "direct missing service";
+    await hold(org, to, direct);
+    mode = "direct service added";
+    await hold(org, to, direct);
+    mode = "direct";
+    Deno.env.delete(control);
+    await requireIntakeAdmission(org, to, direct);
+    assert.equal(calls, 26);
     assert.equal(seen.size, calls);
-    assert.equal(held, 45);
+    assert.equal(held, 59);
     return { held, distinctChallenges: seen.size, allowed: 2, unconfigured: 1 };
   } finally {
     globalThis.fetch = original;

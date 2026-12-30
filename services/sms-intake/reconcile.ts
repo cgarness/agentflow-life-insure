@@ -10,7 +10,10 @@ import {
 } from "../../supabase/functions/_shared/sms/inboundRetention.ts";
 import { boundedBody, signedHeaders, verifyRequest } from "../../supabase/functions/_shared/sms/wire.ts";
 
+import type { RouteInventory } from "./routeInventory.ts";
+
 type Handoff = {
+  inventory?: RouteInventory;
   target: string;
   callback: string;
   secret: string;
@@ -31,6 +34,8 @@ async function deliver(t: Ticket, link: Handoff): Promise<boolean> {
   if (await fingerprintOf(t.organization_id, t.delivery, fields) !== t.fingerprint) return false;
   const body = JSON.stringify({ organization_id: t.organization_id, delivery: t.delivery });
   const headers = await signedHeaders(secret, relayPath, body);
+  // Revalidate after signing in case the number changed during the await.
+  if (t.delivery.route && !link.inventory?.authorize(t.organization_id, t.delivery)) return false;
   const signal = AbortSignal.timeout(8000);
   const response = await (link.transport ?? fetch)(
     new Request(link.target, {
@@ -69,7 +74,10 @@ async function deliver(t: Ticket, link: Handoff): Promise<boolean> {
 // The operator must first verify both primary availability and the inventory
 // of a restored instance. A transport failure never schedules another attempt.
 export async function reconcileOne(store: IntakeJournal, organization_id: string, link: Handoff) {
-  const ticket = store.claim(organization_id);
+  const ticket = store.claim(
+    organization_id,
+    (delivery) => link.inventory?.disposition(organization_id, delivery) ?? false,
+  );
   if (!ticket) return "no_claim";
   let matched = false;
   try {

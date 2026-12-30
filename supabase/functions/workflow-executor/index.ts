@@ -529,16 +529,21 @@ async function actionSendSms(args: {
   }
 
   const to = toE164(phone);
+  const intakeSender = {
+    line: toE164(from),
+    account: creds.creds.accountSid,
+    service: registered ? registered.messagingServiceSid : null,
+  };
   const params = new URLSearchParams();
   params.set("To", to);
-  params.set("From", toE164(from));
+  params.set("From", intakeSender.line);
   params.set("Body", body);
   if (registered) params.set("MessagingServiceSid", registered.messagingServiceSid);
 
   const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(creds.creds.accountSid)}/Messages.json`;
-  await requireIntakeAdmission(execution.organization_id, to);
+  await requireIntakeAdmission(execution.organization_id, to, intakeSender);
   await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "sms", to, "legacy_sms");
-  await requireIntakeAdmission(execution.organization_id, to);
+  await requireIntakeAdmission(execution.organization_id, to, intakeSender);
   const res = await fetch(twilioUrl, {
     method: "POST",
     redirect: "error",

@@ -1,3 +1,4 @@
+import { type Change, protectionConfig, protectNumber } from "../sms/numberProtection.ts";
 import { TwilioA2p } from "./provider.ts";
 import { checked, history, lockOperation, unlock } from "./store.ts";
 import { A2pError, type Account, campaignReady, type Db, type Registration } from "./types.ts";
@@ -90,9 +91,19 @@ async function checkTargets(
     );
   }
   // A Messaging Service can override a number’s inbound SMS webhook when it joins the pool.
+  let callback: string | undefined;
+  try {
+    callback = protectionConfig()?.callback;
+  } catch {
+    reject("SERVICE_CONFIGURATION", "Incoming message protection needs verification.");
+  }
+  if (callback && (pn.sms_url !== callback || pn.sms_method !== "POST")) {
+    reject("SERVICE_CONFIGURATION", "Verify this number’s incoming message route first.");
+  }
   if (
     service.use_inbound_webhook_on_number !== true &&
-    (!pn.sms_url || service.inbound_request_url !== pn.sms_url ||
+    ((callback && service.use_inbound_webhook_on_number !== false) ||
+      !pn.sms_url || service.inbound_request_url !== pn.sms_url ||
       service.inbound_method !== "POST" || pn.sms_method !== "POST")
   ) {
     reject(
@@ -161,6 +172,24 @@ export async function attachNumber(
     if (!member && sole && members.length > 0) {
       reject("SENDER_LIMIT", "This campaign already has its permitted sender.");
     }
+    const route: Change = {
+      kind: "attachment",
+      operation: n.twilio_sid,
+      organization_id: r.organization_id,
+      line: n.phone_number,
+      account: a.account_sid,
+      phoneSid: n.twilio_sid,
+      service: r.messaging_service_sid,
+    };
+    // Reserve the service transition before consuming a one-shot provider
+    // intent. Existing pool members need the same independent verification.
+    const prepare = async () => {
+      try {
+        await protectNumber("prepare", route);
+      } catch {
+        throw new A2pError("PROVIDER_UNAVAILABLE", "Incoming routing needs verification.", 503);
+      }
+    };
     const writeIntent = async (action: "member" | "reserve" | "rejected") =>
       checked(
         await db.rpc("phone_number_setup_sms_intent", {
@@ -175,6 +204,7 @@ export async function attachNumber(
       );
     if (purchase) {
       // The final atomic check binds this lease, live agency/number, campaign and signed-event mapping.
+      if (!purchase.signal.aborted) await prepare();
       if (purchase.signal.aborted) {
         throw new A2pError("PROVIDER_UNAVAILABLE", "Setup needs another worker attempt.", 503);
       }
@@ -215,6 +245,7 @@ export async function attachNumber(
           reject("SENDER_LIMIT", "Another sender is reserved for this campaign.");
         }
       }
+      await prepare();
       if (!prior) {
         checked(
           await db.from("a2p_numbers").insert({
@@ -252,6 +283,13 @@ export async function attachNumber(
         }
         throw error;
       }
+    }
+    // Keep the intent on an uncertain result. A later worker reconciles
+    // membership and retries verification without resubmitting the join.
+    try {
+      await protectNumber("confirm", route);
+    } catch {
+      throw new A2pError("ATTACH_UNCONFIRMED", "Sender routing needs reconciliation.", 502, !member);
     }
     await history(db, r.organization_id, "number_link_requested", { phone_sid: n.twilio_sid }, actor);
     if (op) await unlock(db, r.organization_id, op);
