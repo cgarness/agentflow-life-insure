@@ -1,3 +1,12 @@
+## December 29, 2026 Pacific · V1 09 · Post-backup STOP verification · Local pass, draft only
+
+Owner Codex. Same approved eight paths on `fix/09-ordinary-sms-visibility`, [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) over main `afb67d58`. Item 01 remains passive.
+
+- An additional rehearsal on `e2a12362` exposed a stale restore. A STOP arrived after the cold copy while the primary was offline. Neither the old journal nor the primary could report it. After a fresh grant, 12 of 12 synthetic admission checks for that destination incorrectly allowed contact. No text was sent.
+- Updated `services/sms-intake/sources.ts`, `main.ts` and `worker.ts` to require a fresh per-agency list of arrivals independent of both the journal and the primary. Include conflicts and compare exact fingerprints and STOP flags before handoff or admission. Updated `scripts/tests/automations/sms-intake-service.ts`, both affected input checks in `e2e/automations-local/run.sh`, `docs/operations/sms-writer-recovery.md`, `implementation_plan.md` and `WORK_LOG.md`.
+- Repeated the STOP-only probe. Zero of 12 were allowed after the fix and the independent control agency passed all 12 times. Three full isolated process drills also passed with a conflicting delivery, an uncertain receipt, two additions and a cold restore. All 179 focused tests, number and admission contracts, root compiler, Deno checks, new-file lint and formatting and runner syntax passed.
+- The arrival list is supplied by a local fixture. Live operation still requires an independent durable record and recoverable payloads, verified routing and key recovery, supervised operation and integrated rollback. Recheck the exact draft, remaining signed-in cases and current coverage. No production actions, migrations, hosted resources, costs, communications, cleanup or merge.
+
 ## December 29, 2026 Pacific · V1 09 · Standalone SMS rehearsal · Local pass, draft checks pending
 
 Owner Codex. Chris authorized the eight files in [implementation_plan.md](implementation_plan.md), local synthetic tests and publication to [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) after verification. Branch `fix/09-ordinary-sms-visibility` starts from `46a031c2` over main `afb67d58`. Item 01 remains passive.

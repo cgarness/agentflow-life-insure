@@ -86,7 +86,11 @@ async function listen(
 ) {
   const { config, url, sources } = setup;
   const { callback, controlSecret, secret, primary, intervalMs } = config;
-  const owners = index.prepare("SELECT DISTINCT organization_id FROM events");
+  const owners = index.prepare(
+    "SELECT organization_id FROM events UNION SELECT organization_id FROM conflicts",
+  );
+  const captures = index.prepare(`SELECT fingerprint, stop FROM events WHERE organization_id = ?
+    UNION ALL SELECT fingerprint, stop FROM conflicts WHERE organization_id = ?`);
   const inventory = new RouteInventory(store, callback, sources.source);
   const worker = new RecoveryWorker(store, inventory, {
     intervalMs,
@@ -95,6 +99,12 @@ async function listen(
     permitted: (boot, rev) => permit(path + ".permit", boot, rev),
     eventOwners: () => owners.all().map((r) => String(r.organization_id)),
     readEvidence: sources.evidence,
+    readCaptures: sources.captures,
+    localCaptures: (org) =>
+      captures.all(org, org).map((r) => ({
+        fingerprint: String(r.fingerprint),
+        stop: r.stop === 1,
+      })),
   });
   const handle = receiver(store, {
     inventory,

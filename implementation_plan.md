@@ -2,6 +2,8 @@
 
 **December 29, 2026 Pacific · Approved by Chris · Owner Codex.** Continue from `46a031c2` on the existing draft. The current four intake modules provide the queue, number inventory logic, request handler and a single-message recovery operation. There is no standalone process that starts these components, supplies trusted current evidence or supervises recovery. Starting those components locally is the next step toward an independently hosted receiver.
 
+**Restore regression within this rehearsal.** The first pass at `e2a12362` kept committed messages from being replayed. An additional synthetic STOP reached intake after a cold copy while the primary was offline. After restoring the old copy and renewing the test grant, the missing STOP left 12 of 12 simulated admission checks incorrectly open. No message was sent. Complete the approved stale-proof and recovery checks on the same eight paths. Require independent callback evidence for each agency alongside primary receipts, match every local fingerprint and STOP flag, and hold recovery and admission when a restored journal is missing even one event. Verify the failure before the correction, repeat with later replies and STOP, preserve unrelated agency access and repeat the isolated checks. No real provider API is assumed.
+
 | File | Scope |
 | --- | --- |
 | `implementation_plan.md` | Record approval, starting revision, owner, exact paths, operating limits and acceptance tests before code changes. |

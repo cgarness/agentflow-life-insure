@@ -59,6 +59,9 @@ async function drill(dir: string) {
     method: "POST",
   });
   const rows = Array.from({ length: 23 }, (_, i) => number(i % 2 ? first : second, i));
+  // One untouched agency is a positive control after the cold restore.
+  const control = rows[22];
+  control.organization_id = uid();
   const observed = rows.map(observe);
   const added = { ...number(uid(), 23), purchase: uid(), line: "+18005550123" };
   const imported = number(first, 24);
@@ -95,7 +98,28 @@ async function drill(dir: string) {
     if (!u.search) sweeps++;
     return page(req, u, rows);
   });
+  // This simulator remembers deliveries independently of the service disk
+  // and the primary. It does not assume a corresponding live provider API.
+  const arrivals = new Map<string, Map<string, boolean>>();
   await using provider = listen(async (req, u) => {
+    if (u.pathname === "/v1/captures") {
+      assert.equal(req.method, "GET");
+      const org = u.searchParams.get("organization_id")!;
+      if (fault === "no-captures" || Number(u.searchParams.get("revision")) !== revision) {
+        return new Response(null, { status: 503 });
+      }
+      const captures = [...(arrivals.get(org) ?? [])].map(([fingerprint, stop]) => ({ fingerprint, stop }));
+      if (captures.length && fault === "changed-stop") captures[0].stop = !captures[0].stop;
+      if (captures.length && fault === "wrong-capture") captures[0].fingerprint = "0".repeat(64);
+      if (captures.length && fault === "duplicate-capture") captures.push(captures[0]);
+      return Response.json({
+        revision,
+        organization_id: org,
+        checked_at: Date.now() - (fault === "old-captures" ? 30000 : 0),
+        inventoryComplete: fault !== "partial-captures",
+        captures,
+      });
+    }
     if (u.pathname === "/v1/numbers") return page(req, u, observed);
     assert.equal(u.pathname, "/v1/install");
     assert.equal(req.method, "POST");
@@ -298,6 +322,17 @@ async function drill(dir: string) {
     const signature = createHmac("sha1", token).update(
       callback + Object.keys(data).sort().map((k) => k + data[k]).join(""),
     ).digest("base64");
+    const raw = new URLSearchParams(data).toString();
+    const fingerprint = await fingerprintOf(a.organization_id, {
+      url: callback,
+      signature,
+      raw,
+      deliveryId: null,
+      contentType: "application/x-www-form-urlencoded",
+    }, data);
+    const history = arrivals.get(a.organization_id) ?? new Map<string, boolean>();
+    history.set(fingerprint, isStop(data));
+    arrivals.set(a.organization_id, history);
     const response = await request("/v1/inbound", {
       method: "POST",
       body: new URLSearchParams(data),
@@ -393,7 +428,19 @@ async function drill(dir: string) {
     await held(added, caller);
     await allow(added);
     await allow(rows[0], caller);
-    for (fault of ["duplicate", "missing-stop", "paused"]) {
+    for (
+      fault of [
+        "duplicate",
+        "missing-stop",
+        "paused",
+        "old-captures",
+        "partial-captures",
+        "changed-stop",
+        "wrong-capture",
+        "duplicate-capture",
+        "no-captures",
+      ]
+    ) {
       await held(added);
       assert.equal(await firstStop(), 503);
     }
@@ -459,6 +506,10 @@ async function drill(dir: string) {
 
     const conflict = sid("SM");
     fault = "offline";
+    // A STOP after the backup has no primary receipt while the writer is down.
+    assert.equal(await submit(imported, "STOP", sid("SM")), 503);
+    await health("later opt-out", (s) => s.stops === 2);
+    await held(imported, caller);
     assert.equal(await submit(imported, "original", conflict), 503);
     assert.equal(await submit(imported, "different", conflict), 409);
     fault = "";
@@ -483,13 +534,20 @@ async function drill(dir: string) {
     await cycles();
     await held(added, caller);
     await held(added);
-    await allow(imported);
+    // The older journal has neither the later STOP nor the conflict.
+    // Even a fresh operator grant cannot override an incomplete capture set.
+    for (let i = 0; i < 12; i++) {
+      await allow(control, caller);
+      await held(imported, caller);
+      await held(imported);
+      await sleep(80);
+    }
     await shutdown();
     assert.equal(installs, 1);
     assert.deepEqual(attempts, [stop, reply, uncertain]);
     if (failure) throw failure;
     console.log(
-      "PASS local intake process: 23 existing lines, 2 additions, STOP first, outage, isolated holds, suspension, reuse, restart and cold restore without replay",
+      "PASS local intake process: 23 existing lines, 2 additions, STOP first, outage, isolated holds, suspension, reuse, restart, post-backup STOP hold and cold restore without replay",
     );
   } finally {
     if (child && !exit) {

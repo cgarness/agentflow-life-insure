@@ -46,6 +46,19 @@ const page = <T>(row: z.ZodType<T>) =>
     rows: z.array(row).max(1024),
     next: cursor,
   }).strict();
+const deliveries = z.object({
+  organization_id: organization,
+  revision,
+  checked_at: z.number().int().positive().safe(),
+  inventoryComplete: z.literal(true),
+  captures: z.array(
+    z.object({
+      fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+      stop: z.boolean(),
+    }).strict(),
+  ).max(4096),
+}).strict();
+export type CaptureProof = z.infer<typeof deliveries>;
 const proof = z.object({
   organization_id: organization,
   revision,
@@ -202,5 +215,20 @@ export function createSources({ assignments, provider, primary, sourceSecret, to
     ) throw unavailable();
     return { organization_id, checked_at, inventoryComplete, committed };
   }
-  return { source, evidence };
+  // An older journal and the primary can both be missing the same delivery.
+  // Require a separate complete record, including uncommitted STOP callbacks.
+  async function captures(org: string, version: number): Promise<CaptureProof> {
+    if (!organization.safeParse(org).success || !revision.safeParse(version).success) throw unavailable();
+    const result = await request(
+      provider + "/v1/captures?organization_id=" + org + "&revision=" + version,
+      deliveries,
+    );
+    const age = Date.now() - result.checked_at;
+    if (
+      result.organization_id !== org || result.revision !== version || age < 0 || age > 2000 ||
+      new Set(result.captures.map((item) => item.fingerprint)).size !== result.captures.length
+    ) throw unavailable();
+    return result;
+  }
+  return { source, evidence, captures };
 }

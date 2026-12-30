@@ -1,6 +1,7 @@
 // One supervisor per private loopback journal. Keep capture available while
 // upstream readers are down. Never infer a recovery grant from a healthy port.
 import type { Evidence, IntakeJournal } from "./journal.ts";
+import type { CaptureProof } from "./sources.ts";
 import { reconcileOne } from "./reconcile.ts";
 import type { InventoryState, RouteInventory } from "./routeInventory.ts";
 import { relayPath } from "../../supabase/functions/_shared/sms/inboundRetention.ts";
@@ -12,6 +13,8 @@ type Options = {
   permitted: (boot: string, revision: number) => boolean;
   eventOwners: () => string[];
   readEvidence: (organization: string, revision: number) => Promise<Evidence>;
+  readCaptures: (organization: string, revision: number) => Promise<CaptureProof>;
+  localCaptures: (organization: string) => CaptureProof["captures"];
 };
 
 export class RecoveryWorker {
@@ -22,6 +25,7 @@ export class RecoveryWorker {
   #stopping = false;
   #busy = false;
   #errors = 0;
+  #mismatches = 0;
   constructor(
     readonly journal: IntakeJournal,
     readonly inventory: RouteInventory,
@@ -57,8 +61,23 @@ export class RecoveryWorker {
     const state = this.journal.routes();
     if (this.#enabled(state)) {
       try {
-        const proof = await this.options.readEvidence(org, state.revision);
-        if (proof.organization_id === org && this.#valid(state.revision, proof)) return proof;
+        const [proof, witness] = await Promise.all([
+          this.options.readEvidence(org, state.revision),
+          this.options.readCaptures(org, state.revision),
+        ]);
+        // Compare identities and STOP flags even if local and primary counts
+        // agree. Keep the older timestamp as the deadline for the handoff.
+        const rows = this.options.localCaptures(org);
+        const local = new Map(rows.map((row) => [row.fingerprint, row.stop]));
+        const combined = { ...proof, checked_at: Math.min(proof.checked_at, witness.checked_at) };
+        if (
+          proof.organization_id === org && witness.organization_id === org &&
+          witness.revision === state.revision && witness.inventoryComplete &&
+          rows.length === local.size && local.size === witness.captures.length &&
+          witness.captures.every((row) => local.get(row.fingerprint) === row.stop) &&
+          this.#valid(state.revision, combined)
+        ) return combined;
+        this.#mismatches++;
       } catch {
         // Reader unavailability is recoverable. Do not pass a rejected promise
         // to the receiver, which reserves that failure for durability errors.
@@ -154,6 +173,7 @@ export class RecoveryWorker {
       verified: this.#current(state) ? state.slots.filter((s) => s.verified).length : 0,
       held: state?.held.length ?? 0,
       errors: this.#errors,
+      evidenceHolds: this.#mismatches,
       oldestAgeMs,
       ...totals,
     };
