@@ -4,6 +4,7 @@
 // deterministic, idempotent, internal-only reconciliation used to close that gap before the status
 // writer is deployed: enumerate active voice numbers → configure → READ BACK and verify → report by
 // phone-number SID and database row → fail closed on any partial completion.
+import { transferableAbortController } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canonicalNumberConfig } from "../../../supabase/functions/_shared/twilioNumberConfig";
 import { routeResponse } from "../../../supabase/functions/_shared/sms/numberProtection";
@@ -221,6 +222,10 @@ describe("Item 09 · protected SMS configuration", () => {
   const missing = { ok: false, status: 404, payload: {} };
   const before = { ...payloadFor(MASTER), phone_number: line, sid };
   function fixture(block?: "prepare" | "confirm") {
+    // jsdom 20 lacks timeout(). Use Node's real timer with the existing fetch stub.
+    if (typeof AbortSignal.timeout !== "function") {
+      vi.stubGlobal("AbortSignal", transferableAbortController().signal.constructor);
+    }
     const events: string[] = [];
     const secret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
     const control = secret();

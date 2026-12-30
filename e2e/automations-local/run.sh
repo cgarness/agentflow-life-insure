@@ -45,7 +45,7 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-8028d9c2644423602fdd2eb61e3067f2e79acfce src
+c3590f4707fc3c5dd192cc9bc53f995a43e810b2 src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
 f42a9d5bdfe7183b95f3f996ba0bd83f1536dc06 package.json

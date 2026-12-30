@@ -1,3 +1,18 @@
+# AgentFlow 09 · Browser test correction for SMS number protection
+
+**December 29, 2026 Pacific · Owner Codex · Approved by Chris.** Continue [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility` from `d594c1da` over main `afb67d58`. Item 09 is active. Item 01 remains in passive verification. Production stays on hold.
+
+The [full interface job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52665877214/job/162985222196) recorded six failures in the number tests. The earlier local checkout lacked the repository Vitest configuration. Restoring that configuration reproduces those six failures. The simulated browser lacks `AbortSignal.timeout`, so preparation fails before its simulated request.
+
+## Approved changes
+
+1. `implementation_plan.md` records this four-file scope before test edits.
+2. `src/lib/__tests__/numberReconciliation.test.ts` supplies the native Node abort signal constructor inside the protected SMS fixture only if timeout support is absent. Reuse the existing teardown to restore globals. Keep every assertion and the simulated transport.
+3. `e2e/automations-local/run.sh` refreshes only the reviewed `src` tree ID. Verify every other input remains identical.
+4. `WORK_LOG.md` records the reproduction, verification, publication boundary and pending gates.
+
+Run the same 17 tests before and after using the checked-in jsdom configuration and request guard. Check the root compiler, compare application diagnostics, lint the test, check runner syntax and verify the exact four-file diff. Publish one commit to the existing draft and recheck all workflows including eight signed-in users, the two recovery histories and the full interface comparison. Keep later results in the release record. No application, database, access, telephony, deployment, provider, purchase, cleanup or merge changes are authorized.
+
 # AgentFlow 09 · Automatic protection for incoming texts
 
 **December 29, 2026 Pacific · Codex · Release requirement approved by Chris.** Chris approved this 29-path plan for local implementation and isolated tests only. [Tracker](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) · [Draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) · [Starting revision](https://github.com/cgarness/agentflow-life-insure/commit/6420a850a1292a42574971c579d611c956e890e1)

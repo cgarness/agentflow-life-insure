@@ -1,3 +1,12 @@
+## December 29, 2026 Pacific · V1 09 · Number test timeout correction · Draft checks pending
+
+Owner Codex. Chris approved this four-file test correction and one follow-up to [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility`. Starting commit `d594c1da`, main `afb67d58`. Item 01 remains passive.
+
+- The previous 29-file revision passed 16 of 17 workflows. Eight signed-in users verified transfers and loss of access in two agencies. The [interface comparison](https://github.com/cgarness/agentflow-life-insure/actions/runs/52665877214/job/162985222196) caught six number test failures. The earlier 179 local passes included 17 tests run without the repository’s jsdom configuration.
+- Updated `implementation_plan.md`, `src/lib/__tests__/numberReconciliation.test.ts`, the reviewed source ID in `e2e/automations-local/run.sh` and this `WORK_LOG.md`. The protected SMS fixture uses Node’s native abort signal only when the simulated browser lacks the timeout method. Existing cleanup restores test globals. Assertions, request blocking, permissions and application behavior are unchanged.
+- Restored the checked-in Vitest configuration in the test checkout and reproduced exactly the same six failures. All 17 cases then passed in normal and shuffled order with no skips. Root `npx tsc --noEmit`, targeted ESLint and runner syntax passed. The sparse application check still reports the same 136 diagnostics byte for byte. The previous full GitHub checkout reported 71 on both revisions.
+- No migrations, deployments, provider changes, real communications, costs or cleanup. Recheck the exact draft in GitHub, including the full interface comparison, signed-in users and recovery tests. Record outcomes in the handoff. Independent intake, inventory verification, the 44-case review, service checks, timed restore and separate production approval remain open.
+
 ## December 29, 2026 Pacific · V1 09 · Automatic SMS number protection · Local only, blocked before S1
 
 Owner Codex. Chris approved local work and isolated tests on 29 paths over [draft #566 at 6420a850](https://github.com/cgarness/agentflow-life-insure/commit/6420a850a1292a42574971c579d611c956e890e1). Item 01 remains passive. The automatic protection section of [implementation_plan.md](implementation_plan.md) lists each path and its purpose.
