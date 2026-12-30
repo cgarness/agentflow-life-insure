@@ -76,7 +76,7 @@ INSERT INTO private.contact_number_affinities(organization_id,phone_e164,generat
   voice_number_id,voice_number,voice_state,voice_version,sms_number_id,sms_number,sms_state,sms_version)
 VALUES(pg_temp.pid(1),'+15035550101',7,'reconciled',pg_temp.pid(303),'+15035550193','established',2,
        pg_temp.pid(301),'+15035550191','established',5);
-SELECT public.observe_receipted_inbound_sms(pg_temp.pid(1),'+15035550101','+15035550192',
+SELECT public.observe_contact_inbound_sms(pg_temp.pid(1),'+15035550101','+15035550192',
   'SM'||repeat('a',32),'AC'||repeat('c',32),'synthetic reply');
 INSERT INTO public.messages(id,organization_id,direction,body,status,from_number,to_number,
                             provider_message_id,contact_id,contact_type,lead_id)
@@ -231,7 +231,7 @@ SELECT pg_temp.expect_preview(public.preview_contact_numbers(pg_temp.pid(103),'r
                               'visible recruit reply');
 RESET ROLE;
 UPDATE public.messages SET contact_id=pg_temp.pid(101),contact_type='lead',lead_id=pg_temp.pid(101) WHERE id=pg_temp.pid(401);
-SELECT public.observe_receipted_inbound_sms(pg_temp.pid(1),'+15035550101','+15035550192',
+SELECT public.observe_contact_inbound_sms(pg_temp.pid(1),'+15035550101','+15035550192',
   'SM'||repeat('b',32),'AC'||repeat('c',32),'new unlinked observation');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.expect_no_reply('no fallback to an older reply');

@@ -119,10 +119,6 @@ verify_jwt = false
 [functions.twilio-sms-webhook]
 verify_jwt = false
 
-# Internal only. The queue RPC also requires the service role.
-[functions.sms-inbound-recovery]
-verify_jwt = true
-
 # Batch-update SmsUrl on all purchased Twilio numbers — Super Admin only, JWT validated in-code.
 [functions.update-sms-urls]
 verify_jwt = false

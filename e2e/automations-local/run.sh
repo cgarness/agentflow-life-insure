@@ -23,18 +23,14 @@ if [[ $mode == sms-eligibility && -z ${SMS_TEST_HISTORY:-} ]]; then
   # Item 09 is pinned to this draft's reviewed application, not to unrelated
   # future feature branches. A manual run still needs both full SMS histories.
   if [[ ${GITHUB_REF:-} == refs/pull/566/merge || ${AF09_RUN_ISOLATED:-} == 1 ]]; then
-    failed=0
-    for check in recovery browser; do
-      SMS_TEST_HISTORY=136 AF09_STAGE="$check" bash e2e/automations-local/run.sh sms-eligibility || failed=1
-    done
-    (( failed == 0 )) || exit 1
+    SMS_TEST_HISTORY=136 AF09_STAGE=browser bash e2e/automations-local/run.sh sms-eligibility
   fi
   exit
 fi
 # Verify the inputs in a shallow Actions checkout without fetching another
 # revision. A directory object covers every file name, mode and blob below it.
 if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
-  [[ $SMS_TEST_HISTORY == 136 && ( $AF09_STAGE == recovery || $AF09_STAGE == browser || $AF09_STAGE == services || $AF09_STAGE == outage || $AF09_STAGE == extended ) ]]
+  [[ $SMS_TEST_HISTORY == 136 && ( $AF09_STAGE == browser || $AF09_STAGE == services || $AF09_STAGE == extended ) ]]
   [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
   [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
   export AF09_DISPOSABLE_STACK=e9fc3d9a730e336b967ad70334e2de52eb412927
@@ -45,7 +41,7 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-c3590f4707fc3c5dd192cc9bc53f995a43e810b2 src
+7d08a20a4726f54e275fd07f569f35b44f25074c src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
 f42a9d5bdfe7183b95f3f996ba0bd83f1536dc06 package.json
@@ -58,27 +54,24 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
-1f08c453b8a7aec02f203f07716fcda15cb0ec30 supabase/migrations
-0d2c97e27da6d443b11124b69143d6cd5c20c3ca supabase/functions
-c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sql
-08b40b75e95f0812a4146b9b909e17526270166f scripts/tests/automations/inbound-sms-retention.ts
+596a525a34fbb409aac4cd2f9d04936e3a912447 supabase/migrations
+f0e2b6d8666f6994875c8bf93401586b6628ca0e supabase/functions
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
-1e1a8461560ec0992361e674a18ee81393e97a25 e2e/automations-local/agentflow-09-fixture.mjs
-88dc2b1e93dc41bd4d99363cca46da99c021a102 e2e/automations-local/agentflow-09-acceptance.spec.ts
-f5175a64533d9bf930fcf7bcd442a2f558e0160b services/sms-intake
-deae4bba7fc388a27a2f597240c7a7acb7440a4b scripts/tests/automations/sms-intake-recovery.ts
-50a3e029672fc1dda1e31882e32dadeb1f58ba6a scripts/tests/automations/sms-number-protection.ts
-0d12bba2d5c0ec2a29b4b7973df9069aad0bd892 scripts/tests/automations/sms-intake-service.ts
-4f8c314da5b804abbe399adee547cafb7e45ddd6 e2e/automations-local/agentflow-09-rollback.mjs
+2a0f5e1e28664d85e12c69ceb7f792cdb9757312 e2e/automations-local/agentflow-09-fixture.mjs
+1da1af29005e7fb45746bd5b024b23b9a4ee607a e2e/automations-local/agentflow-09-acceptance.spec.ts
 9fb395cb76fbe158a4385bb52382fe15ecdbd8fa e2e/automations-local/agentflow-09-services.sh
-72342bed54d97ed436241f317138a8fecf8c5f80 e2e/automations-local/agentflow-09-services.mjs
-f46d7818c033fd4e5e4adcffec05dd05abf72c5b scripts/tests/automations/sms-intake-archive.ts
+794de55541157dabc29480630caf87d05db0864f e2e/automations-local/agentflow-09-services.mjs
 ac8530f8ab11f180b12bf94c62e4b32244294f7e supabase/tests/recording_read_scope.sql
-d654d911232cafe874584d990ee652fb4f1ee3b9 supabase/tests/sms_writer_recovery.sql
-7e3ec0b1682e7ae51eaae3d1780afbc51265bfeb supabase/tests/manual_sms_handoff.sql
+6312aadf360f70fb2e2e93c7ce7b3c05ba52071c supabase/tests/manual_sms_sender_preview.sql
+9dcba19b9dd708c70b7435b0df713be1c91e1c06 supabase/tests/ordinary_sms_contact_scope.sql
+d5e90c8a31d9c0c861217718c5260b86aa115570 supabase/tests/agency_group_privacy.sql
+3fa56387297ef2c64c210538663fc4b2aa170fef supabase/tests/communications_agreement.sql
+861b4e0b49cf437cbf5ad952d96cca5695ebfe5a supabase/tests/conversation_access_revision.sql
+dbc104eac36f9879e49860868cb5d6f0c47a8021 supabase/tests/scoped_global_search.sql
+04a71d7fb1283f477392f958628b9d3d3d2e721f supabase/tests/conversation_inbox_revision.sql
 PINNED09
   paths+=(e2e/automations-local/run.sh)
   git diff --quiet HEAD -- "${paths[@]}"
@@ -217,64 +210,44 @@ for version in sorted(ids)+['20261224051000','20261224180000','20261224200000']:
     print(path)
 if manifest.hexdigest()!=pinned[size]: sys.exit('Changed migration inputs')
 PYHISTORY
-  handoff=supabase/migrations/20261224201000_manual_sms_handoff.sql
-  handoff_test=supabase/tests/manual_sms_handoff.sql
-  number_preview=supabase/migrations/20261224202000_manual_sms_number_preview.sql
-  number_preview_test=supabase/tests/manual_sms_sender_preview.sql
-  inbound_receipt=supabase/migrations/20261224203000_inbound_sms_receipt.sql
-  inbound_receipt_test=supabase/tests/inbound_sms_receipt.sql
   sms_scope_test=supabase/tests/ordinary_sms_contact_scope.sql
-  session_guards=supabase/migrations/20261224204000_sms_session_read_guards.sql
-  agreement_subject=supabase/migrations/20261224205000_communications_agreement_subject.sql
-  agreement_test=supabase/tests/communications_agreement.sql
-  group_privacy=supabase/migrations/20261226204500_agency_group_privacy.sql
-  group_privacy_test=supabase/tests/agency_group_privacy.sql
-  recovery=supabase/migrations/20261227090000_sms_writer_recovery.sql
-  recovery_test=supabase/tests/sms_writer_recovery.sql
-  run_sms_receipts() {
-    sha256sum "$handoff" "$handoff_test" "$number_preview" "$number_preview_test" "$inbound_receipt" "$inbound_receipt_test"
-    "${sql[@]}" -1 -f - < "$handoff"
-    "${sql[@]}" -1 -f - < "$number_preview"
-    "${sql[@]}" -1 -f - < "$inbound_receipt"
-    sha256sum "$session_guards" "$sms_scope_test" "$agreement_subject" "$agreement_test"
-    "${sql[@]}" -1 -f - < "$session_guards"
-    "${sql[@]}" -1 -f - < "$agreement_subject"
-    sha256sum "$group_privacy" "$group_privacy_test"
-    "${sql[@]}" -1 -f - < "$group_privacy"
-    sha256sum "$recovery" "$recovery_test"
-    "${sql[@]}" -1 -f - < "$recovery"
-    local access_fix
-    for access_fix in 20261228185000_conversation_access_revision 20261228190000_scoped_global_search 20261229031500_conversation_inbox_revision; do
-      sha256sum "supabase/migrations/$access_fix.sql" "supabase/tests/${access_fix#*_}.sql"
-      "${sql[@]}" -1 -f - < "supabase/migrations/$access_fix.sql"
-      "${sql[@]}" -f - < "supabase/tests/${access_fix#*_}.sql"
+  # Both histories first install the three access prerequisites from the
+  # signed-off manifest. Never replace the live SMS writer in this suite.
+  install_access() {
+    local file
+    for file in \
+      20261224202000_manual_sms_number_preview \
+      20261224204000_sms_session_read_guards \
+      20261224205000_communications_agreement_subject \
+      20261226204500_agency_group_privacy \
+      20261228185000_conversation_access_revision \
+      20261228190000_scoped_global_search \
+      20261229031500_conversation_inbox_revision; do
+      sha256sum "supabase/migrations/$file.sql"
+      "${sql[@]}" -1 -f - < "supabase/migrations/$file.sql"
     done
-    "${sql[@]}" -f - < "$recovery_test"
-    "${sql[@]}" -f - < "$group_privacy_test"
-    "${sql[@]}" -f - < "$agreement_test"
-    "${sql[@]}" -f - < "$sms_scope_test"
-    "${sql[@]}" -f - < "$handoff_test"
-    "${sql[@]}" -f - < "$number_preview_test"
-    "${sql[@]}" -f - < "$inbound_receipt_test"
-    "${sql[@]}" -c "notify pgrst,'reload schema'"
-    # Run inbound last. Its trigger probe lives only in this disposable database.
+    if [[ $SMS_TEST_HISTORY == 136 ]]; then
+      "${sql[@]}" -1 -f - < supabase/migrations/20261230210000_recording_read_scope.sql
+    fi
+    [[ $("${sql[@]}" -Atc "select to_regprocedure('public.observe_contact_inbound_sms(uuid,text,text,text,text,text)') is not null and to_regclass('private.inbound_sms_receipts') is null and to_regclass('private.inbound_sms_retention') is null") == t ]]
+  }
+  run_access_checks() {
     local suite
-    for suite in manual-sms-handoff-native inbound-sms-receipt-native; do
-      "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-        --allow-env --allow-read --allow-run=docker --allow-net=127.0.0.1:54340 "scripts/tests/automations/$suite.ts"
+    install_access
+    for suite in conversation_access_revision scoped_global_search conversation_inbox_revision \
+      agency_group_privacy communications_agreement ordinary_sms_contact_scope manual_sms_sender_preview; do
+      sha256sum "supabase/tests/$suite.sql"
+      "${sql[@]}" -f - < "supabase/tests/$suite.sql"
     done
+    # The recording fixture requires a clean history, before browser sign-in.
+    if [[ $SMS_TEST_HISTORY == 136 ]]; then
+      "${sql[@]}" -f - < supabase/tests/recording_read_scope.sql
+    fi
+    echo "PASS access on $SMS_TEST_HISTORY with the original SMS observer"
   }
   run_item09() {
-    # Fresh 136 history and three approved drafts. Install changes 4–15
-    # without reusing the committed records of either earlier regression run.
-    local file pid anon browser_pkg
-    local retention=supabase/migrations/20261230010000_inbound_sms_retention.sql
-    for file in "$handoff" "$number_preview" "$inbound_receipt" "$session_guards" \
-      "$agreement_subject" "$group_privacy" "$recovery" \
-      supabase/migrations/{20261228185000_conversation_access_revision,20261228190000_scoped_global_search,20261229031500_conversation_inbox_revision}.sql \
-      "$retention" supabase/migrations/20261230210000_recording_read_scope.sql; do
-      "${sql[@]}" -1 -f - < "$file"
-    done
+    local pid anon browser_pkg
+    install_access
     [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
     [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
     # Restart only this job's disposable API so it sees all grants, the
@@ -286,49 +259,22 @@ PYHISTORY
       AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
     "${clean[@]}" node --input-type=module <<'READY09'
 import { settings } from './e2e/automations-local/fixture.mjs';
-import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 if (settings.API_URL !== 'http://127.0.0.1:54340') throw Error('Loopback required');
 for (let i = 0; i < 50; i++) {
   try {
-    const result = await fetch(settings.API_URL + '/rest/v1/rpc/claim_inbound_sms', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(2500),
-      headers: { authorization: 'Bearer ' + settings.SERVICE_ROLE_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ p_org: randomUUID(), p_sid: null }),
+    const result = await fetch(settings.API_URL + '/rest/v1/messages?select=id&limit=0', {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(2500),
+      headers: { authorization: 'Bearer ' + settings.SERVICE_ROLE_KEY },
     });
-    if (result.ok && await result.json() === null) process.exit(0);
+    if (result.ok && JSON.stringify(await result.json()) === '[]') process.exit(0);
   } catch { /* Wait for the fresh schema cache without printing credentials. */ }
   await delay(300);
 }
-throw Error('Disposable API did not confirm the new queue');
+throw Error('Disposable API did not confirm access to the message schema');
 READY09
     if [[ $AF09_STAGE == services ]]; then
       af09_run_services
-    elif [[ $AF09_STAGE == outage ]]; then
-      local exe
-      exe=$(abspath "$(command -v deno)")
-      "${sql[@]}" -f - < supabase/tests/sms_writer_recovery.sql
-      "${sql[@]}" -f - < supabase/tests/manual_sms_handoff.sql
-      "${clean[@]}" "$exe" run --node-modules-dir=manual --no-lock \
-        --import-map=e2e/automations-local/import-map.json --allow-env --allow-read --allow-write=/tmp \
-        --allow-net=127.0.0.1 --allow-sys --allow-run=docker,"$exe" \
-        e2e/automations-local/agentflow-09-rollback.mjs --outage
-    elif [[ $AF09_STAGE == recovery ]]; then
-      "${sql[@]}" -f - < supabase/tests/recording_read_scope.sql
-      "${sql[@]}" -f - < supabase/tests/inbound_sms_retention.sql
-      # Gate contract only. No files, sockets or hosted account credentials.
-      # The full outage drill requires a separate disposable Postgres instance.
-      env -i PATH="$PATH" HOME="$dir" PGOPTIONS="$PGOPTIONS" "${DENO_BIN:-deno}" run \
-        --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-        --allow-env --allow-read scripts/tests/automations/sms-intake-recovery.ts --gate
-      # Signed number-change contract. The durable SQLite drill stays in the
-      # separate Deno 2.9 lab. No provider access, write or socket permission.
-      env -i PATH="$PATH" HOME="$dir" PGOPTIONS="$PGOPTIONS" "${DENO_BIN:-deno}" run \
-        --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-        --allow-env --allow-read scripts/tests/automations/sms-number-protection.ts --contract
-      "${clean[@]}" "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock \
-        --import-map=e2e/automations-local/import-map.json --allow-env --allow-read \
-        --allow-run=docker --allow-net=127.0.0.1:54340 scripts/tests/automations/inbound-sms-retention.ts
     else
       # No privileged key in the app, browser or fixture output. The only
       # browser links to the host are two Unix sockets to fixed loopback ports.
@@ -508,7 +454,7 @@ PYJOB
     if [[ -n ${AF09_STAGE:-} ]]; then
       run_item09
     else
-      run_sms_receipts
+      run_access_checks
     fi
     exit
   fi
@@ -676,7 +622,7 @@ SQL
   grep -Fq 'Restore published workflows and resolve outstanding v4 workflow SMS' "$dir/active-sender-runs.log"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$with_sender_receipts" ]]
   echo 'PASS: rollback protects published sender choices and resulting receipts.'
-  run_sms_receipts
+  run_access_checks
   exit
 fi
 # The installation base: a faithful copy of the primary database (faithful-copy.sh), which nothing may be connected

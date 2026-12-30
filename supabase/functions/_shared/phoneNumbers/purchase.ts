@@ -1,8 +1,3 @@
-import {
-  type Change,
-  protectionConfig,
-  protectNumber,
-} from "../sms/numberProtection.ts";
 import { canonicalNumberConfig } from "../twilioNumberConfig.ts";
 import { authorize, credentials, type NumberDependencies } from "./auth.ts";
 import {
@@ -146,45 +141,11 @@ const binding = (input: PurchaseInput) => ({
   p_request: input.request_id,
 });
 
-// The quoted operation binds a specific tenant, owning account and line.
-// Never supply these values from the purchase request or an availability result.
-function purchaseRoute(op: Operation): Change {
-  return {
-    kind: "purchase",
-    organization_id: op.organization_id,
-    account: op.account_sid,
-    line: op.phone_number,
-    operation: op.id,
-    phoneSid: op.provider_sid,
-    service: null,
-  };
-}
-
-async function publicOperation(
+function publicOperation(
   op: Operation,
   replayed = false,
   errorCode?: string,
-): Promise<Record<string, unknown>> {
-  // Completion and status both pass through here. A lost control reply can
-  // only repeat verification of the same durable receipt, never a purchase.
-  if (op.state === "completed") {
-    try {
-      if (protectionConfig()) {
-        if (
-          !op.row || op.row.id !== op.phone_number_id ||
-          op.row.organization_id !== op.organization_id ||
-          op.row.phone_number !== op.phone_number ||
-          op.row.twilio_sid !== op.provider_sid ||
-          !["active", "Active"].includes(String(op.row.status))
-        ) throw new Error("Unverified saved number");
-        await protectNumber("confirm", purchaseRoute(op));
-      }
-    } catch {
-      // The paid resource is saved. Do not offer a second purchase or
-      // represent capture readiness when independent readback is missing.
-      errorCode = "SMS_PROTECTION_PENDING";
-    }
-  }
+): Record<string, unknown> {
   const result: Record<string, unknown> = {
     operation: {
       id: op.id,
@@ -320,7 +281,7 @@ async function complete(
   replayed: boolean,
 ): Promise<Record<string, unknown>> {
   try {
-    return await publicOperation(
+    return publicOperation(
       await rpc(deps, actor, "complete", binding(input)),
       replayed,
     );
@@ -405,19 +366,7 @@ export async function purchaseOrStatus(
     );
   }
 
-  let config: ReturnType<typeof canonicalNumberConfig>;
-  try {
-    config = canonicalNumberConfig(deps.supabaseUrl, true);
-    // Stage before contacting the provider. The final price, availability,
-    // authority and one-attempt claim checks must still succeed below.
-    await protectNumber("prepare", purchaseRoute(op));
-  } catch {
-    return publicOperation(
-      await review(deps, actor, input, op, "PRECHECK_FAILED"),
-      false,
-      "SMS_PROTECTION_PENDING",
-    );
-  }
+  const config = canonicalNumberConfig(deps.supabaseUrl);
   const form = new URLSearchParams({
     PhoneNumber: op.phone_number,
     FriendlyName: op.friendly_name,
@@ -447,14 +396,9 @@ export async function purchaseOrStatus(
     return publicOperation(await review(deps, actor, input, op, code));
   }
   await reauthorize(req, input, deps, actor);
-  const quoted = op;
   op = await rpc(deps, actor, "claim", binding(input));
   if (op.claimed !== true) return publicOperation(op, true);
-  if (
-    op.state !== "purchasing" || op.account_sid !== quoted.account_sid ||
-    op.phone_number !== quoted.phone_number ||
-    op.request_id !== input.request_id
-  ) {
+  if (op.state !== "purchasing") {
     throw new NumberError(
       "LEDGER_UNAVAILABLE",
       "Purchase claim could not be verified.",

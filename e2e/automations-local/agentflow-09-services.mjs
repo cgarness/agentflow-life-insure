@@ -282,6 +282,21 @@ async function delivery(batch, assignments = new Map()) {
   for (const stream of connections) stream.events.length = 0;
 }
 
+// The current webhook writes the message preview into the activity description.
+// Check a real permitted response as well as successful, empty denied reads.
+async function activityAccess(agency, authorized) {
+  const { org, lead, users } = lab[agency];
+  const path = "/rest/v1/contact_activities?select=description&activity_type=eq.sms" +
+    "&contact_type=eq.lead&contact_id=eq." + lead + "&organization_id=eq." + org;
+  for (const role of ["owner", "receiver"]) {
+    const rows = await api(users[role], path);
+    check(Array.isArray(rows) && (role === authorized
+      ? rows.length === 2 && ["history", "latest"].every(k =>
+        rows.some(row => row.description === "Received SMS: AF09-" + agency + "-" + k))
+      : rows.length === 0));
+  }
+}
+
 async function serviceChecks() {
   stage = "Realtime tenant startup";
   await poll(async () => {
@@ -305,6 +320,7 @@ async function serviceChecks() {
   for (const agency of agencies) {
     stage = agency + " transfer without message publication";
     const { org, lead, users } = lab[agency];
+    await activityAccess(agency, "owner");
     const owner = await marker(users.owner, org);
     const receiver = await marker(users.receiver, org);
     check(sql(`UPDATE public.leads SET user_id='${users.receiver.id}',assigned_agent_id='${users.receiver.id}'
@@ -321,12 +337,13 @@ async function serviceChecks() {
     const denied = await api(users.owner, route);
     check(Array.isArray(denied) && denied.length === 0 && Array.isArray(permitted) && permitted.length === 2 &&
       ["latest", "history"].every(k => permitted.some(m => m.body === "AF09-" + agency + "-" + k)));
+    await activityAccess(agency, "receiver");
   }
   stage = "Realtime reassigned alert audience";
   check(assignments.size === 2);
   await delivery("receiver", assignments);
   check(connections.every(c => !c.broken && c.events.length === 0));
-  console.log("PASS 4 live subscriptions, 12 controls, 4 authorized SMS alerts, 2 assignment notices, both transfers and scoped rereads");
+  console.log("PASS 4 live subscriptions, 12 controls, 4 authorized SMS alerts, 2 assignment notices, both transfers and scoped message and activity rereads");
 }
 
 async function main() {

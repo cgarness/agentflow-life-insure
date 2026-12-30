@@ -1,7 +1,4 @@
-import { protectionConfig } from "./sms/numberProtection.ts";
-
 export type TwilioNumberConfig = {
-  protected?: boolean;
   voiceUrl: string;
   voiceMethod: "POST";
   smsUrl: string;
@@ -10,7 +7,7 @@ export type TwilioNumberConfig = {
   statusCallbackMethod: "POST";
 };
 
-export function canonicalNumberConfig(supabaseUrl: string, useServerConfig = false): TwilioNumberConfig {
+export function canonicalNumberConfig(supabaseUrl: string): TwilioNumberConfig {
   let origin: string;
   try {
     const parsed = new URL(supabaseUrl);
@@ -23,12 +20,10 @@ export function canonicalNumberConfig(supabaseUrl: string, useServerConfig = fal
   }
 
   const base = `${origin}/functions/v1`;
-  const protection = useServerConfig ? protectionConfig() : null;
   return {
-    ...(protection ? { protected: true } : {}),
     voiceUrl: `${base}/twilio-voice-inbound`,
     voiceMethod: "POST",
-    smsUrl: protection?.callback ?? `${base}/twilio-sms-webhook`,
+    smsUrl: `${base}/twilio-sms-webhook`,
     smsMethod: "POST",
     // C7 (plan rev 6): the connection-override retry fragment rides the URL FRAGMENT — never
     // transmitted on the wire, never part of the signed URL — and gives the call status callback a

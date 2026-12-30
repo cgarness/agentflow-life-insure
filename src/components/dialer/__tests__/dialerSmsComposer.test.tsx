@@ -73,8 +73,8 @@ describe("real dialer receipt handling", () => {
     expect(await screen.findByText("Accepted")).toBeInTheDocument();
     expect(h.post).toHaveBeenCalledTimes(1);
     const request = JSON.parse(h.post.mock.calls[0][1].body);
-    expect(request).toMatchObject({ request_id: expect.any(String), contact_id: id, manual_v2: { body } });
-    expect(request).not.toHaveProperty("body");
+    expect(request).toMatchObject({ request_id: expect.any(String), contact_id: id, body });
+    expect(request).not.toHaveProperty("manual_v2");
     expect(h.eq.mock.calls).toEqual([["id", messageId], ["organization_id", "org"]]);
     expect(h.read).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(body)).toBeNull();

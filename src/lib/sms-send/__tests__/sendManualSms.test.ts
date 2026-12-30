@@ -140,7 +140,7 @@ describe("submit is synchronous", () => {
     expect(posts[0].token).toBe("token-a");
     expect(posts[0].body).toEqual({
       request_id: only().snapshot.requestId, actor_id: A, organization_id: ORG, view_as: false,
-      to: "+15125550123", manual_v2: { body: "Hello" }, contact_id: C1, contact_type: "lead", lead_id: C1,
+      to: "+15125550123", body: "Hello", contact_id: C1, contact_type: "lead", lead_id: C1,
     });
     sender.submit(input({ contactId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", senderPreference: "+15550001111" }));
     await time.advance(0);

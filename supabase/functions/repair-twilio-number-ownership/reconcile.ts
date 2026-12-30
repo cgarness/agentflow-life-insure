@@ -1,4 +1,5 @@
-// Rev 7 C10 — fleet-wide canonical-callback reconciliation.
+// Rev 7 C10 — fleet-wide canonical-callback reconciliation (pure, dependency-free, Deno-free so it
+// is unit-tested under vitest: src/lib/__tests__/numberReconciliation.test.ts).
 //
 // Why this exists: canonicalNumberConfig() only reaches a number when it is purchased or repaired,
 // so every number already provisioned keeps whatever callback URL it was created with. After
@@ -14,9 +15,8 @@
 // database row id so an operator can act on the exact rows that did not converge.
 
 import type { TwilioNumberConfig } from "../_shared/twilioNumberConfig.ts";
-import { type Change, protectNumber } from "../_shared/sms/numberProtection.ts";
-import { sanitizeTwilioFailure } from "./ownership.ts";
-import { callbacksMatch, matchesLine, type TwilioResponse, voiceOnly } from "./repair.ts";
+import { numberConfigMatches, sanitizeTwilioFailure } from "./ownership.ts";
+import type { TwilioResponse } from "./repair.ts";
 
 export type FleetNumberRow = {
   id: string;
@@ -32,7 +32,6 @@ export type ReconcileTwilioClient = {
     accountSid: string,
     phoneNumberSid: string,
     config: TwilioNumberConfig,
-    includeSms?: boolean,
   ) => Promise<TwilioResponse>;
 };
 
@@ -40,7 +39,6 @@ export type ReconcileStep =
   | "missing_sid"
   | "lookup"
   | "cross_account"
-  | "protection"
   | "configure"
   | "verify";
 
@@ -124,28 +122,8 @@ async function reconcileOne(
     );
   }
 
-  if (config.protected && !matchesLine(current.payload, masterAccountSid, sid, row.phone_number)) {
-    return failure(row, "lookup", "Unexpected provider number", 409);
-  }
-  const includeSms = !voiceOnly(current.payload);
-  const change: Change = {
-    kind: "fleet", organization_id: row.organization_id, line: row.phone_number,
-    phoneSid: sid, account: masterAccountSid, service: null, operation: sid,
-  };
-  const protect = async (action: "prepare" | "confirm") => {
-    if (!config.protected || !includeSms) return true;
-    try {
-      await protectNumber(action, change);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const hold = () => failure(row, "protection", "Incoming route needs review", 503);
-  if (!await protect("prepare")) return hold();
-  // An existing URL is no substitute for a matching, verified route in the receiver.
-  if (callbacksMatch(current.payload, masterAccountSid, config, includeSms)) {
-    if (!await protect("confirm")) return hold();
+  // Idempotent: an already-canonical number is left completely untouched (no Twilio write).
+  if (numberConfigMatches(current.payload, masterAccountSid, config)) {
     return {
       rowId: row.id,
       organizationId: row.organization_id,
@@ -157,7 +135,7 @@ async function reconcileOne(
 
   let configured: TwilioResponse;
   try {
-    configured = await client.configure(masterAccountSid, sid, config, includeSms);
+    configured = await client.configure(masterAccountSid, sid, config);
   } catch {
     return failure(row, "configure", "Twilio network request failed", 502);
   }
@@ -180,8 +158,7 @@ async function reconcileOne(
   }
   if (
     !isRecord(verification.payload) ||
-    (config.protected && !matchesLine(verification.payload, masterAccountSid, sid, row.phone_number)) ||
-    !callbacksMatch(verification.payload, masterAccountSid, config, includeSms)
+    !numberConfigMatches(verification.payload, masterAccountSid, config)
   ) {
     return failure(
       row,
@@ -191,7 +168,6 @@ async function reconcileOne(
     );
   }
 
-  if (!await protect("confirm")) return hold();
   return {
     rowId: row.id,
     organizationId: row.organization_id,
@@ -226,105 +202,5 @@ export async function reconcileNumberCallbacks(input: {
     alreadyCurrent: results.filter((r) => r.status === "already_current").length,
     results,
     failures,
-  };
-}
-
-// Both administrative entry points must see a complete, stable enumeration
-// before any writes. Reject partial pages, repeated rows and changing totals.
-export async function loadActiveNumbers(
-  page: (offset: number, limit: number) => Promise<{ count: number | null; data: FleetNumberRow[] | null; error: unknown }>,
-): Promise<FleetNumberRow[]> {
-  const rows: FleetNumberRow[] = [];
-  const ids = new Set<string>();
-  let total: number | undefined;
-  do {
-    const { data, count, error } = await page(rows.length, 250);
-    if (error || !data || count === null || !Number.isSafeInteger(count) || count < 0 ||
-        (total !== undefined && count !== total) || (rows.length < count && !data.length) ||
-        rows.length + data.length > count) throw Error("Incomplete number inventory");
-    total = count;
-    for (const row of data) {
-      if (!row.id || ids.has(row.id)) throw Error("Inconsistent number inventory");
-      ids.add(row.id);
-      rows.push(row);
-    }
-  } while (rows.length < total);
-  return rows;
-}
-
-export type SmsClient = {
-  accountSid: string;
-  lookup: (sid: string) => Promise<TwilioResponse>;
-  configure: (sid: string, form: URLSearchParams) => Promise<TwilioResponse>;
-};
-
-type SmsStatus = "updated" | "already_current" | "voice_only" | "skipped" | "error";
-
-async function updateSms(
-  row: FleetNumberRow, clients: SmsClient[], config: TwilioNumberConfig,
-): Promise<SmsStatus> {
-  const sid = row.twilio_sid;
-  if (!sid || !/^PN[0-9a-f]{32}$/i.test(sid) || !clients.length) return "skipped";
-  for (const client of clients) {
-    const account = client.accountSid;
-    if (!/^AC[0-9a-f]{32}$/i.test(account)) return "error";
-    const result = await client.lookup(sid);
-    // Only a definitive "not here" permits lookup in the other eligible account.
-    if (!result.ok && result.status === 404) continue;
-    if (!result.ok || !matchesLine(result.payload, account, sid, row.phone_number)) return "error";
-    const before = result.payload;
-    if (voiceOnly(before)) return "voice_only";
-
-    const change: Change = {
-      kind: "update", organization_id: row.organization_id, line: row.phone_number,
-      phoneSid: sid, account, service: null, operation: sid,
-    };
-    if (config.protected) await protectNumber("prepare", change);
-    const current = before.sms_url === config.smsUrl && before.sms_method === config.smsMethod;
-    if (!current) {
-      // Routine SMS maintenance has no authority to configure voice, call status
-      // callbacks or ownership. The write response alone is never proof.
-      const form = new URLSearchParams({ SmsUrl: config.smsUrl, SmsMethod: config.smsMethod });
-      if (!(await client.configure(sid, form)).ok) return "error";
-      const verified = await client.lookup(sid);
-      const after = verified.payload;
-      if (!verified.ok || !matchesLine(after, account, sid, row.phone_number) || voiceOnly(after) ||
-          after.sms_url !== config.smsUrl || after.sms_method !== config.smsMethod ||
-          ["voice_url", "voice_method", "status_callback", "status_callback_method"]
-            .some((key) => before[key] !== after[key])) return "error";
-    }
-    if (config.protected) await protectNumber("confirm", change);
-    return current ? "already_current" : "updated";
-  }
-  return "error";
-}
-
-export async function reconcileSmsCallbacks(input: {
-  rows: FleetNumberRow[];
-  config: TwilioNumberConfig;
-  clientFor: (organizationId: string) => Promise<SmsClient[]>;
-}) {
-  const results: Array<{ phone: string; twilio_sid: string | null; status: SmsStatus }> = [];
-  const clients = new Map<string, SmsClient[]>();
-  for (const row of input.rows) {
-    const org = row.organization_id;
-    let status: SmsStatus = "skipped";
-    if (org && row.twilio_sid && row.status?.toLowerCase() === "active") {
-      try {
-        if (!clients.has(org)) clients.set(org, await input.clientFor(org));
-        status = await updateSms(row, clients.get(org)!, input.config);
-      } catch {
-        // Never return a provider response, a credential, or the private callback.
-        status = "error";
-      }
-    }
-    results.push({ phone: row.phone_number, twilio_sid: row.twilio_sid, status });
-  }
-  const count = (status: SmsStatus) => results.filter((r) => r.status === status).length;
-  const skipped = count("skipped");
-  const errors = count("error");
-  return {
-    success: !skipped && !errors, total: results.length, updated: count("updated"),
-    alreadyCurrent: count("already_current"), voiceOnly: count("voice_only"), skipped, errors, results,
   };
 }

@@ -15,12 +15,9 @@ export async function inboundCredential(
   db: Db,
   org: string,
   params: Record<string, string>,
-  protectedRelay = false,
 ) {
   if (!(await policy(db, org))?.enforced) {
-    // Only the authenticated relay with a verified phone SID can resolve an
-    // already configured agency's ordinary replies before consent enrollment.
-    if (!isStop(params) && !protectedRelay) return null;
+    if (!isStop(params)) return null; // Preserve the existing non-STOP inbound callback path.
     if (!/^SM[0-9a-f]{32}$/i.test(params.MessageSid ?? "") || !/^AC[0-9a-f]{32}$/i.test(params.AccountSid ?? "")) {
       throw new SmsError("WEBHOOK_SCOPE", "Invalid SMS callback.", 403);
     }

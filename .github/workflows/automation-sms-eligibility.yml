@@ -2,28 +2,20 @@ name: Automation SMS eligibility
 on:
   pull_request:
     paths:
-      - 'services/sms-intake/**'
       - 'supabase/migrations/*_recording_read_scope.sql'
       - 'supabase/tests/recording_read_scope.sql'
       - 'src/components/workflows/**'
       - 'supabase/functions/_shared/automations/**'
       - 'supabase/functions/_shared/sms/**'
       - 'supabase/functions/twilio-sms/index.ts'
-      - 'supabase/functions/twilio-sms/manualScope.ts'
       - 'supabase/migrations/*_manual_sms_contact_access.sql'
-      - 'supabase/migrations/*_manual_sms_handoff.sql'
-      - 'supabase/tests/manual_sms_handoff.sql'
       - 'supabase/migrations/*_manual_sms_number_preview.sql'
       - 'supabase/tests/manual_sms_sender_preview.sql'
-      - 'supabase/migrations/*_inbound_sms_receipt.sql'
-      - 'supabase/tests/inbound_sms_receipt.sql'
       - 'supabase/migrations/*_sms_session_read_guards.sql'
       - 'supabase/migrations/*_communications_agreement_subject.sql'
       - 'supabase/tests/communications_agreement.sql'
       - 'supabase/migrations/*_agency_group_privacy.sql'
       - 'supabase/tests/agency_group_privacy.sql'
-      - 'supabase/migrations/*_sms_writer_recovery.sql'
-      - 'supabase/tests/sms_writer_recovery.sql'
       - 'supabase/migrations/*_conversation_access_revision.sql'
       - 'supabase/tests/conversation_access_revision.sql'
       - 'supabase/migrations/*_scoped_global_search.sql'
@@ -73,16 +65,12 @@ jobs:
           deno test --node-modules-dir=manual --no-lock --allow-env --import-map=e2e/automations-local/import-map.json \
             supabase/functions/_shared/automations/{graph,channel,gmail,runtime}_test.ts \
             supabase/functions/_shared/sms/sms_test.ts supabase/functions/workflow-executor/communications_test.ts
-      - name: Check signed inbound and simulated outbound SMS previews without network access
-        run: |
-          deno test --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
-            scripts/tests/automations/sms-preview-scope.ts scripts/tests/automations/sms-cutover.test.ts
       - name: Install the fixture browser
         run: |
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
           "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Run SMS, concurrent handoff and inbound replay checks on both isolated histories
+      - name: Verify both access histories and the current SMS system
         run: bash e2e/automations-local/run.sh sms-eligibility
   completion:
     if: github.event.pull_request.number == 566
@@ -91,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [outage, services, extended]
+        stage: [services, extended]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,16 +97,6 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Verify independent recovery and enrollment on loopback
-        if: matrix.stage == 'outage'
-        run: |
-          exe=$(realpath "$(command -v deno)")
-          deno cache --no-lock --node-modules-dir=manual --import-map=e2e/automations-local/import-map.json \
-            services/sms-intake/{archive,main}.ts scripts/tests/automations/sms-intake-service.ts
-          PGOPTIONS='-c agentflow.synthetic_channels=on' "$exe" run \
-            --no-lock --cached-only --node-modules-dir=manual --import-map=e2e/automations-local/import-map.json \
-            --allow-env=PGOPTIONS --allow-net=127.0.0.1 --allow-run="$exe" \
-            --allow-read --allow-write=/tmp --allow-sys scripts/tests/automations/sms-intake-service.ts
       - name: Verify against a fresh isolated history
         env:
           SMS_TEST_HISTORY: '136'

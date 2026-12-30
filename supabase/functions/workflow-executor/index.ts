@@ -1,7 +1,6 @@
 import { authorizeLegacyMessage, WorkflowRecipientOptOut } from "./communications.ts";
 import { affinityGuard, isGuarded } from "../_shared/sms/affinity.ts";
 import { dispatch } from "../_shared/sms/dispatch.ts";
-import { requireIntakeAdmission } from "../_shared/sms/intakeGate.ts";
 import { policy, checked } from "../_shared/sms/consent.ts";
 import { contactScope, selectedSender } from "../_shared/sms/scope.ts";
 import { SmsError } from "../_shared/sms/wire.ts";
@@ -529,24 +528,16 @@ async function actionSendSms(args: {
   }
 
   const to = toE164(phone);
-  const intakeSender = {
-    line: toE164(from),
-    account: creds.creds.accountSid,
-    service: registered ? registered.messagingServiceSid : null,
-  };
   const params = new URLSearchParams();
   params.set("To", to);
-  params.set("From", intakeSender.line);
+  params.set("From", toE164(from));
   params.set("Body", body);
   if (registered) params.set("MessagingServiceSid", registered.messagingServiceSid);
 
   const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(creds.creds.accountSid)}/Messages.json`;
-  await requireIntakeAdmission(execution.organization_id, to, intakeSender);
   await authorizeLegacyMessage(supabase, execution.id, args.nodeId, "sms", to, "legacy_sms");
-  await requireIntakeAdmission(execution.organization_id, to, intakeSender);
   const res = await fetch(twilioUrl, {
     method: "POST",
-    redirect: "error",
     headers: {
       Authorization: "Basic " + btoa(`${creds.creds.accountSid}:${creds.creds.authToken}`),
       "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",

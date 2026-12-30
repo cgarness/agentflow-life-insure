@@ -7,7 +7,7 @@ import type { Browser, Download, Page, Response } from "playwright-core";
 
 const app = "http://127.0.0.1:8089";
 const api = "http://127.0.0.1:54340";
-// Draft baseline. run.sh independently verifies the new input tree before build.
+// Shared disposable fixture identifier. run.sh verifies the actual inputs before build.
 const revision = "e9fc3d9a730e336b967ad70334e2de52eb412927";
 const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver: "Agent" } as const;
 type Role = keyof typeof roles;
@@ -262,6 +262,17 @@ async function typedHistory(page: Page, agency: Agency, fixture: Fixture, role: 
   }
 }
 
+// Match the deployed request body and original intent ID format. The browser
+// must not submit the shelved protocol even when the caller is authorized.
+function currentIntent(data: Record<string, unknown>, f: Fixture, agency: Agency) {
+  return data.organization_id === f.org && data.actor_id === f.users.owner.id && data.view_as === false &&
+    data.contact_type === "lead" && data.contact_id === f.lead && data.lead_id === f.lead &&
+    data.to === (agency === "cedar" ? "+12025550111" : "+12065550111") &&
+    typeof data.request_id === "string" &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.request_id) &&
+    data.body === marker(agency, "pending") && !("manual_v2" in data) && !("first_use" in data);
+}
+
 // Only a local browser request can reach this handler. Neither the synthetic
 // request nor a response reaches an Edge function. The default route still
 // blocks every other function request. Hold until the former owner loses access.
@@ -276,7 +287,7 @@ async function holdIntent(page: Page, agency: Agency, f: Fixture, problems: Set<
     if (request.method() !== "POST") return route.fallback();
     const value = request.postDataJSON();
     if (value?.action === "preview") return route.fallback();
-    if (++count !== 1 || value?.manual_v2?.body !== body) {
+    if (++count !== 1 || !value || !currentIntent(value, f, agency)) {
       problems.add("unexpected local submission");
       return route.abort("blockedbyclient");
     }
@@ -285,22 +296,17 @@ async function holdIntent(page: Page, agency: Agency, f: Fixture, problems: Set<
   });
   await composer(page).fill(body);
   const [access, request] = await Promise.all([
-    page.waitForResponse(r => isApi(r, "/rest/v1/rpc/manual_sms_contact_access") &&
-      r.request().postDataJSON()?.p_id === f.lead),
+    page.waitForResponse(r => {
+      if (!isApi(r, "/rest/v1/rpc/manual_sms_contact_access")) return false;
+      const args = r.request().postDataJSON();
+      return args.p_id === f.lead && args.p_type === "lead" && args.p_org === f.org;
+    }),
     page.waitForRequest(r => r.url() === destination && r.method() === "POST" &&
-      r.postDataJSON()?.manual_v2?.body === body),
+      r.postDataJSON()?.body === body),
     page.locator('button[title="Send SMS"]').click(),
   ]);
   assert.equal(await access.json(), true);
-  const data = request.postDataJSON();
-  assert.equal(data.organization_id, f.org);
-  assert.equal(data.actor_id, f.users.owner.id);
-  assert.equal(data.contact_type, "lead");
-  assert.equal(data.contact_id, f.lead);
-  assert.equal(data.lead_id, f.lead);
-  assert.equal(data.view_as, false);
-  assert.match(data.request_id, /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
-  assert(!("body" in data));
+  assert(currentIntent(request.postDataJSON(), f, agency));
   await page.getByText(body, { exact: true }).first().waitFor();
   return async () => {
     const settled = page.waitForEvent("requestfailed", r => r === request);
@@ -339,6 +345,7 @@ async function ownerAlert(page: Page, fixture: Fixture, read: boolean) {
   const rows = await verified.json();
   assert(Array.isArray(rows) && rows.length === 1);
   const row = rows[0];
+  assert(!("body" in row) && !("action_url" in row) && !("event_key" in row));
   assert(row.metadata?.contact_id === fixture.lead && row.metadata?.contact_type === "lead" &&
     row.user_id === fixture.users.owner.id && row.organization_id === fixture.org && row.read === read);
   const item = smsAlert(page);
@@ -704,7 +711,7 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     await denied(leader, agency);
     if (settle) {
       await settle();
-      console.log(agency + " typed intent held across transfer, no network handoff");
+      console.log(agency + " original SMS request format verified and held across transfer, no network handoff");
     }
     console.log(agency + " alert read, transfer, open draft, owner, leader and alert removal passed");
     stage = agency + " reconnect";
@@ -877,6 +884,19 @@ async function main() {
       sample[agency] = { org: syntheticId(), lead: syntheticId(), control: syntheticId(), contacts: Array.from({length:5},syntheticId), users };
     }
     validate(sample);
+    for (const agency of agencies) {
+      const f = sample[agency];
+      const draft = { organization_id: f.org, actor_id: f.users.owner.id, view_as: false,
+        contact_type: "lead", contact_id: f.lead, lead_id: f.lead,
+        to: agency === "cedar" ? "+12025550111" : "+12065550111",
+        request_id: syntheticId(), body: marker(agency, "pending") };
+      assert(currentIntent(draft, f, agency));
+      for (const change of [{view_as:true}, {actor_id:f.users.receiver.id}, {contact_id:f.control},
+        {organization_id:"other"}, {manual_v2:{body:draft.body}}, {to:""}, {body:""},
+        {request_id:draft.request_id.replace("-4000-","-8000-")}]) {
+        assert(!currentIntent({...draft, ...change}, f, agency));
+      }
+    }
     assert.deepEqual(actors.map(role => expectedSearch(sample.cedar,role,false).length),[7,4,3,3]);
     assert.deepEqual(actors.map(role => expectedSearch(sample.cedar,role,true).length),[7,3,2,4]);
     assert.deepEqual(expectedSearch(sample.cedar,"leader",true,true),[["client",sample.cedar.contacts[2],"Personal"]]);

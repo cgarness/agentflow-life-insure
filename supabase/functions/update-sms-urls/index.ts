@@ -1,13 +1,6 @@
 import { withCommunicationsAgreement } from "../_shared/communicationsAgreement.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { loadSubaccountCreds, type SubaccountCreds } from "../_shared/twilioSubaccountCreds.ts";
-import { loadOutboundTwilioCreds } from "../_shared/twilioOutboundCreds.ts";
-import { canonicalNumberConfig } from "../_shared/twilioNumberConfig.ts";
-import {
-  loadActiveNumbers,
-  reconcileSmsCallbacks,
-  type SmsClient,
-} from "../repair-twilio-number-ownership/reconcile.ts";
+import { loadSubaccountCreds } from "../_shared/twilioSubaccountCreds.ts";
 
 const FN = "[update-sms-urls]";
 
@@ -22,25 +15,6 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}
-
-function smsClient({ accountSid, authToken }: SubaccountCreds): SmsClient {
-  async function request(sid: string, form?: URLSearchParams) {
-    const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/IncomingPhoneNumbers/${encodeURIComponent(sid)}.json`;
-    const response = await fetch(url, {
-      method: form ? "POST" : "GET",
-      headers: { Authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-      body: form,
-    });
-    if (!response.ok || form) {
-      await response.body?.cancel();
-      return { ok: response.ok, status: response.status, payload: null };
-    }
-    return { ok: true, status: response.status, payload: await response.json() };
-  }
-  return { accountSid, lookup: (sid) => request(sid), configure: request };
 }
 
 Deno.serve(withCommunicationsAgreement(async (req) => {
@@ -78,9 +52,14 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
+    // Check JWT claim for super_admin
+    const isSuperAdminClaim =
+      user.app_metadata?.is_super_admin === true ||
+      user.user_metadata?.is_super_admin === true;
+
     const supabase = createClient(supabaseUrl, serviceKey);
 
-    // Only the current server-side profile can establish this role.
+    // Defense-in-depth: also check profiles.is_super_admin
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("is_super_admin, organization_id")
@@ -92,49 +71,153 @@ Deno.serve(withCommunicationsAgreement(async (req) => {
       return jsonResponse({ error: "Profile not found" }, 400);
     }
 
-    if (profile.is_super_admin !== true) {
+    if (!isSuperAdminClaim && !profile.is_super_admin) {
       console.warn(`${FN} Non-super-admin attempt by ${user.id}`);
       return jsonResponse({ error: "Forbidden — Super Admin only" }, 403);
     }
 
-    const config = canonicalNumberConfig(supabaseUrl, true);
-    const rows = await loadActiveNumbers(async (offset, limit) =>
-      await supabase.from("phone_numbers")
-        .select("id, phone_number, twilio_sid, organization_id, status", { count: "exact" })
-        .in("status", ["active", "Active"])
-        .order("id").range(offset, offset + limit - 1)
-    );
+    // ── Resolve the correct SmsUrl ──
+    const origin = supabaseUrl.replace(/\/+$/, "");
+    const newSmsUrl = `${origin}/functions/v1/twilio-sms-webhook`;
 
-    const report = await reconcileSmsCallbacks({
-      rows, config,
-      clientFor: async (orgId) => {
-        const credentials = await loadSubaccountCreds(supabase, orgId);
-        const clients: SmsClient[] = [];
-        if (credentials.ok) {
-          // Protected purchases are master-owned. Only an active, verified
-          // agency can use this lookup. A provider 404 permits the org lookup.
-          if (config.protected) {
-            const master = loadOutboundTwilioCreds();
-            if (!master.ok) return [];
-            if (master.creds.accountSid !== credentials.creds.accountSid) clients.push(smsClient(master.creds));
-          }
-          clients.push(smsClient(credentials.creds));
-        } else if (credentials.code === "TELEPHONY_MISCONFIGURED") {
-          // Old installations can have explicit settings and no subaccount.
-          // Never fall back around a suspension, lookup failure or missing token.
-          const { data, error } = await supabase.from("phone_settings")
-            .select("account_sid, auth_token").eq("organization_id", orgId).maybeSingle();
-          if (!error && data?.account_sid?.trim() && data?.auth_token?.trim()) {
-            clients.push(smsClient({ accountSid: data.account_sid.trim(), authToken: data.auth_token.trim() }));
-          }
+    // ── Load all purchased numbers grouped by org ──
+    const { data: numbers, error: numError } = await supabase
+      .from("phone_numbers")
+      .select("id, phone_number, twilio_sid, organization_id, status")
+      .in("status", ["active", "Active"])
+      .not("twilio_sid", "is", null);
+
+    if (numError) {
+      console.error(`${FN} phone_numbers query:`, numError.message);
+      return jsonResponse({ error: "Failed to load phone numbers" }, 500);
+    }
+
+    if (!numbers || numbers.length === 0) {
+      return jsonResponse({ success: true, updated: 0, message: "No active numbers found" }, 200);
+    }
+
+    console.log(`${FN} Found ${numbers.length} active numbers to update`);
+
+    // Group numbers by org for credential resolution
+    const byOrg = new Map<string, typeof numbers>();
+    for (const n of numbers) {
+      if (!n.organization_id || !n.twilio_sid) continue;
+      const orgId = n.organization_id as string;
+      if (!byOrg.has(orgId)) byOrg.set(orgId, []);
+      byOrg.get(orgId)!.push(n);
+    }
+
+    const results: Array<{
+      phone: string;
+      twilio_sid: string;
+      status: "updated" | "skipped" | "error";
+      detail?: string;
+    }> = [];
+
+    for (const [orgId, orgNumbers] of byOrg) {
+      // Try subaccount creds first; fall back to phone_settings if not provisioned
+      let accountSid: string | null = null;
+      let authToken: string | null = null;
+
+      const credsResult = await loadSubaccountCreds(supabase, orgId);
+      if (credsResult.ok) {
+        accountSid = credsResult.creds.accountSid;
+        authToken = credsResult.creds.authToken;
+      } else {
+        // Fallback to phone_settings (pre-Phase-3 orgs)
+        const { data: ps } = await supabase
+          .from("phone_settings")
+          .select("account_sid, auth_token")
+          .eq("organization_id", orgId)
+          .maybeSingle();
+        if (ps?.account_sid && ps?.auth_token) {
+          accountSid = ps.account_sid.trim();
+          authToken = ps.auth_token.trim();
         }
-        return clients;
+      }
+
+      if (!accountSid || !authToken) {
+        for (const n of orgNumbers) {
+          results.push({
+            phone: n.phone_number,
+            twilio_sid: n.twilio_sid,
+            status: "skipped",
+            detail: `No Twilio credentials for org ${orgId}`,
+          });
+        }
+        continue;
+      }
+
+      const basic = btoa(`${accountSid}:${authToken}`);
+
+      for (const n of orgNumbers) {
+        try {
+          const form = new URLSearchParams();
+          form.set("SmsUrl", newSmsUrl);
+          form.set("SmsMethod", "POST");
+
+          const url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/IncomingPhoneNumbers/${encodeURIComponent(n.twilio_sid)}.json`;
+
+          const res = await fetch(url, {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${basic}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: form.toString(),
+          });
+
+          if (res.ok) {
+            results.push({
+              phone: n.phone_number,
+              twilio_sid: n.twilio_sid,
+              status: "updated",
+            });
+            console.log(`${FN} Updated SmsUrl for ${n.phone_number} (${n.twilio_sid})`);
+          } else {
+            const errText = await res.text().catch(() => "");
+            results.push({
+              phone: n.phone_number,
+              twilio_sid: n.twilio_sid,
+              status: "error",
+              detail: `Twilio ${res.status}: ${errText.slice(0, 200)}`,
+            });
+            console.error(`${FN} Twilio error for ${n.phone_number}:`, res.status, errText.slice(0, 200));
+          }
+        } catch (err) {
+          results.push({
+            phone: n.phone_number,
+            twilio_sid: n.twilio_sid,
+            status: "error",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    const updated = results.filter((r) => r.status === "updated").length;
+    const errors = results.filter((r) => r.status === "error").length;
+    const skipped = results.filter((r) => r.status === "skipped").length;
+
+    console.log(`${FN} Done — updated=${updated} errors=${errors} skipped=${skipped}`);
+
+    return jsonResponse(
+      {
+        success: true,
+        sms_url: newSmsUrl,
+        updated,
+        errors,
+        skipped,
+        total: results.length,
+        results,
       },
-    });
-    console.log(`${FN} total=${report.total} updated=${report.updated} errors=${report.errors} skipped=${report.skipped}`);
-    return jsonResponse(report, report.success ? 200 : 409);
-  } catch {
-    console.error(`${FN} Could not verify SMS routing`);
-    return jsonResponse({ success: false, error: "Could not verify SMS routing" }, 503);
+      200,
+    );
+  } catch (err) {
+    console.error(`${FN} Fatal:`, err);
+    return jsonResponse(
+      { error: err instanceof Error ? err.message : "Internal server error" },
+      500,
+    );
   }
 }));

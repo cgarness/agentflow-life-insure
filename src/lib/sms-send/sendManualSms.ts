@@ -35,10 +35,10 @@ export type ManualSmsRequestBody = {
   expected_sender_id?: string;
   contact_id: string;
   contact_type: string;
-  lead_id?: string;
+  lead_id: string;
 } & (
-  | { manual_v2: { body: string; first_use?: never }; override_sender_id?: string }
-  | { manual_v2: { body?: never; first_use: { sender_id: string; generation: number; body: string } }; override_sender_id?: never }
+  | { body: string; first_use?: never; override_sender_id?: string }
+  | { body?: never; first_use: { sender_id: string; generation: number; body: string }; override_sender_id?: never }
 );
 
 export interface SmsDraftOrigin {
@@ -88,8 +88,6 @@ function defaultSchedule(run: () => void, ms: number) {
 }
 
 export function manualSmsRequestBody(s: SmsSnapshot): ManualSmsRequestBody {
-  // Do not upgrade a pending legacy attempt. Its provider outcome may be unknown.
-  if (s.requestId[14] !== "8") throw new Error("Review the original text before sending.");
   const common = {
     request_id: s.requestId,
     actor_id: s.actorId,
@@ -100,14 +98,12 @@ export function manualSmsRequestBody(s: SmsSnapshot): ManualSmsRequestBody {
     ...(s.expectedSenderId ? { expected_sender_id: s.expectedSenderId } : {}),
     contact_id: s.contactId,
     contact_type: s.contactType,
-    ...(s.contactType === "lead" ? { lead_id: s.contactId } : {}),
+    lead_id: s.contactId,
   };
-  // A prior endpoint must see neither top-level form of the message.
   if (s.firstUse) {
-    const first_use = { sender_id: s.firstUse.senderId, generation: s.firstUse.generation, body: s.body };
-    return { ...common, manual_v2: { first_use } };
+    return { ...common, first_use: { sender_id: s.firstUse.senderId, generation: s.firstUse.generation, body: s.body } };
   }
-  return { ...common, manual_v2: { body: s.body }, ...(s.overrideSenderId ? { override_sender_id: s.overrideSenderId } : {}) };
+  return { ...common, body: s.body, ...(s.overrideSenderId ? { override_sender_id: s.overrideSenderId } : {}) };
 }
 
 export function createManualSmsSender(deps: ManualSmsSenderDeps) {

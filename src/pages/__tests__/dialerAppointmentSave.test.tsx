@@ -916,7 +916,8 @@ describe("Power Dialer From and saved numbers", () => {
     expect(h.rpc).toContainEqual({ name: "preview_contact_numbers", args: { p_contact: LEAD, p_type: "lead", p_campaign: CAMP } });
     const sms = await sendTestText();
     expect(sms).toMatchObject({ contact_id: LEAD, from: LINES[0].number, expected_sender_id: LINES[0].id });
-    expect(sms.manual_v2).toEqual({ body: "Synthetic test message" });
+    expect(sms.body).toBe("Synthetic test message");
+    expect(sms).not.toHaveProperty("manual_v2");
     expect(sms.first_use).toBeUndefined();
     expect(sms.override_sender_id).toBeUndefined();
     await expectCallFrom(LINES[1].number);
@@ -929,7 +930,7 @@ describe("Power Dialer From and saved numbers", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Not assigned")).toBeVisible();
     const sms = await sendTestText();
-    expect(sms).toMatchObject({ contact_id: LEAD, manual_v2: { first_use: { sender_id: LINES[1].id, generation: 3, body: "Synthetic test message" } } });
+    expect(sms).toMatchObject({ contact_id: LEAD, first_use: { sender_id: LINES[1].id, generation: 3, body: "Synthetic test message" } });
     expect(sms.override_sender_id).toBeUndefined();
     expect(h.rpc.some(req => req.name === "change_contact_number")).toBe(false);
   });

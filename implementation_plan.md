@@ -1,462 +1,35 @@
-# AgentFlow 09 completion plan
+# AgentFlow 09 · Access and permissions on the existing SMS system
 
-December 30, 2026 Pacific · Chris Garness · Codex is the implementation owner · Approved by Chris, pre-production only
+December 30, 2026 Pacific · Owner Codex for Chris Garness · Chris approved local work, isolated checks and updating draft #566 with related test fixes. Live release requires a separate decision.
 
-**The release decision stays with Chris.** Finish the remaining work in the existing [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566). Continue from `5e89a234fd8aa2de0438238293466290bbdc2b78` on `fix/09-ordinary-sms-visibility`, based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Item 01 stays passive. Recheck before each publication. If the draft moves, preserve other work and redo the affected comparisons.
+Chris narrowed item 09 to access and permissions. Keep the current Twilio routes, Supabase sender, receiver, consent, STOP handling, manual request format, number provisioning and voice behavior. Shelve the separate receiver, new writer, delivery protocol, queues and backup hosting. Keep their previous work available in the history of draft #566 at `0fa50e505135cd8d412a305e465b90199377836a`. Base the smaller release on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The Google Sheets item remains passive. No other implementation is active.
 
-## Why the existing green checks are insufficient
+## Execution and verification
 
-The 17 passing workflows did not execute the standalone receiver, real Storage or real Realtime. The prior rehearsal compared fingerprints without recovering a missing message body. A short-lived local permission file had to change when a line was added. The 23 current numbers still direct inbound SMS to one handler. The file rule for call recordings checks agency membership and the communications agreement. A visible call and an authorized recording download need independent checks. No examination of customer file contents is needed.
+1. Compare the approved access subset against the current UI, main SQL history and service contracts. Preserve the approved read restrictions, including the typed contact check and number preview visibility. Use the current SMS request shape and original intent identifiers. No service code or configuration changes.
+2. Apply only the listed eleven access migrations to isolated PostgreSQL. Prove access after a transfer, denial on revocation, alert and file visibility, group privacy, recording rights, stale roles and signed-in View As. Preserve call credit. Test both directions with two synthetic agencies. Do not use real messages, phone numbers or invitations.
+3. Verify original message and STOP paths, stable request IDs, correct owners, account changes, reports, exports and existing browser behavior. Run the compiler, application diagnostic comparison, build, focused suites and isolated database checks. Verify the exact candidate tree. Append only to existing draft #566 and require the checks on the new SHA. Do not inherit results from the broader draft.
+4. Compare live versions and migration history read-only. Prepare a reviewed release sequence and a rollback that keeps data and read protections. Do not run a history repair, change Twilio, run hosted tests, create services, merge, deploy or alter production. Existing outage exposure is unchanged.
 
-## Work to complete together
+## Planned paths
 
-1. Retain the eight ordinary synthetic accounts in two agencies. Add one isolated synthetic owner only in the separate owner exercise. Keep Chris as sole real Super Admin. Test transfers in both directions, demotions, sign-out, reconnect, historical and ambiguous links, typed contact and request identifiers, open screens and pending actions. Confirm the receiving agent gets conversation history, the former owner loses it and the call credit stays put. Verify populated report totals and CSV fields for each role, both departures, agency resources and expiry, recording reads, View As and exit, and event delivery with and without row notifications. Exercise real isolated services. Preserve existing tests and controls. A broken request never counts as evidence of the proper access decision.
-2. Only for recording files, require the exact agency and a linked call that the current viewer can read under the approved hierarchy. Preserve the communications agreement and narrower recording constraints. No new audience, storage writes, call changes, credit changes or broader Super Admin rights. Check supported historical path formats and stale identities before signoff. Draft and test only under #APPROVE_RLS_CHANGE. Keep tests for legitimate playback, including Admin and authorized leadership. Do not apply the recording rule to any hosted service.
-3. Retain encrypted authenticated events independently of the first journal, with a separate key and recovery process. Test a missing primary journal, stale backup, lost response, missing key, blocked archive and interrupted writes. Recover the actual reply and STOP, not just counts. Require fresh receipts and evidence, process STOP first, prevent duplicate dispatch and keep ambiguous outcomes on hold. Check all 23 simulated lines plus new numbers, first agency activation, reconnect, removal, reuse, missed confirmation and reactivation. Supervise enrollment without repeated operator files. Never infer authorization from time or health alone. Preserve explicit pause, missing-evidence holds and voice behavior.
-4. Measure pause, drain, restore and rollback with a working disposable database, including old and new request versions. Prove the independent encrypted copy still works when the original storage is unavailable. No resends, restored stale permissions, duplicate purchase or opt-out reset. Verify the independent host separately from local tests. Use the existing isolated AgentFlow-09-Rehearsal only for the exact approved retention migration, the rollback-only synthetic retention suite and a private test of archival recovery using synthetic encrypted records. Require no live data, no sending, no enabled writer, no additional hosted project, no change to production, no new paid service and no cleanup of the existing project. Run advisors and verify the isolated results.
-5. Run `npx tsc --noEmit`, targeted checks, SQL and process drills, existing isolated CI plus the new job on the exact draft. Review all failures and repeat affected checks after corrections. Keep a 44-case evidence table and record any genuine gaps. Recheck the deployment, migration and provider baselines before requesting a live decision. Do not mark a simulation as proof of live routing.
-
-## Approved draft file list
-
-Update only needed files in this list. Existing paths include the plan, work log, checks and documentation. New files stay in the same item.
-
-- `implementation_plan.md`
-- `WORK_LOG.md`
-- `AGENT_RULES.md`
-- `docs/operations/agentflow-09-acceptance.md`
-- `docs/operations/sms-writer-recovery.md`
-- `.github/workflows/automation-sms-eligibility.yml`
-- `e2e/automations-local/run.sh`
-- `e2e/automations-local/gateway.mjs`
-- `e2e/automations-local/agentflow-09-fixture.mjs`
-- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
-- `e2e/automations-local/agentflow-09-services.sh`
-- `e2e/automations-local/agentflow-09-services.mjs`
-- `e2e/automations-local/agentflow-09-rollback.mjs`
-- `supabase/migrations/20261230210000_recording_read_scope.sql`
-- `supabase/tests/recording_read_scope.sql`
-- `services/sms-intake/archive.ts`
-- `services/sms-intake/journal.ts`
-- `services/sms-intake/receiver.ts`
-- `services/sms-intake/main.ts`
-- `services/sms-intake/worker.ts`
-- `services/sms-intake/sources.ts`
-- `services/sms-intake/reconcile.ts`
-- `services/sms-intake/routeInventory.ts`
-- `scripts/tests/automations/sms-intake-recovery.ts`
-- `scripts/tests/automations/sms-intake-service.ts`
-- `scripts/tests/automations/sms-intake-archive.ts`
-
-## Approval limits
-
-Publish only to draft #566, run its isolated workflows and correct related test or implementation failures within this list. Use synthetic identities only. Keep service credentials out of the frontend and all evidence. No off-site delivery of customer data. The only proposed hosted database change is to `AgentFlow-09-Rehearsal` (`mcdbjhlggyflmyesgkmv`), using the existing `20261230010000_inbound_sms_retention.sql` and `supabase/tests/inbound_sms_retention.sql` plus transaction-scoped synthetic recovery checks. Verify its schema prerequisites and isolation first. Do not replay earlier migrations or repair production migration history. Do not merge, activate routing, deploy to production, change live settings or place a call or text. Production SMS ingress, independent production hosting and a live switch require a separate release decision. Leave cleanup separate.
-
----
-
-# AgentFlow 09 · Independent SMS intake rehearsal
-
-**December 29, 2026 Pacific · Approved by Chris · Owner Codex.** Continue from `46a031c2` on the existing draft. The current four intake modules provide the queue, number inventory logic, request handler and a single-message recovery operation. There is no standalone process that starts these components, supplies trusted current evidence or supervises recovery. Starting those components locally is the next step toward an independently hosted receiver.
-
-**Restore regression within this rehearsal.** The first pass at `e2a12362` kept committed messages from being replayed. An additional synthetic STOP reached intake after a cold copy while the primary was offline. After restoring the old copy and renewing the test grant, the missing STOP left 12 of 12 simulated admission checks incorrectly open. No message was sent. Complete the approved stale-proof and recovery checks on the same eight paths. Require independent callback evidence for each agency alongside primary receipts, match every local fingerprint and STOP flag, and hold recovery and admission when a restored journal is missing even one event. Verify the failure before the correction, repeat with later replies and STOP, preserve unrelated agency access and repeat the isolated checks. No real provider API is assumed.
-
-| File | Scope |
-| --- | --- |
-| `implementation_plan.md` | Record approval, starting revision, owner, exact paths, operating limits and acceptance tests before code changes. |
-| `services/sms-intake/main.ts` | New. Assemble the receiver, journal, private configuration, startup checks, health reporting and graceful shutdown. Exercise on loopback only. |
-| `services/sms-intake/sources.ts` | New. Read complete agency assignments and independently observed provider routes. Verify revisions, ownership, account, service, credentials and fresh receipt and STOP evidence. Use test endpoints only in the rehearsal. Verify any simulated correction by reading it back. |
-| `services/sms-intake/worker.ts` | New. Supervise refresh and operator-approved recovery. Pause on missing proof, process verified STOP requests first, expose aggregate status and hold uncertain outcomes without automatic replay. |
-| `scripts/tests/automations/sms-intake-service.ts` | New. Start separate disposable processes with synthetic agencies, numbers, files and private test keys. Exercise outages, restart, backup, restore, duplicates and stale data without external calls. |
-| `e2e/automations-local/run.sh` | Refresh the reviewed service directory checksum and include the new test input. Preserve all remaining checks. Keep the full SQLite exercise in the compatible local Deno runtime. |
-| `docs/operations/sms-writer-recovery.md` | Document startup, monitoring, pause, reconciliation, backup, restore, rollback and remaining hosting requirements. |
-| `WORK_LOG.md` | Record the change, tests actually run and open release gates. |
-
-**Acceptance criteria.** Use fresh, private, disposable storage. Run the service as a separate process and keep the first reply and STOP safe through a primary outage. Verify all simulated active lines, a new agency, a suspension, reactivation and number reuse. Keep the suspended agency separate. Require both a verified assignment and an independently observed route. No purchase retries, sending on stale proof, implicit consent resets or voice changes. Check the root compiler, focused tests, runner inputs and the precise diff. Chris authorized publication after local verification. Update only draft #566 after local checks pass, then rerun the isolated checks.
-
-**Boundary.** This step does not connect a real provider, provision hosting, copy customer data, create a paid resource or change live routing. A hosting decision needs an identified environment, operating cost, persistent private storage, monitored availability, backup retention, key custody and an independent recovery demonstration. Do not enable live traffic or merge without separate approval. Temporary project cleanup remains separate.
-
-[Draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) · Branch `fix/09-ordinary-sms-visibility` over main `afb67d58`. Item 01 remains passive. Use Deno 2.9.6 for the process exercise. Require a fresh operator decision after restart, keep uncertain outcomes held and restrict all traffic to local fixtures. Keep the earlier runner checks intact.
-
-# AgentFlow 09 · Browser test correction for SMS number protection
-
-**December 29, 2026 Pacific · Owner Codex · Approved by Chris.** Continue [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility` from `d594c1da` over main `afb67d58`. Item 09 is active. Item 01 remains in passive verification. Production stays on hold.
-
-The [full interface job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52665877214/job/162985222196) recorded six failures in the number tests. The earlier local checkout lacked the repository Vitest configuration. Restoring that configuration reproduces those six failures. The simulated browser lacks `AbortSignal.timeout`, so preparation fails before its simulated request.
-
-## Approved changes
-
-1. `implementation_plan.md` records this four-file scope before test edits.
-2. `src/lib/__tests__/numberReconciliation.test.ts` supplies the native Node abort signal constructor inside the protected SMS fixture only if timeout support is absent. Reuse the existing teardown to restore globals. Keep every assertion and the simulated transport.
-3. `e2e/automations-local/run.sh` refreshes only the reviewed `src` tree ID. Verify every other input remains identical.
-4. `WORK_LOG.md` records the reproduction, verification, publication boundary and pending gates.
-
-Run the same 17 tests before and after using the checked-in jsdom configuration and request guard. Check the root compiler, compare application diagnostics, lint the test, check runner syntax and verify the exact four-file diff. Publish one commit to the existing draft and recheck all workflows including eight signed-in users, the two recovery histories and the full interface comparison. Keep later results in the release record. No application, database, access, telephony, deployment, provider, purchase, cleanup or merge changes are authorized.
-
-# AgentFlow 09 · Automatic protection for incoming texts
-
-**December 29, 2026 Pacific · Codex · Release requirement approved by Chris.** Chris approved this 29-path plan for local implementation and isolated tests only. [Tracker](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) · [Draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) · [Starting revision](https://github.com/cgarness/agentflow-life-insure/commit/6420a850a1292a42574971c579d611c956e890e1)
-
-## What users should experience
-
-Once protection is enabled, every SMS-capable number must receive it automatically. Nobody should need to turn it on for individual lines. This covers the 23 previously reviewed lines, additional inventory discovered before launch, purchases, the first number at a new agency, reconnected lines, repairs and changes to service membership. A number that cannot be verified must not be shown as protected or allowed to send. Do not interrupt calling or grant new texting rights.
-
-The existing draft passed all 17 workflows. Those results predate automatic enrollment. The current test receiver loads a fixed list at startup. The current sending check identifies the agency and recipient but lacks the actual sending line. Read-only inspection confirmed that purchase, targeted repair, fleet repair and the separate URL updater still use the original direct SMS route. A service membership change can also alter where a reply goes.
-
-## How to implement this locally
-
-1. **Build the inventory.** Compare a complete, paginated agency inventory against the provider inventory and effective messaging-service routing. Use the provider number ID, owning account, exact number, service, agency and ownership period. Keep master provider ownership separate from AgentFlow agency ownership. Persist an ordered revision and refuse incomplete, conflicting or older snapshots. Use independent, protected test storage with references to credentials. Never place keys in public responses or logs.
-2. **Protect the first reply.** Before a simulated purchase or reconfiguration, prepare a durable route for the intended operation, verified agency and account. If unavailable, stop before any provider request. Verify the exact signed URL and identity. Retain an early authenticated reply or STOP privately until the purchase receipt and route are proven. Capture is distinct from acknowledging a committed message. Never expose uncertain events, move history between agencies, automatically opt anyone back in or repeat a purchase on a lost result.
-3. **Verify the actual destination.** Use one server-controlled address for protected SMS. Confirm the number, owning account, agency, SMS method, effective messaging-service behavior and callback through an independent read. A successful update response alone is insufficient. Preserve the existing voice address, status retry settings, caller ID, call records, attribution, browser dialer and permission checks. Never use a voice repair to perform routine SMS-only maintenance.
-4. **Keep coverage current.** Reconcile at startup, after each change and periodically. Refresh the receiver without restarting it. Detect reactivation, released and reassigned numbers, outside additions and changed service membership. A line added outside AgentFlow must be discovered and verified before use. Events that never reached a receiver cannot be recovered by this software. Do not claim uninterrupted coverage for unmanaged external changes. Retire the old binding safely while preserving its holds and audit trail.
-5. **Verify before sending.** Match the selected sender and current account and service to the approved inventory before authorization and at final handoff. Incomplete coverage or stale evidence pauses the affected agency’s sends. Continue retaining authenticated incoming traffic for verified lines. Unknown ownership stays quarantined. Keep STOP priority, existing quiet hours, DNC, A2P, consent and mandatory contact and request IDs. A valid route never creates permission to send.
-6. **Keep rollout separate.** Preserve the existing behavior on a completely unconfigured installation. Fail closed on partial protection settings. No deployment, migration, hosted storage, phone purchase, live rerouting, provider request, real communication, permission change, cost, cleanup or GitHub write is included. Use local inert substitutes at all external boundaries. The independent hosting, key custody, monitoring, controlled cutover and timed recovery plan still need separate verification and approval.
-
-## Local result on December 29
-
-All 29 paths were used. The two-agency outage drill recovered ten deliveries, including the first reply and STOP during a simulated purchase. The separate inventory drill discovered new lines without a restart and held stale or conflicting evidence. The runbook and acceptance guide below list the dependencies, limits and checks. Live inventory readers, a conditional provider writer and independent hosting remain separate work. The root compiler and 179 focused tests passed. The broader application compiler produced the same 136 diagnostics before and after. No approval to publish or launch is implied.
-
-## Approved local file list
-
-The allowlist below covers 29 paths, including three new files. Modify only the paths needed. Recheck the branch before starting. Read AGENT_RULES.md, VISION.md, WORK_LOG.md, the latest implementation plan and TwilioContext.tsx. Work stays under item 09 on `fix/09-ordinary-sms-visibility` at `6420a850` over main `afb67d58`. Item 01 stays in passive verification.
-
-| File | Local scope |
-| --- | --- |
-| `implementation_plan.md` | Record the approved scope, starting version, owner, review gates and results before code edits. |
-| `services/sms-intake/routeInventory.ts` | New. Keep a durable per-agency inventory of verified routes and pending changes. Reconcile on startup, on change and on a schedule against independent test records. Detect additions, reuse, retirement and partial lists. |
-| `services/sms-intake/receiver.ts` | Refresh routes without a restart. Authenticate capture, route changes and sender checks separately. Require the exact route and current evidence before permitting a send. |
-| `services/sms-intake/journal.ts` | Keep protected pending deliveries and opt-out holds separate by agency and ownership period, including across a restart. Preserve outstanding receipts. |
-| `services/sms-intake/reconcile.ts` | Keep uncertain ownership and missing receipts on hold. Release verified events once, in order, with opt-outs first. |
-| `supabase/functions/_shared/sms/numberProtection.ts` | New. Centralize the private server-side route reservation, confirmation and verification calls. Only trusted server configuration may supply destinations. |
-| `supabase/functions/_shared/twilioNumberConfig.ts` | Resolve the approved SMS destination centrally. Preserve existing voice and status addresses and methods. |
-| `supabase/functions/_shared/phoneNumbers/purchase.ts` | Prepare capture before the sole authorized purchase attempt. Bind the receipt and verify routing, including status recovery after a lost result. Never repurchase on uncertainty. |
-| `supabase/functions/repair-twilio-number-ownership/index.ts` | Apply protection to both targeted repair and fleet callback reconciliation. Keep existing permissions and repair limits. |
-| `supabase/functions/repair-twilio-number-ownership/reconcile.ts` | Check each actual line and agency, including lines reported as already current. Verify settings after updates. |
-| `supabase/functions/repair-twilio-number-ownership/repair.ts` | Require confirmed ownership and routing after the existing targeted operation. Hold unresolved transitions. |
-| `supabase/functions/update-sms-urls/index.ts` | Remove the independent hardcoded SMS destination. Verify each result, account and service. Report skipped or failed entries accurately. |
-| `supabase/functions/_shared/a2p/numberAttachment.ts` | Cover manual and automatic messaging-service joins, including pre-existing membership and the change of effective callback. |
-| `supabase/functions/_shared/sms/webhook.ts` | Verify already-authorized signing identities for new agency callbacks. Keep unconfirmed service or account transitions held, without relaxing the direct callback or consent rules. |
-| `supabase/functions/_shared/sms/inboundRetention.ts` | Check the exact signed route and agency during relay and recovery. Never infer a new owner from a phone number alone. |
-| `supabase/functions/_shared/sms/intakeGate.ts` | Require the resolved sending line and matching provider identity, recipient and agency in each fresh decision. Keep partial configuration closed. |
-| `supabase/functions/_shared/sms/manualHandoff.ts` | Use the actual selected sender for both checks, including first-use and direct sends. |
-| `supabase/functions/_shared/sms/dispatch.ts` | Check the resolved sending number for managed and automated submissions before authorization and again at handoff. |
-| `supabase/functions/workflow-executor/index.ts` | Apply the rule to the remaining legacy SMS route without altering other workflow steps. |
-| `supabase/functions/_shared/phoneNumbers/purchase_test.ts` | Exercise preflight, early delivery, single-purchase guarantees, interrupted results and recovered receipts with an inert provider. |
-| `supabase/functions/_shared/a2p/workflow_test.ts` | Check service routing and agency isolation before and after attachment. |
-| `src/lib/__tests__/numberReconciliation.test.ts` | Exercise fleet repair, partial success and preservation of voice settings. |
-| `scripts/tests/automations/sms-number-protection.ts` | New. Rehearse all setup and update paths, new agencies, mixed ownership, missed notifications, refresh, restart and outages with isolated synthetic records. |
-| `scripts/tests/automations/sms-intake-recovery.ts` | Extend the existing admission, STOP, duplicate delivery and recovery drills to check the actual sending route. |
-| `e2e/automations-local/run.sh` | Check reviewed input hashes and run the compatible offline tests without new credentials or network access. |
-| `docs/operations/sms-writer-recovery.md` | Record coverage, recovery, deployment prerequisites, pause conditions and the independent inventory checks. |
-| `docs/operations/agentflow-09-acceptance.md` | Document what the new tests prove and what still requires independent verification. |
-| `AGENT_RULES.md` | Record the automatic coverage requirement and preserve current voice and SMS safeguards. |
-| `WORK_LOG.md` | Add a newest-first entry with files, results, limitations and the remaining launch gates. |
-
-## Acceptance tests
-
-| Scenario | Required result |
-| --- | --- |
-| Baseline and automatic enrollment | Start with 23 synthetic lines. Add a local and an SMS-capable toll-free line, including the first line in a new agency. The original receiver process picks up the new routes automatically. Verify exact before and after sets, including no extra lines. A voice-only control stays outside SMS. |
-| First delivery during setup | Simulate a reply and STOP before receipt confirmation, during a service join, while the primary receiver is down and during database downtime. Restart the independent process. Keep opt-outs active and recover one authorized history, activity and alert per eligible message. No duplicate effect after replay. |
-| Uncertainty | Race workers, lose a purchase response, interrupt a route update, return a stale read or an incomplete provider page, and repeat discovery. At most one simulated purchase per claim. Hold any uncertain outcome. Prove no false success, blind retries or silent downgrade to the old address. |
-| Ownership and service changes | Exercise both repair paths, bulk updates, external additions, reactivation, disconnection, reuse across agencies and a service override. Verify old access cannot follow a reused number. Confirm voice, status and existing ownership protections stay intact. |
-| Outbound and isolation | Cover all nine sending variants, selected-line changes between checks, an unknown sender in a known agency, missing inventory, STOP during handoff and a healthy unrelated agency. Count inert submissions independently. No real network deliveries or browser secrets. |
-| Regression and handoff | Run root `npx tsc --noEmit`, focused Deno and Vitest tests, original purchase, repair and service setup checks, the isolated recovery drill, syntax checks and pin verification. Report unrun tests. Confirm zero live actions and keep the 44-case review open. |
-
-## Release decision
-
-The local result cannot authorize activation. Before launch, refresh the actual inventory across every agency. Require zero unexplained differences, prove the independent receiver survives a primary outage, verify real file and event delivery and owner-only View As, and rehearse timed recovery. Recheck every routing change under separate approval. Keep sending held through an uncertain restore. Do not bypass review, reset consent, resend or alter the existing migration history to obtain a pass.
-
-# December 29, 2026 Pacific · Item 09 · Local intake and access fixes
-
-December 29, 2026 Pacific · Draft #566 · Baseline e9fc3d9a over afb67d58 · Owner Codex · **Chris approved the 23 paths below for local implementation and isolated tests only.** This plan does not authorize publication, hosting, changing permissions, production access changes, cutover, spending or cleanup. Item 01 remains passive.
-
-## Outcome
-
-Keep incoming texts through a planned interruption and stop sending whenever the latest STOP requests cannot be confirmed. Clear the file list on an open group page when membership is lost. Keep current recording access and call credit unchanged while the storage service is tested. Continue the existing eight-user acceptance work in the same two synthetic agencies. No additional Super Admin.
-
-## Approved local paths
-
-| File | Local work |
-| --- | --- |
-| `implementation_plan.md` | Record the approval, limits, owner, baseline and stop conditions before edits. |
-| `services/sms-intake/receiver.ts` | A separate test receiver validates signed, bounded requests against configured routes and preserves the exact signed context. Use a trusted agency, account and line map, independent of the primary database. |
-| `services/sms-intake/journal.ts` | Store encrypted events, opt-out holds and acknowledgments durably. Keep keys separate. Protect the agency boundary and detect repeats and conflicting deliveries. |
-| `services/sms-intake/reconcile.ts` | Process pending opt-outs first. Reconcile committed and uncertain entries after interruption or restore with one receipt writer. Check queue age, abandoned claims, counts and review holds. |
-| `supabase/functions/_shared/sms/inboundRetention.ts` | Validate the exact approved callback origin and request during capture and replay. Keep the original direct route and signature verification intact. |
-| `supabase/functions/twilio-sms-webhook/index.ts` | Accept the independently retained delivery only with trusted origin and complete provider verification. Preserve the direct workflow and receipt requirement. |
-| `supabase/functions/sms-inbound-recovery/index.ts` | Preserve internal authorization and single-claim handling. Return reliable outcomes to the reconciler. |
-| `supabase/functions/_shared/sms/intakeGate.ts` | Check that opt-outs are current and sending is allowed. Default to a hold during the rehearsal whenever evidence is missing or stale. |
-| `supabase/functions/_shared/sms/manualHandoff.ts` | Check admission immediately before manual handoff, including first use. Keep mandatory contact and request IDs. |
-| `supabase/functions/_shared/sms/dispatch.ts` | Apply the same hold to managed and automated submissions. |
-| `supabase/functions/twilio-sms/index.ts` | Cover direct and shadow routes without creating an alternate sender. |
-| `supabase/functions/workflow-executor/index.ts` | Cover legacy workflow SMS only. Leave other workflow behavior unchanged. |
-| `scripts/tests/automations/sms-intake-recovery.ts` | Test restart, lost responses, parallel duplicates, stale evidence, key recovery, restore, holds and all send paths against an inert sink. |
-| `src/components/settings/AgencyGroupSettings.tsx` | Refresh active membership while open, on return and after denial. Clear stale group information and prevent late responses from restoring it. |
-| `src/components/settings/agency-group/AgencyGroupResourceList.tsx` | Recheck permission before opening a file. Clear stale UI on an authoritative denial and keep temporary errors distinct. |
-| `src/components/settings/__tests__/AgencyGroupSettings.test.tsx` | Verify both directions of removal, loss of focus, reconnect, delayed responses and retained home access. |
-| `e2e/automations-local/agentflow-09-fixture.mjs` | Extend existing two-agency fixtures with predetermined allowed and denied counts. Use temporary synthetic files only. |
-| `e2e/automations-local/agentflow-09-acceptance.spec.ts` | Expand signed-in checks for search, communication surfaces, role changes, reports, exports, group removal, media and events. Keep the real owner-only scenario separate. |
-| `e2e/automations-local/run.sh` | Add isolated stages only where the required services and enforced network isolation are available. Verify every new source pin. Retain both historical paths and original tests. |
-| `docs/operations/agentflow-09-acceptance.md` | Record coverage and remaining real-service checks for all 44 rows. |
-| `docs/operations/sms-writer-recovery.md` | Document operation, pause, independent evidence, restore, operator escalation and conditions to reopen. |
-| `AGENT_RULES.md` | Record the verified dependency of the internal queue on receiver and database availability. Do not describe an unshipped capability as live. |
-| `WORK_LOG.md` | Add a newest-first entry with checks, implementation limits and the next decision. |
-
-## Safeguards and release boundary
-
-1. Re-read the project rules, vision, latest plan and work log. Pin the same draft and baseline. Stop on competing edits or unexplained drift. No edits to the approved 14 migrations, role policies, provider settings or deployed endpoints. The independent receiver uses its own private durable store with synthetic keys and routing data in the rehearsal. No browser secrets or customer traffic.
-2. Test only on isolated processes with external delivery disabled. Preserve the exact signed URL and fields. Isolate each agency before storing or acknowledging anything. Stop on ambiguous routing. Keep a separate record of a verified STOP before any ordinary work. A network failure, uncertain consent, missing key or incomplete inventory must keep outbound activity paused. Recheck every previously accepted manual intent before allowing progress. No automatic resend.
-3. Stop the primary receiver and database separately, restart intake itself, then restore an older application snapshot. Require documented reconciliation, one receipt per delivery and no expansion of notifications. Test a lost acknowledgment and a second live test process racing the first. Compare independent sink counts for all paths. Verify both application versions, the queue, file access and opt-outs before reopening in the lab.
-4. Run the root TypeScript check, targeted UI tests, offline server type checks and the isolated SQL and browser tests that the local environment supports. Preserve the known app-level baseline. A simulated browser result cannot close a real sign-in, live event, file retrieval or expiry case. Keep the matrix open wherever independent results are absent.
-5. No automatic deployment or routing. A separate hosting, key custody, retention and provider routing plan must establish genuine independence, continuity and operational ownership before rollout. Verify existing and newly configured phone lines, including the provisioning and URL-update functions, under that future plan. Preserve current call roles and credit. Seek an exact separate decision for any storage policy or playback audience change. GitHub publication beyond e9fc3d9a also requires explicit authorization.
-
-Approval record · Use the verified December 1 ledger for the review and retain its missing-file caveat. Preserve current recording permissions and call attribution. No live approval.
-
-Local result · Implemented the listed changes. The independent process rehearsal, rollback tests and offline UI checks passed. The December 1 database ledger for `20261201183756` has 316 bytes and SHA-256 `c90772e7e2aad04277b77df2e3cc1448fd3c31e2244471d2573a8ec4c94a0c45`. Its standalone original is missing. This record supplies review evidence only. The migration tree is unchanged. See WORK_LOG.md and the two operations guides for test limits and the outstanding release checks. The new signed-in run requires separate draft publication approval.
-
-# December 29, 2026 Pacific · V1 09 · Approved test-only integration
-
-Chris approved the six paths and publication to existing draft #566 after the prior GitHub checks pass. Owner Codex. Item 01 remains passive. No new project, paid resource, live change or provider traffic.
-
-## Approved scope for item 09
-
-Use the existing isolated GitHub test environment for real browser sign-in. Its [test script](https://github.com/cgarness/agentflow-life-insure/blob/2c6e13a357eb0988bf2ac30fb3d590531ad57afe/e2e/automations-local/run.sh) starts local Supabase Auth, PostgREST and PostgreSQL on an internal Docker network. The existing [SMS workflow](https://github.com/cgarness/agentflow-life-insure/blob/2c6e13a357eb0988bf2ac30fb3d590531ad57afe/.github/workflows/automation-sms-eligibility.yml) installs Chromium. This gives us a test environment without a second hosted Supabase project. The current workflow ends without running the new two-agency exercise or the new queue tests.
-
-### Approved test-only changes
-
-Keep the same draft. Preserve the existing two database histories and all current assertions. A new isolated stage would add the new queue migration and SQL checks on disposable loopback databases only. Use a fresh fixture for the Deno recovery scenario and another for the signed-in exercise. Verify applied file hashes, blocked external traffic, disabled provider jobs and no live environment inputs. Use the actual built client, regular sign-in and eight temporary users across two agencies. Create no Super Admin. Never send texts, place calls, use customer records, inject sessions or expose fixture credentials.
-
-| Repository file | Intended change |
-| --- | --- |
-| `implementation_plan.md` | Record the baseline, isolation, evidence and stop conditions. |
-| `e2e/automations-local/run.sh` | Run the retention and browser checks on isolated fixtures through the existing SMS workflow. Keep all older checks. |
-| `e2e/automations-local/agentflow-09-fixture.mjs` | Create the two test agencies, eight accounts and synthetic histories. Supply temporary login details in memory only. |
-| `e2e/automations-local/agentflow-09-acceptance.spec.ts` | Bind the test to verified client files, preserve isolation and exercise normal sign-in, transfer, revocation, reconnect and account switching. |
-| `docs/operations/agentflow-09-acceptance.md` | Record which scenarios were exercised and what remains open. |
-| `WORK_LOG.md` | Record results and limits without marking the release complete. |
-
-This change does not add a workflow or modify production code. Before running it, verify the runner can enforce the required network isolation and stay within existing usage limits. Stop if it needs a paid service, extra privileges or another repository path.
-
-
-# December 29, 2026 Pacific · V1 09 · Retain incoming SMS during a writer pause
-
-**Local candidate only.** Chris approved the 12 paths below and #APPROVE_RLS_CHANGE only for the two new private tables. Codex continues item 09 from draft #566 at `2b1d3b79f29dcc8785ce4252c485c60acd61d27d` over main `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Item 01 stays passive. Freeze the earlier 13 SQL inputs. Use isolated, synthetic local tests. No publication, hosted changes, provider calls, spending, cleanup or live operation under this approval.
-
-1. Add `supabase/migrations/20261230010000_inbound_sms_retention.sql` with private, agency-scoped capture and gate tables, default-closed claims, expiring leases, replay protection and service-only operations. Keep the same receipt writer and existing policies. Retain undelivered copies under encryption. Give ambiguous deliveries to review.
-2. Update `supabase/functions/twilio-sms-webhook/index.ts`. Share verification, capture and authenticated recovery in `supabase/functions/_shared/sms/inboundRetention.ts`. Add `supabase/functions/sms-inbound-recovery/index.ts` and register its JWT requirement in `supabase/config.toml`. Preserve the external signature check and independent STOP path. Confirm a matching commit before success.
-3. Test privileges, pause and resume, rollback, duplicates, withheld acknowledgements, failure recovery and opt-outs using `supabase/tests/inbound_sms_retention.sql` and `scripts/tests/automations/inbound-sms-retention.ts`. Check transfer, replay and original alert state. Record recovery limits in `docs/operations/sms-writer-recovery.md`.
-4. Add `e2e/automations-local/agentflow-09-acceptance.spec.ts` and `docs/operations/agentflow-09-acceptance.md` for real local sign-in by eight synthetic actors in two agencies. Use only the supported password flow and a verified local client. Prevent network delivery. Track the entire 44-case matrix separately.
-5. Maintain `implementation_plan.md` and `WORK_LOG.md`. Verify the exact diff, root TypeScript command, browser runner types, affected Deno files and synthetic SQL histories. Keep separate evidence for prior hosted work, current local work and remaining decisions.
-
-**Context snapshot.** The local queue and recovery tests passed with PostgreSQL 17.6 and a separate PostgREST 12.2.12 run. Signed-in browser preparation passed offline checks only. The queue is independent of the history transaction but shares its database. Before requesting release, establish protection through any receiver or database interruption, review the installation order and both settings on every instance, exercise the full client, resolve the December 1 provenance limitation, review the exact packages and agree on unresolved-copy retention. Require a separate release decision for the bounded live window and its five-route pause. Preserve the 161 historical entries and exclude the 33 older filename differences. Do not repeat the earlier history reconciliation.
-
-# December 28, 2026 Pacific · V1 09 · Preserve earlier simulated SMS receipts
-
-Codex is continuing the only active build on draft #566, fix/09-ordinary-sms-visibility at 1d969220 over main afb67d58. Item 01 stays in passive verification. The 128-migration path retains earlier simulated sends while the other path starts the same test without those records. The final inbox assertion assumed both histories were empty.
-
-1. In supabase/tests/conversation_inbox_revision.sql, take a transaction-local snapshot before any fixtures and compare every dispatch field after the access checks, ordered by the composite primary key. Require identical contents across all agencies, including empty history. Keep the synthetic-only guard, role checks, rollback and all other assertions intact.
-2. Reproduce the failure locally, exercise empty and prepopulated histories, and inject an extra receipt, an edit, a deletion and a replacement. Recheck the 13 migration inputs, SQL suites, recovery, root TypeScript check and patch. Record the evidence in WORK_LOG.md.
-3. Limit the change to this plan, that test and the work log. Keep the app, migration files, workflow configuration, hosted projects and release controls unchanged. Publish only to this draft with Chris’s authorization and verify its new GitHub runs.
-
-# December 28, 2026 Pacific · V1 09 · Inbox updates without row publication
-
-Chris approved finishing this build separately from rehearsal cleanup. Codex owns 09 on fix/09-ordinary-sms-visibility, draft #566 at 37b72bae over afb67d58. Keep 01 passive, the existing release holds and the temporary project untouched. The 14 passing workflows and hosted SQL rehearsal belong to the preceding revision. Do not replay reconciliation. Separate authorization is required to publish and to release.
-
-1. Add supabase/migrations/20261229031500_conversation_inbox_revision.sql. Keep the twelve rehearsed migrations byte-identical. Return separate, opaque access and activity markers on the existing visible-tab cadence, checking the same session, effective viewer, organization and role. Only linked SMS and email may change activity. Track old and new links, preserve the typed contact and legacy lead precedence, scope updates to the current owner, reporting chain and administrators, and withhold mailbox-only signals from unrelated agents. No policy, publication, sender, dispatch or provider change. No message contents in the signal.
-2. Update src/integrations/supabase/types.ts, src/hooks/useConversationAccess.ts, src/pages/Conversations.tsx and src/components/conversations/{ConversationsSidebar,ConversationThread}.tsx. Reread via existing authorized queries. Preserve composer identity on activity, expire on failed proof, and resume only after verification. Avoid repeating a full inbox read on unchanged checks. Retain filtered event handlers and their stale-result protections.
-3. Exercise supabase/tests/conversation_inbox_revision.sql with two synthetic agencies and existing regression suites. Include in e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml. Test hook, sidebar and thread in src/hooks/__tests__/useConversationAccess.test.tsx and src/components/conversations/__tests__/{sidebarStaleReload,conversationThreadIsolation}.test.tsx. Update scripts/tests/sms-responsiveness/stubs/supabase.ts and verify on loopback without provider traffic. Check TypeScript, lint, diff and performance. Record the new invariant in AGENT_RULES.md and evidence in WORK_LOG.md.
-4. Update only this draft if explicitly authorized after verification. No live migration, hosted write, merge, deployment, payment, real message or call. Keep release blocked for hosted proof on the exact candidate, managed recovery, writer cutover, packages and release controls.
-
-# December 28, 2026 Pacific · V1 09 · Candidate verification
-
-Chris approved continuing with the two local access fixes. Codex continues the only active work item on fix/09-ordinary-sms-visibility from draft #566 at 651392ff, main afb67d58. The saved 21-path candidate reproduces tree db5cda0d. The 14 automatic passes belong to the older remote commit. Preserve the release and private recovery holds. Sheets 01 stays passive.
-
-The separate SMS browser fixture could not open the synthetic inbox because the mock returned its generic empty array for the new access check. Complete the local tests in scripts/tests/sms-responsiveness/stubs/supabase.ts, implementation_plan.md and WORK_LOG.md. Return one stable marker for the exact fixture actor, effective viewer, organization and role only. Keep all real application checks, delivery guards and browser assertions intact. Rebuild the loopback fixture, run the existing number-preview and send-feedback scripts, lint every changed TypeScript file, run npx tsc --noEmit, validate the revised patch and record the evidence. No extra product or database edits, live communications, migration repair, merge or deployment.
-
-# December 28, 2026 Pacific · V1 09 · Conversation transfers and global search
-
-Chris approved both local corrections after the isolated two-agency checks. Codex continues the single active build on fix/09-ordinary-sms-visibility from draft #566 at 651392ff, main afb67d58. The 14 checks on that prior head are green. The four serving aliases, 161 hosted migrations and 86 functions still match the recorded baseline. Sheets 01 stays passive. The separate release and migration-history holds remain in force.
-
-## Files and checks
-
-1. In supabase/migrations/20261228185000_conversation_access_revision.sql and supabase/tests/conversation_access_revision.sql, add and test a small access-change signal tied to the authenticated viewer, agency, assignment and hierarchy. Preserve existing contact and message policies, history, sender and writer rules. In src/hooks/useConversationAccess.ts, src/hooks/__tests__/useConversationAccess.test.tsx, src/pages/Conversations.tsx and src/pages/__tests__/{conversationsViewAs,conversationsSendContract}.test.tsx, invalidate stale selections, previews and in-flight reads and automatically recheck scope without relying on Realtime. No full inbox polling. Keep authorized lead history with the contact.
-2. In supabase/migrations/20261228190000_scoped_global_search.sql and supabase/tests/scoped_global_search.sql, scope results to active callers and readable records, including related results. In src/components/search/GlobalSearch.tsx and src/components/search/__tests__/GlobalSearch.test.tsx, reject stale results, including for a query that stays open across a transfer.
-3. Bind the new RPC in src/integrations/supabase/types.ts. Isolate the clock in src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx along with the two page mocks. Add the suites to the existing isolated runner e2e/automations-local/run.sh and include their file paths in .github/workflows/automation-sms-eligibility.yml. No workflow execution or deployment changes.
-4. The same first finding also affected standings after agency group removal. Recheck open group standings and TV mode using the existing membership read in src/hooks/{useAgencyGroup,useLeaderboardData}.ts, plus src/hooks/__tests__/{useAgencyGroup,useLeaderboardData}.test.tsx. Keep the ordinary agency board and dashboard behavior intact. An unrelated lead transfer must preserve a draft only for the same verified recipient.
-5. Run focused tests, npx tsc --noEmit, compare app diagnostics, build and exercise real sign-ins using temporary local services with synthetic data only. Check transfer, demotion, authorized management, search and account changes without manual reload. Record evidence in WORK_LOG.md and the private handoff. No policy edits, hosted mutation, GitHub publication, S1, merge, deployment, provider traffic or new paid services.
-
-# December 27, 2026 Pacific · V1 09 · Defer the SMS provider lookup index
-
-Chris approved one new commit on draft #566, fresh automated checks and a read-only investigation of three historical source matches. Codex continues the only active implementation on fix/09-ordinary-sms-visibility from 344cb864 on main afb67d58. Item 01 remains in passive verification.
-
-## Files and checks
-
-1. Reverse only the optional patch. Remove supabase/migrations/20261227091000_sms_provider_lookup.sql, supabase/migrations/rollback/20261227091000_sms_provider_lookup.rollback.sql and supabase/tests/sms_provider_lookup.sql from this unreleased draft. Restore .github/workflows/automation-sms-eligibility.yml and e2e/automations-local/run.sh to 30bb7791. Preserve every recovery check and all ten core migrations. No hosted SQL or index drop.
-2. Update docs/operations/sms-writer-recovery.md to reflect that deferral, this implementation_plan.md and WORK_LOG.md. Check that the result differs from 30bb7791 only in these three documents. Verify the workflow, migration inventory and guarded writer. Run npx tsc --noEmit and follow the full checks on the new head, including both isolated histories without the index.
-3. Record actual results on the draft and in Notion. Retain the historical source fingerprints without copying account-specific SQL. No history repair, S1 execution, provider traffic, remote application, merge, deployment or paid rollout.
-
-# December 27, 2026 Pacific · V1 item 09 · Local SMS recovery
-
-Chris approved local recovery across upgrades and rollbacks, followed by lookup performance and acceptance. Codex owns the only active build on fix/09-ordinary-sms-visibility at dd997a6e, main afb67d58. PR #566 stays in draft. Item 01 remains passive. The earlier 56 observations on each synthetic history showed duplicate messages, workflow calls and direct or shadow submissions across versions. They do not establish an incident with live users.
-
-## Decision and file plan
-
-1. Keep contact and request IDs mandatory. Create a fresh version 8 request UUID only for a new manual intent. Retain that exact ID on every retry. Isolate text and first-use information in a manual_v2 envelope the earlier writer cannot send. Never wrap an earlier request on retry. The new endpoint must hold legacy or mixed attempts for review. Preserve previews, authorization, saved receipts and uncertainty. Scope to src/lib/sms-intent.ts, src/lib/sms-send/sendManualSms.ts, supabase/functions/twilio-sms/index.ts, src/lib/sms-send/__tests__/{pendingSmsStore,sendManualSms,stickyIntent}.test.ts, src/pages/__tests__/{conversationsSendContract,dialerAppointmentSave}.test.tsx, src/components/contacts/__tests__/{fullScreenContactViewFromNumber,fullScreenContactViewConversation}.test.tsx, src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx, src/components/dialer/__tests__/dialerSmsComposer.test.tsx, src/components/messaging/smsConsent.test.tsx, scripts/tests/sms-responsiveness/stubs/supabase.ts, scripts/tests/automations/{manual-sms-handoff-native,sms-preview-scope}.ts and supabase/functions/_shared/sms/affinity.test.ts as needed.
-2. Keep one inbound writer. Use a versioned service-only observer after the separate STOP step. Retire direct legacy observation for callers, guard stale raw inserts and retain receipt authority. No adoption of public history without independent confirmation. Resolve a held receipt only with a separate privileged review and exact evidence. No new recipients, activity, workflow or message on reconciliation. Use supabase/migrations/20261227090000_sms_writer_recovery.sql, supabase/functions/twilio-sms-webhook/index.ts, supabase/tests/{inbound_sms_receipt,manual_sms_sender_preview,sms_writer_recovery}.sql and scripts/tests/automations/{inbound-sms-receipt-native,sms-preview-scope}.ts. Keep RLS and old migration files intact.
-3. Pause ingress and drain all older requests before a switch. Include direct and shadow calls which do not appear in the managed table. Hold unknown outcomes. Preserve the restricted writers through rollback. Use scripts/tests/automations/{sms-cutover,sms-cutover.test}.ts, e2e/automations-local/run.sh, .github/workflows/automation-sms-eligibility.yml, docs/operations/sms-writer-recovery.md and a local comparison against the pinned old handlers. Record the decisions in AGENT_RULES.md, implementation_plan.md and WORK_LOG.md.
-4. Measure a separate nonunique tenant and provider ID index on both histories. Require an isolated build, write and contention checks, reversal and preserved duplicate review. Use only supabase/migrations/20261227091000_sms_provider_lookup.sql, supabase/migrations/rollback/20261227091000_sms_provider_lookup.rollback.sql and supabase/tests/sms_provider_lookup.sql for this index. Use standalone autocommit sessions, bounded waits and explicit catalog checks. Keep this proposal separable from the writer repair.
-
-## Verification and release boundary
-
-Use isolated synthetic PostgreSQL, PostgREST, simulated providers and both pinned histories. Exercise old and new combinations, in-flight requests, response loss, concurrent retries, STOP, transfers, dismissal, review, current access and denial. Compare frontend and server regressions, run npx tsc --noEmit and compare app diagnostics. Recheck the draft, hosting, production metadata and Notion. No remote database change, provider traffic, publication, S1, merge, hosted rehearsal, deployment or paid rollout. An actual cutover requires independent evidence of ingress control and drain on every instance. A local simulation cannot provide that evidence.
-
-# December 26, 2026 Pacific · V1 item 09 · Phone dialog keyboard test
-
-Chris approved this three-file test follow-up, publication to draft #566 and automated checks. Codex continues the single active build on fix/09-ordinary-sms-visibility at 8a24d299 on main afb67d58. Item 01 remains in passive verification.
-
-## Approved files
-
-- scripts/tests/phone-number-purchases/browser/check.mjs. After the Purchase number dialog becomes visible, wait for its Local button to be actionable using a Playwright trial. The trial performs no click. Keep one Escape press, the original detachment assertion, all layouts, recovery checks and timeouts.
-- implementation_plan.md and WORK_LOG.md. Record the scope, test evidence, publication and release holds.
-
-## Verification and handoff
-
-Verify against the saved failure and the isolated delayed setup. Run the unmodified test command on the candidate with synthetic fixtures, focused unit tests and both TypeScript checks. Confirm only the three listed files changed and publish one commit to the existing draft after checking the base and branch. Follow the GitHub checks and update the draft and Notion. No application, migration or provider changes. No live purchase, hosted test, release, merge, deployment or S1. Keep 09 Blocked for mixed-version SMS recovery, lookup performance and remaining acceptance.
-
-# December 26, 2026 Pacific · V1 item 09 · Reporting and TV test correction
-
-Chris approved this seven-file test and documentation change, publication to draft #566 and automated checks. Codex owns fix/09-ordinary-sms-visibility at 79351922 on main afb67d58. This continues the only active build. Item 01 remains in passive verification.
-
-## Approved files and changes
-
-- .github/workflows/policy-sale-recording.yml and .github/workflows/reports-backend.yml. Pin only the two jobs installing Playwright 1.56.1 to Ubuntu 24.04. Keep triggers, versions, assertions and other jobs intact.
-- supabase/tests/policy_sale_premium_correction.sql. Distinguish the current summary from the November 15 fixture snapshot. Include W16 in current agency and seller expectations from its November 20 recording time onward. Preserve the exact premium correction and historical totals.
-- supabase/tests/policy_sale_call_links.sql. Read only the three post-insert journey classifications at a shared time after link capture. Keep the earlier missing-link, historical, organization, immutability and rollback checks.
-- implementation_plan.md, AGENT_RULES.md and WORK_LOG.md. Record this scope, timing and browser constraints, verification and release hold.
-
-## Verification and handoff
-
-Verify workflow structure and the seven-file diff. Run the generated reporting fixture against isolated PostgreSQL, check time boundaries and verify TV evidence. Run root TypeScript and compare the application diagnostics with the parent. Publish one commit only if the draft and base still match. Verify the proposed merge, follow every workflow and update the draft and Notion. No application changes, migration, hosted tests, provider traffic, merge, deployment or S1. Keep 09 Blocked pending SMS recovery, lookup performance and remaining acceptance.
-
-# December 26, 2026 Pacific · Item 09 · Group privacy · Local only
-
-Chris approved the scoped local repair and #APPROVE_RLS_CHANGE. Codex owns the single active build on fix/09-ordinary-sms-visibility. The starting point is draft #566 at 414cb152, tree 313fa096 on afb67d58. The 25 passing GitHub jobs cover only that starting point. Item 01 remains passive under the previous exception.
-
-## Scope
-
-Keep the approved server-calculated group standings. Group membership alone cannot authorize individual calls, recording paths, sale events, coaching notes, contacts or policy details. Retain same-agency and hierarchy rules and authorized home-agency Recent Wins, including sale corrections. Preserve group membership checks for existing callers. Isolate UI state and updates. No changes to writes, call flow, grants, telephony, mandatory contact or request IDs, group membership, Super Admin, migrations already published or unrelated access.
-
-## Files under review
-
-- implementation_plan.md, AGENT_RULES.md and WORK_LOG.md for the decision, invariant and handoff.
-- supabase/migrations/20261226204500_agency_group_privacy.sql and supabase/tests/agency_group_privacy.sql for the forward change and two-agency regression. Use the existing isolated runner and workflow path filters in e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml if needed for automated coverage.
-- src/hooks/useLeaderboardData.ts, src/lib/performanceQueries.ts and src/components/leaderboard/LeaderboardBoard.tsx, TVBoard.tsx, TVMode.tsx, TVTicker.tsx, RecentWinsPanel.tsx, AgentScorecardModal.tsx and src/pages/Leaderboard.tsx for scope, labels and rendering. Limit edits to the required components and their focused tests under src/hooks/__tests__, src/components/leaderboard/__tests__, src/pages/__tests__ or src/lib/__tests__.
-
-The group dashboard and page use the same request gate, which currently treats a permission denial as a temporary availability issue. Include src/lib/leaderboardRequestGate.ts, src/hooks/useLeaderboardWidgetStandings.ts, src/lib/__tests__/leaderboardRequestGate.test.ts, src/components/dashboard/__tests__/leaderboardWidget.test.tsx and the TVAgencyTotalsStrip.tsx group label. A denied group request must invalidate that snapshot immediately. Preserve established retry behavior for temporary errors.
-
-## Acceptance
-
-Repeat the existing extended 128 and 136 synthetic histories and six browser replays. Compare all 1,444 results including the 96 failed checks on each history. Verify authorized aggregate standings, same-agency controls, membership removal, reports, exports, recording paths and file restrictions, role changes, stale updates and View As. Test scorecards, migration rollback, repeat refusal and grants. Verify the existing SMS and performance behavior, TypeScript, frontend tests, scoped lint, build and private patch round trip. No live traffic, GitHub publication, hosted changes, S1, merge or rollout. Keep SMS recovery and lookup review open.
-
-# December 26, 2026 Pacific · V1 09 · Shared agreement input check · Local only
-
-Chris approved extending the local repair to the shared agreement check. Codex continues the single active build at local tree ff734ed2, based on draft #566 at 67dc49d8 on main afb67d58. The previously tested session migration remains unchanged. Item 01 remains in passive verification.
-
-## File plan
-
-- `supabase/migrations/20261224205000_communications_agreement_subject.sql` replaces only public.has_my_communications_agreement(), using PL/pgSQL to validate inputs before evaluating the agreement query. Validate the authenticated subject before looking up the profile. Missing, malformed or conflicting identity must produce false so the existing pre-request check can refuse cleanly. Preserve the function interface, privilege boundary, owner and existing grant list. Keep the agreement, refresh and active-profile rules intact.
-- `supabase/tests/communications_agreement.sql` extends the isolated agreement fixture for invalid identity and recovery. Retain acceptance, refresh, transfer, inactive user, Storage and published campaign assertions.
-- `e2e/automations-local/run.sh` and `.github/workflows/automation-sms-eligibility.yml` install and run this check in the same two disposable histories.
-- `implementation_plan.md`, `AGENT_RULES.md` and `WORK_LOG.md` record the decision and actual results.
-- `scripts/tests/communications-agreement/README.md` adds the new forward migration to the standalone test setup so the documented suite exercises the same guard.
-
-## Verification and boundaries
-
-Compare all prior synthetic role and session observations. Require explicit 403 refusals for the previous malformed subject responses with no change to valid reads or legitimate agreement access. Check missing, malformed, mismatched, valid legacy and valid current identities. Check agreement retry, agency refresh and database policies for Storage and the Realtime publication. Verify only the approved function changes in the new migration, test transaction rollback, the combined local application, sender and receipt regressions, TypeScript, frontend and handoff patch integrity. No shared hook replacement, change to agreement terms or acceptance, change to contact or request ID requirements, new grants, hosted changes, GitHub writes, S1, dispatch or paid rollout.
-
-# December 26, 2026 Pacific · V1 09 · Session read repair · local only
-
-Codex for Chris Garness on fix/09-ordinary-sms-visibility, draft #566 at 67dc49d8 (tree 12850693) on afb67d58. Chris approved the local repair, regression tests and #APPROVE_RLS_CHANGE for this increment. Item 09 remains the only active build. Item 01 stays in passive verification. Product freeze, mandatory contact and request IDs, and the pre-S1 hold continue.
-
-## Decision and boundaries
-
-The two isolated histories reproduced recursive profile reads without an agency claim and additional activity after a stored Admin downgrade. Validate identity before planning reads that depend on profiles. Reuse the existing typed parent check under caller RLS. Keep the legacy lead fallback only for absent current IDs and a compatible type. Check the current stored role before mixed history or its operational events, including converted records. A stale elevated role requires a fresh session for mixed history, including the viewer's own history. Preserve the current ordinary SMS rights of legitimate owners. Treat invalid identity as a controlled denial. Do not change global tenant resolution, profile policies, role issuance, automation viewer semantics, agreement requirements, note entitlements for valid sessions or any write path. A shared agreement input check requires its own decision.
-
-## Files in this review
-
-- `implementation_plan.md`, `AGENT_RULES.md` and `WORK_LOG.md` record the scope, session invariants and measured handoff.
-- `supabase/migrations/20261224204000_sms_session_read_guards.sql` guards the read policies and contact history entry points. Preserve invoker privileges, original grants and independent policies.
-- `supabase/tests/ordinary_sms_contact_scope.sql` extends the existing synthetic fixture with incomplete identities, downgraded profiles, event and page checks, and fresh recovery.
-- `e2e/automations-local/run.sh` installs the migration atomically and exercises the updated regression suite in both history paths. `.github/workflows/automation-sms-eligibility.yml` watches the new migration.
-
-Use the complete two-agency databases for the actual history RPCs. The standalone October history fixture lacks the real identity and agreement contracts. Leave its baseline and workflow intact. Confirm raw roles and loopback PostgREST, both app wrappers, current permissions and unrelated control records. Repeat the sender, receipt, transfer and replay suites, frontend checks, TypeScript and clean patch verification. Keep remaining cross-agency acceptance, recovery and lookup cost work visible. No GitHub writes, external provider calls, production changes, S1, merge, deployment or paid rollout.
-
-# December 26, 2026 Pacific · V1 09 · Phase 2D fixture correction
-
-Codex for Chris Garness · Only active build on fix/09-ordinary-sms-visibility at 7380d0f7 on main afb67d58. Item 09 remains blocked and Sheets 01 remains passive. The first Phase 2D commit and its proposed merge match the reviewed tree baddd8e2. Chris approved the test-only correction, draft publication and isolated CI.
-
-## Scope and evidence
-
-The [isolated job](https://github.com/cgarness/agentflow-life-insure/actions/runs/52037872036/job/160899462389) rejected a duplicate synthetic messaging service ID before exercising the new inbound handler. The browser setup in the first history already registered the same ID. The earlier standalone local test omitted that agency. Restoring its seed reproduced the failure. Changing only the competing service ID in a disposable control allowed the original native test to finish.
-
-## Files and verification
-
-- `implementation_plan.md` records this scope and verification plan.
-- `scripts/tests/automations/inbound-sms-receipt-native.ts` derives the synthetic provider IDs from the existing inbound fixture UUIDs. Keep the browser seed, uniqueness constraint, negative cases, handler and assertions intact.
-- `WORK_LOG.md` records verification and remaining gates.
-
-Exercise both disposable histories with the earlier browser sender present, and the second history with its original input. Verify the native trigger, suppression, rollback, replay and teardown. Run Deno checks, focused lint, root TypeScript and diff checks. Publish only these three paths to the existing draft with a checked parent. Verify CI, hosting and tracker. No changes to application code, migrations, permissions, workflows, production settings or data. No S1, merge, deployment or live communication.
-
-# December 26, 2026 Pacific · V1 09 · Phase 2D · Local review
-
-Codex continues the one active build for Chris on fix/09-ordinary-sms-visibility, draft #566 at 85b09a5b on afb67d58. All 25 GitHub jobs passed on Phase 2C. Supabase Preview skipped separately. Chris approved continuing Phase 2D for repeated inbound SMS. Work locally only. Keep 09 blocked and Sheets 01 passive. No hosted changes or live communications, publication, merge, S1 or rollout.
-
-## Plan and change boundary
-
-- Preserve line lookup, account and signature checks, durable STOP and independent number observation in order. Keep failed STOP and observation retryable. Use the same signed fields in a service-only transaction. Protect a new private receipt with RLS, without changing any existing policy or browser privilege. Keep account and normalized endpoint consistency, with no extra body copy. Never accept an existing user-writable provider ID as proof.
-- Resolve the scoped typed contact in the database. Recheck the phone, current owner and active profile. Commit exactly one history entry, a generic activity for a verified contact and existing generic alerts together. Retain valid unlinked history. Only a confirmed null owner permits active agency Admin fallback. A replay must leave contact linkage, audience, read and dismissal unchanged.
-- A verified write or replay earns empty TwiML 200. A failed or indeterminate write, including alert failure, returns empty 503 with a redacted diagnostic. This is a local candidate requiring release review. Provider retry is not guaranteed. Keep STOP independent of history rollback. Keep outbound status, automation runtime and calls unchanged.
-- Exercise both disposable histories with real observation, synthetic signed callbacks, interruption on either side of commit, concurrent sessions, legacy collisions, ownership changes and trigger counts. Keep provider handoffs isolated. Verify root and application TypeScript, tests, build, lint baseline and reversible diff. Record verification, limitations and the next gate.
-
-## Phase 2D file list
+The following list sets the maximum file scope for the access changes, test adjustments and documentation. Leave an unnecessary path at main. All listed SQL changes remain isolated until explicit authorization.
 
 - `.github/workflows/automation-sms-eligibility.yml`
-- `AGENT_RULES.md`
-- `WORK_LOG.md`
-- `e2e/automations-local/run.sh`
-- `implementation_plan.md`
-- `scripts/tests/automations/inbound-sms-receipt-native.ts`
-- `scripts/tests/automations/sms-preview-scope.ts`
-- `scripts/tests/communications-agreement/README.md`
-- `supabase/functions/twilio-sms-webhook/index.ts`
-- `supabase/migrations/20261224203000_inbound_sms_receipt.sql`
-- `supabase/tests/inbound_sms_receipt.sql`
-
-# December 26, 2026 Pacific · V1 09 · Phase 2C · Local review
-
-Continue the single active build on draft #566 at c9d77895 on afb67d58. All 16 prior jobs passed. Chris approved continuing Phase 2C for receipts and mobile Send. Follow the December 24 Phase 2 plan for the three manual SMS composers. Work locally only with simulated providers and disposable records. This step grants no approval to publish, change hosted settings or data, apply migrations, alter RLS policies or deploy. Active 09 remains blocked. Sheets 01 remains passive.
-
-## Local change boundary
-
-- Protect the shared number preview, edits, options and reply hints with the existing restricted visibility predicate. No policy or access expansion. Preserve authorized calling, edit authority and version checks. Use supabase/migrations/20261224202000_manual_sms_number_preview.sql, supabase/tests/manual_sms_sender_preview.sql, e2e/automations-local/run.sh and .github/workflows/automation-sms-eligibility.yml. Do not change older migrations.
-- Require current session and typed contact permission through src/integrations/supabase/types.ts, src/lib/{number-affinity,contact-from-number}.ts, src/hooks/{useContactFromNumber,useContactNumberAffinity,usePendingSms}.ts, src/components/contacts/{ContactNumberControl,ContactFromNumberControl,ChangeNumberModal}.tsx and src/components/messaging/{PendingSmsAuthorityBridge,PendingSmsStatus}.tsx as needed. Fail closed on unknown, stale or denied SMS authority while keeping permitted voice selection.
-- Use the five existing src/lib/sms-send modules. Hold frozen intent in memory only. Recheck authority before and after sending and before revealing or restoring content. Never offer a second send on uncertain or accepted outcomes. Reconcile exact saved ID, actor, organization, direction and typed contact on non-overlapping reads at acceptance, +2 and +10 seconds. Ignore stale completions and activity IDs.
-- Align src/pages/{Conversations,DialerPage}.tsx, src/components/conversations/{ConversationsSidebar,ConversationThread}.tsx, src/components/contacts/FullScreenContactView.tsx, src/components/messaging/MessageComposePanel.tsx and src/components/dialer/DialerSmsComposer.tsx. Preserve the existing pilot pan layout and desktop. Give phone users access to the thread and secondary panes. No change to TwilioContext, real calls, telemetry, automation timing, email sending or campaign logic.
-- Cover the five sms-send tests, hook tests, pendingSmsStatus, conversationDispositionColors (authorized history fixture), conversationsSendContract, conversationThreadPendingSms, fullScreenContactViewConversation, fullScreenContactViewFromNumber, dialerNumberManagement, dialerAppointmentSave, dialerRingTimeout and focused DialerSmsComposer tests. Use scripts/tests/sms-responsiveness/{main.tsx,measure.mjs,verify-number-preview.mjs,stubs/supabase.ts,stubs/auth.tsx} and .github/workflows/sms-consent.yml. Exercise actual Send with synthetic data and test denial, late response, duplicate, mismatch, delivery uncertainty and identity changes. Require previously blocked 390 × 844 cases and test 375 px, desktop, light and dark.
-- Check relevant regressions, root and app TypeScript, lint, build, full Vitest and diff scope. Preserve baseline failures and record limits. Update this plan, AGENT_RULES.md for new invariants and WORK_LOG.md with exact results. Recheck the pinned draft and production readbacks. Update Notion with partial evidence. Stop at local review before publication, Phase 2D, S1 or any live action.
-
-## Local review result
-
-The local checks completed on December 26. See the newest work log entry for evidence, known baseline issues and remaining approvals. The following 51 files constitute the incremental review. The two optional auth dependencies remained unchanged.
-
-<details>
-<summary>Phase 2C file list</summary>
-
-- `.github/workflows/automation-sms-eligibility.yml`
+- `.github/workflows/policy-sale-recording.yml`
+- `.github/workflows/reports-backend.yml`
 - `.github/workflows/sms-consent.yml`
 - `AGENT_RULES.md`
 - `WORK_LOG.md`
+- `docs/operations/agentflow-09-acceptance.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/agentflow-09-services.mjs`
+- `e2e/automations-local/agentflow-09-services.sh`
 - `e2e/automations-local/run.sh`
 - `implementation_plan.md`
+- `scripts/tests/communications-agreement/README.md`
+- `scripts/tests/phone-number-purchases/browser/check.mjs`
 - `scripts/tests/sms-responsiveness/main.tsx`
 - `scripts/tests/sms-responsiveness/measure.mjs`
 - `scripts/tests/sms-responsiveness/stubs/supabase.ts`
@@ -471,20 +44,50 @@ The local checks completed on December 26. See the newest work log entry for evi
 - `src/components/contacts/__tests__/fullScreenContactViewFromNumber.test.tsx`
 - `src/components/conversations/ConversationThread.tsx`
 - `src/components/conversations/ConversationsSidebar.tsx`
+- `src/components/conversations/__tests__/conversationThreadIsolation.test.tsx`
 - `src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx`
+- `src/components/conversations/__tests__/sidebarStaleReload.test.tsx`
+- `src/components/dashboard/__tests__/leaderboardWidget.test.tsx`
 - `src/components/dialer/DialerSmsComposer.tsx`
 - `src/components/dialer/__tests__/dialerSmsComposer.test.tsx`
+- `src/components/leaderboard/LeaderboardBoard.tsx`
+- `src/components/leaderboard/RecentWinsPanel.tsx`
+- `src/components/leaderboard/TVAgencyTotalsStrip.tsx`
+- `src/components/leaderboard/TVBoard.tsx`
+- `src/components/leaderboard/TVMode.tsx`
+- `src/components/leaderboard/__tests__/correctedPremiumSurfaces.test.tsx`
 - `src/components/messaging/MessageComposePanel.tsx`
 - `src/components/messaging/PendingSmsStatus.tsx`
 - `src/components/messaging/__tests__/pendingSmsStatus.test.tsx`
+- `src/components/notifications/NotificationRow.tsx`
+- `src/components/notifications/__tests__/notificationsDrawer.test.tsx`
+- `src/components/search/GlobalSearch.tsx`
+- `src/components/search/__tests__/GlobalSearch.test.tsx`
+- `src/components/settings/AgencyGroupSettings.tsx`
+- `src/components/settings/__tests__/AgencyGroupSettings.test.tsx`
+- `src/components/settings/agency-group/AgencyGroupResourceList.tsx`
+- `src/contexts/NotificationContext.tsx`
+- `src/contexts/__tests__/notificationContext.test.tsx`
+- `src/hooks/__tests__/useAgencyGroup.test.tsx`
 - `src/hooks/__tests__/useContactFromNumber.test.tsx`
 - `src/hooks/__tests__/useContactNumberAffinity.test.tsx`
+- `src/hooks/__tests__/useConversationAccess.test.tsx`
+- `src/hooks/__tests__/useLeaderboardData.test.tsx`
+- `src/hooks/useAgencyGroup.ts`
 - `src/hooks/useContactFromNumber.ts`
 - `src/hooks/useContactNumberAffinity.ts`
+- `src/hooks/useConversationAccess.ts`
+- `src/hooks/useLeaderboardData.ts`
+- `src/hooks/useLeaderboardWidgetStandings.ts`
 - `src/hooks/usePendingSms.ts`
 - `src/integrations/supabase/types.ts`
+- `src/lib/__tests__/leaderboardRequestGate.test.ts`
+- `src/lib/__tests__/performanceContract.test.ts`
 - `src/lib/contact-from-number.ts`
+- `src/lib/leaderboardRequestGate.ts`
 - `src/lib/number-affinity.ts`
+- `src/lib/performanceQueries.ts`
+- `src/lib/sms-intent.ts`
 - `src/lib/sms-send/__tests__/pendingSmsStore.test.ts`
 - `src/lib/sms-send/__tests__/sendManualSms.test.ts`
 - `src/lib/sms-send/__tests__/smsDisplayMerge.test.ts`
@@ -497,232 +100,94 @@ The local checks completed on December 26. See the newest work log entry for evi
 - `src/lib/sms-send/smsSendResult.ts`
 - `src/pages/Conversations.tsx`
 - `src/pages/DialerPage.tsx`
+- `src/pages/Leaderboard.tsx`
 - `src/pages/__tests__/conversationsSendContract.test.tsx`
+- `src/pages/__tests__/conversationsViewAs.test.tsx`
 - `src/pages/__tests__/dialerAppointmentSave.test.tsx`
 - `src/pages/__tests__/dialerRingTimeout.test.tsx`
-- `supabase/migrations/20261224202000_manual_sms_number_preview.sql`
-- `supabase/tests/manual_sms_sender_preview.sql`
-
-</details>
-
-# December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B installer correction
-
-Continue draft #566 from f63bc9cd on afb67d58. The isolated job stopped during installation on the first history. PostgreSQL rejected the function-level request settings under the non-superuser installer. Reproduce that error and the earlier synthetic sender inventory on disposable databases. Keep the same predicate, grants, restricted owner and RLS. Use transaction-local settings inside the helper and verify restoration on success, denial and exception. Give both manual fixtures separate fictional senders so the earlier two-agency exercise stays intact.
-
-Limit the follow-up to this plan, the unshipped 20261224201000 migration, supabase/tests/manual_sms_handoff.sql, scripts/tests/automations/manual-sms-handoff-native.ts and WORK_LOG.md. Recheck both histories as a non-superuser, signed decisions, races, submission counts and root TypeScript. Retain the draft, CI and release gates. No hosted database changes, S1 work or provider traffic.
-
-# December 26, 2026 Pacific · SECURITY · V1 09 · Phase 2B local only
-
-## 1 · Scope and status
-
-The local baseline was reconstructed and verified against Git tree 28aa8648711d8930cd99eae5ada0d605ff21775d. The new migration runs in one transaction. It uses a private durable request record, single-use transaction permissions for managed transitions, the existing restricted RLS role and key-specific triggers for inserts where a row lock alone would miss a new setting, sender or link. A prior managed dispatch lacking complete proof always returns a restricted review. A direct acceptance survives a failed history save. Neither case reopens the key.
-
-The 128-file list was reconstructed from CI and the pinned runner. The 136-file variant adds three UV prerequisites, hierarchy maintenance and repair, quick calls, provisioning and answered-call linkage. Both lists are pinned by digest in the runner. File hashes match the approved tree. The original 136-file manifest was unavailable for a historical comparison. See WORK_LOG.md for local evidence, platform differences and release holds.
-
-Chris approved #APPROVE_RLS_CHANGE, mandatory contact and request IDs and isolated testing before S1. Codex continues #566, fix/09-ordinary-sms-visibility, fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0 on afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5. Sole open PR, all nine workflow runs successful. Same four deployments by domain as Dec 24, 422 production versions, no 2B guard. Sheets stays passive. No remote writes, real sends or S1 work. Preserve Phase 2A below. Baseline direct handler accepted a missing key, submitted twice with the same key, and submitted after simulated late revocation. Use embedded loopback PostgreSQL and PostgREST as supplemental checks where Docker is unavailable. Do not count unavailable tests as passing. Stop rollout on missing evidence or decision mismatch.
-
-## 2 · Contract for each manual send
-
-1. **Establish who is sending.** Verify the user's token with the current authentication path. Derive actor and organization server-side. Reject impersonation, View As, mismatched actor or agency, expired identity and service-only manual calls. Keep managed required fields. For older direct requests, only absent identity fields may be filled from the verified session and active profile.
-2. **Resolve one explicit contact.** A valid current ID and type take precedence. Permit a legacy `lead_id` only when the current ID is absent or null and the type is absent or lead. No fallback from an invalid, hidden, deleted, converted or foreign current contact. Do not search by phone. Require a real UUID request ID, normalize it and reject missing or malformed keys. Never generate a replacement. Preserve the [Phase 2A access check](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/twilio-sms/manualScope.ts#L13-L81) using the actual authenticated caller. A real preview remains read-only even if it includes text. It never claims a request or contacts Twilio.
-3. **Identify the requested action.** Use a versioned digest of an unambiguous canonical encoding of the typed parent, normalized full destination, exact message text, requested sender preference including absence, override, expected sender and first-use sender with generation. Resolve compatibility aliases consistently. Record the actual selected sender, route and account binding separately. A changed preference is a conflict. A later change to the default number must never silently reroute the original request.
-4. **Look for a prior attempt across both routes.** For a valid key, resolve whether an attempt may already exist without revealing it. Check access before disclosing any result. A current denial alone cannot establish that a previous attempt never sent. Resolve an existing key before choosing today's route or returning a new-send refusal based solely on changed settings. For historical managed dispatches, match the organization and actor and compare the normalized `manual:<actor UUID>:<request UUID>` key. Compare all provable fields and return a restricted review outcome for incomplete proof. Refuse changed payloads. Never start a second send because an agency toggled enforcement. Do not infer old direct keys from a phone, message or time window.
-5. **Make one final database decision.** Under the locks in section 3, recheck current access, recipient and channel restrictions. Only a confirmed, newly committed transition to `attempting` may produce a single provider request. Release database locks before network I/O. If the transition's result is lost, the caller has no permission to submit.
-6. **Preserve the outcome.** Finish by immutable request identity and ownership proof. An accepted send stays accepted if history persistence fails. Require current permission before returning contact-linked details, even after a successful provider response. A transfer committed after authorization cannot recall a text that may already be underway.
-
-## 3 · Database and sender design to prove locally
-
-### One durable identity for both routes
-
-Add `private.manual_sms_requests` with a unique key on `(organization_id, actor_id, request_uuid)`. Keep the digest version, selected route, typed contact, sender binding, immutable operation proof and timestamps. Limit direct results to state and necessary receipt pointers, provider SID and status. Managed requests reference the existing unique dispatch. Keep `sms_dispatches` authoritative for managed outcomes. Do not duplicate message bodies, tokens or credentials. No time-based unlock or automatic reclaim.
-
-Proposed operations are `manual_sms_resolve`, `manual_sms_prepare`, `manual_sms_begin`, `manual_sms_cancel` and `manual_sms_finish`. Expose only the necessary service-role invoker entry points over narrowly scoped private routines. Validate roles and arguments on every operation. Enable RLS on the private table, use explicit owners, schema-qualified names and a fixed empty search path. Revoke default public access in the creating transaction. No new private-schema access for browser roles, no browser writes, no new service keys. Verify effective privileges, including inherited grants and old overloads.
-
-| Stage | Enforced / managed | Older direct route |
-| --- | --- | --- |
-| Resolve | Serialize the normalized key. Include any existing manual dispatch under the same actor and agency, including case variants. Stop on collisions, unknown bindings or incompatible data. | Check the same key and historical managed rows even when enforcement is now off. No second channel for a spent key. |
-| Prepare | Create the guard and managed reservation atomically. Issue a server-only random proof to the actual creator and retain only its verifier. Reject any attempt to adopt a pre-existing reservation. | Validate the input, linked contact, agency settings, credentials and permitted sender before claiming. A proven refusal before any reservation leaves the key available. |
-| Begin | Require the creator's proof, exact payload and prepared row. Perform the final checks with the existing standard or first-use start in one transaction. Grant exactly one transition. Only this owner may cancel its still-prepared reservation. | Recheck all direct eligibility and insert the unique guard as attempting in one transaction immediately before submission. On conflict, no send. No entry in managed reconciliation or change to sticky assignments. |
-| Finish | Use the existing outcome and suppression semantics. Reject stale operations, mismatched dispatches and attempts to downgrade an accepted result. | Persist a receipt even if the separate history step fails. Make the message and generic activity writes idempotent and atomic together, with failure isolated by a savepoint. Retain accepted-for-review on any partial failure. |
-
-Keep single-use proof material in server memory only. A new HTTP request cannot recover a right to start or cancel another request. A durable reservation stranded by interruption needs review. Where a reserved request failed before authorization, prove that state and preserve the existing retry contract without ever reopening a potentially submitted key. Check for the same key inside the final transaction even after an earlier read saw no result.
-
-### Permission must still hold when the database grants the send
-
-The [2A RPC](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261224200000_manual_sms_contact_access.sql#L32-L44) requires an authenticated caller. Retain it as the first check. The final service operation must also prove the same decision under row-level security. The following is a proposed design with an explicit stop condition if it cannot match the real caller.
-
-- Derive a small allowlist from the exact verified user JWT at the trusted Edge boundary. Bind subject, authenticated role, expiration, organization and role in app metadata and the top-level Super Admin flag as used by the existing policies. Do not trust body claims, user-editable metadata or a profile reconstructed as a new token. Never send the raw user token to a new SQL argument or log it.
-- Use a separate restricted helper owned by the existing [non-login affinity role](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261114003115_sticky_contact_numbers_foundation.sql#L4-L9) only after verifying its membership, inherited access, ownership, RLS and lack of bypass privileges. Apply the verified claims to transaction-local context including any legacy subject settings. Restore the prior context on success and error. Evaluate [the shared visibility predicate](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261224180000_sms_preview_scope.sql#L31-L85) as that restricted role. Verify agreement with the actual authenticated RPC over PostgREST, including stale claims, downlines and home-agency boundaries. A mismatch stops the build. Never grant the service role a way to impersonate users through a public client RPC.
-- Revalidate active actor, organization, actual parent and owner, hierarchy and relevant role, deletion, lead conversion, current normalized destination, agreement, channel DNC, STOP and provider suppression. Preserve [manual-channel rules](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261129052929_manual_contact_channels.sql#L178-L207), [first-use generation checks](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261123170000_contact_first_sms_sender.sql#L107-L131) and the existing sender limits. No expansion of Super Admin access.
-- Validate the selected account, service, sender, registration and enforcement mode again. The [older eligibility path](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/_shared/a2p/sending.ts#L35-L80) returns early for some configurations. Require a unique active permitted agency sender or the actor's allowed personal sender. Deny another agent's number, inbound-only, toll-free, ambiguous, removed and ineligible selections. Preserve valid direct international destinations and current managed limits. Keep first use agency-only and honor an explicit one-time override. Refuse changed bindings without substituting a different sender or downgrading enforcement.
-
-### Locking and older entry points
-
-1. Serialize by agency, actor and canonical request UUID, including when no guard exists. Lock the current parent against updates, then the conversion key, affected actor, owner and hierarchy rows in deterministic order, agreement, the existing endpoint suppression key, exact dispatch and relevant settings and sender rows. Include any other dependency read by the access predicate. Compare this sequence against actual DNC, transfer, first-use, STOP and callback writers. Use bounded waits or fail closed on conflicting order. Do not hold a lock during an HTTP call.
-2. Locking a lead alone does not exclude a new client link. The [normal converter](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261021200000_lead_client_conversion_preservation.sql#L92-L109) and [link-update protections](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261105120030_policy_sale_call_links.sql#L35-L44) do not establish a foreign-key lock for every insert. Add a narrowly scoped trigger to serialize client inserts and link changes on the same organization and lead key as the sender, taking old and new keys in stable order. No customer-data edits. Test import, conversion and unchanged-link paths. For absent settings or other missing rows, prove that writers share an effective guard or refuse authorization. An advisory lock taken by the reader alone is insufficient.
-3. After waiting for locks, re-read the decision inputs in fresh statements in a volatile operation at READ COMMITTED. Evaluate the visibility predicate only after locks are acquired. A transfer committed first must result in zero provider calls. If authorization commits first, the request is potentially sent. Post-authorization changes may limit subsequent visibility. They cannot safely undo submission.
-4. Close the old manual paths in the isolated migration. Require a private, transaction-bound, single-use permission tied to the key, row and operation for manual dispatch insertion, start or cancellation. Validate it in a manual-only trigger. Do not trust caller-set flags. Keep nonmanual workers, confirmations and outcome callbacks functional. Remove standalone service access to the [legacy direct authorization](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/migrations/20261129052929_manual_contact_channels.sql#L178-L207) after proving all dependencies, preserving its checks inside the guarded operation. Prove an old handler cannot bypass either route. If old clients can still send, stop.
-5. Run lock-order and permission tests against both database histories. Any need for broader writer changes, table-wide locks in the send path, new grants to browser roles or a change to a past migration requires a revised plan.
-
-Technical references for implementation review include PostgreSQL 17 guidance on [row locks and deadlocks](https://www.postgresql.org/docs/17/explicit-locking.html), [function snapshots](https://www.postgresql.org/docs/17/xfunc-volatility.html), [function permissions](https://www.postgresql.org/docs/17/sql-createfunction.html) and [row security](https://www.postgresql.org/docs/17/ddl-rowsecurity.html).
-
-## 4 · What the agent sees
-
-Preserve the [browser's response contract](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/src/lib/sms-send/smsSendResult.ts#L57-L100) and [pending intent lifecycle](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/src/lib/sms-send/pendingSmsStore.ts#L348-L369). Keep the existing slow indicator, timeout and reconciliation timing. Do not introduce a second provider call through a retrying HTTP client, redirect, callback or reconciliation job.
-
-| Situation | Required behavior |
-| --- | --- |
-| Definitely refused before any possible send | Use an existing exact refusal code and HTTP status, such as `SMS_INPUT` 400 for missing required input or `SEND_SCOPE` 403 for access denial. No hidden-contact details. Correctable pre-claim refusals may reuse the same intent. |
-| Repeated or changed request | Only a still-authorized, identical, completed request can receive its original receipt with `replayed`. A changed request cannot overwrite a spent key. Use `SEND_REVIEW` 409 or the existing in-progress response when the outcome cannot safely be returned. |
-| Timeout, lost response, 5xx, malformed receipt, conflicting SID or interrupted persistence | Preserve the attempt. Use `SEND_UNCERTAIN` 503 or the existing corresponding review response. No automatic resend. An initial lookup error cannot be treated as proof of absence. |
-| Accepted by Twilio, incomplete history | Preserve acceptance and use `SEND_ACCEPTED_REVIEW` 503 when safe to reveal. Idempotent completion may repair local evidence without submitting again. History, activity and any sender changes occur at most once. |
-| Confirmed first-use rejection or opt-out | Only return `FIRST_CONTACT_REJECTED` 409 after the matching failed dispatch proves no acceptance. Preserve the existing 21610 suppression behavior. Uncertain outcomes must never be labeled definitely unsent. |
-| Access lost after submission | Return a generic review outcome with no receipt, contact, content or provider details. Record only the operational result needed to prevent duplicates. No suggestion to send again. |
-
-## 5 · Exact proposed file list
-
-**15 local files · 4 new · 11 existing.** Existing paths link to the reviewed head. Edit the plan first after approval. Do not edit prior migrations, the inbound voice function, the browser, or the public website.
-
-| # | Path | Proposed local change |
-| --- | --- | --- |
-| 1 | [`implementation_plan.md`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/implementation_plan.md) | Replace the active work section with the approved 2B scope, sequence, risks, names, test commands and stop conditions. Retain the 2A checkpoint. |
-| 2 | **New** `supabase/migrations/20261224201000_manual_sms_handoff.sql` | Add the guard, privileges, final checks, compatibility restrictions and narrowly scoped triggers. Verify the proposed timestamp and all names again. |
-| 3 | **New** `supabase/tests/manual_sms_handoff.sql` | Assert role grants, old-path denial, invariants, transitions, RLS equivalence, isolation and rollback of test fixtures. |
-| 4 | [`supabase/functions/twilio-sms/manualScope.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/twilio-sms/manualScope.ts) | Validate identifier and contact compatibility, verified identity and preview boundaries. |
-| 5 | [`supabase/functions/twilio-sms/index.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/twilio-sms/index.ts) | Route only manual sends through the guarded sequence. Require the direct grant, restrict receipt visibility and preserve preview behavior. |
-| 6 | **New** `supabase/functions/_shared/sms/manualHandoff.ts` | Centralize canonicalization, typed RPC calls, proof handling and outcome mapping. Check exact row counts and allow no ambiguous success. |
-| 7 | [`supabase/functions/_shared/sms/dispatch.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/_shared/sms/dispatch.ts) | Gate managed manual reservation, begin, cancel and finish. Keep unrelated workflow and confirmation paths intact. |
-| 8 | [`supabase/functions/_shared/sms/sms_test.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/_shared/sms/sms_test.ts) | Add managed lifecycle, conflict, access and receipt assertions. |
-| 9 | [`supabase/functions/_shared/sms/affinity.test.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/supabase/functions/_shared/sms/affinity.test.ts) | Preserve first use, temporary override and resolved-sender replay tests. Distinguish an explicit change from a changed default. |
-| 10 | [`scripts/tests/automations/sms-preview-scope.ts`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/scripts/tests/automations/sms-preview-scope.ts) | Replace the bare-send success expectation with a denial. Supply valid IDs to positive sends and keep standalone preview coverage. |
-| 11 | **New** `scripts/tests/automations/manual-sms-handoff-native.ts` | Use real parallel database sessions and authenticated local requests with counted, simulated provider traffic. |
-| 12 | [`e2e/automations-local/run.sh`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/e2e/automations-local/run.sh) | Build both isolated histories, apply the draft SQL in order, add direct-mode fixtures, run concurrency checks and clean up. |
-| 13 | [`.github/workflows/automation-sms-eligibility.yml`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/.github/workflows/automation-sms-eligibility.yml) | Add path filters and the isolated tests to the existing PR job. No new secrets, production targets, publishing or deployment. |
-| 14 | [`AGENT_RULES.md`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/AGENT_RULES.md) | Record the verified manual-send invariant, including the prohibition on retry after an uncertain handoff. Preserve §§8–8.1. |
-| 15 | [`WORK_LOG.md`](https://github.com/cgarness/agentflow-life-insure/blob/fd02bd9266fb5c1b7be6b5bee2cab07ac84163c0/WORK_LOG.md) | Prepend dated results, all touched paths, migration and deployment status, evidence, residual risks and next approval. |
-
-## 6 · Test sequence and acceptance criteria
-
-**Reproduce first.** Pin the current branch and baseline. On a disposable database and simulated transport, capture current behavior for bare input, two direct sends with one key and a permission change between the first check and dispatch. Record observations without assuming a race reproduced. Remove external routes and live credentials. No real SMS, voice calls, customer data, webhooks, external account changes or billing.
-
-**Rehearse both histories.** Recreate the prior 128- and 136-migration test subsets from their pinned manifests. Verify file hashes. On each history apply `20261224051000`, `20261224180000`, `20261224200000` and the proposed `20261224201000` in that order. Check missing dependencies, grants, duplicate names and unexpected prior records before applying. These targeted rehearsals cover the relevant migration subsets. Full production restore testing remains separate. Use two separate managed agencies plus isolated off and shadow configurations. Keep older sticky-number tests on their historical baseline and carry their assertions forward into the new suite.
-
-| Required exercise | Passing evidence |
-| --- | --- |
-| Real authenticated sessions | Compare owner, downline leader, peer, unrelated leader, Admin, home and foreign Super Admin, inactive user, downgraded role, View As and foreign agency across lead, client and recruit. Real caller and final SQL decision agree. Every denial produces zero provider requests and no new message or activity. |
-| Inputs and previews | Current link, valid legacy lead, missing or conflicting identifiers, omitted UUID, case variants, hidden same-number contacts, deleted or converted records, wrong destination and a preview with a body. Exactly the permitted cases pass. No request claim for a preview. |
-| Simultaneous requests | Use two independent connections with controlled barriers before and after reservation and begin. Repeat for managed, first use and direct. Exactly one provider submission for a valid successful pair, one receipt, one history row and at most one activity. Losing requests cannot cancel, finalize or obtain the winner's proof. |
-| Identity and replay | Repeat after changing body, number, parent, requested sender or generation. Try the same ID with a different actor and agency. Exercise historical managed rows, mixed-case keys, both directions of a mode switch and default sender changes. No cross-actor receipt, changed-payload send or second submission. |
-| Authority races | Commit transfer, deletion, conversion, new client link, hierarchy edit, downgrade, destination edit, sender removal, DNC, STOP, agreement or policy change before the decision, then reverse the order. Require zero calls if authority was lost first. Otherwise at most one and no later unauthorized disclosure. Include missing-row insertion, contention, timeout and deadlock cases. |
-| Interruptions and outcomes | Stop after prepare, after commit but before the provider, after provider acceptance and before history. Inject lost responses, 4xx including 21610, 5xx, missing SID, duplicate callback, failed history, proof mismatch and out-of-order completion. No additional provider requests. Preserve suppression, accurate uncertainty and any acceptance. |
-| Sender compatibility | Exercise agency, owned personal, other-agent, removed, inbound-only, toll-free, duplicate, international direct, first-use generation, override, enforced registration and stale settings. No policy enrollment, assignment change on direct sends or fallback number on error. |
-| Bypass and regressions | Test browser and service grants, prior entry points, direct table operations, old sender code, forged settings and reused operation proofs. Confirm isolated automation, informational messages, confirmations, inbound voice routing, call records, status, dispositions and telemetry keep existing behavior. No manual exception for after-hours calls. |
-
-**Required checks.** Use the pinned Node 22, Deno 2.5.6 and disposable Docker environment. Run `npx tsc --noEmit`, the app type check, targeted and full Vitest, lint, Vite build, the SMS and affinity Deno suites, the existing automation and consent checks, and `bash e2e/automations-local/run.sh sms-eligibility` with the proposed native suite integrated. Use `.maybeSingle()` when zero rows are valid and verify expected write counts. Close clients and timers and keep leak detection enabled. Compare against an unchanged baseline including the existing 71 app type diagnostics. Capture new failures, flakes, skips and unavailable prerequisites separately. Require no new diagnostics and no unexplained failing checks. Never count a skipped rehearsal as passed.
-
-**Evidence to retain.** Record commit and tree IDs, exact diff, hashes for all proposed files and migration manifests, sanitized permission and lock-order results, provider-call counts by scenario, side-effect counts and command results including exit codes. Include pre-change and post-change results. No credentials, message content, contact identifiers or proof material. Update the work log and Notion after each completed milestone. Phase 2B local success alone closes neither 09 nor 28.
-
-
-# December 24, 2026 Pacific · SECURITY · V1 item 09 · Phase 2A linked manual SMS
-
-Chris approved these 12 files, including #APPROVE_RLS_CHANGE and isolated development before S1. Codex owns [Task 09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768). Continue [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility` at `22996f74c94cd2b0a2600a6e1db6366042e7be7c`, based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Sheets 01 stays passive under §8.1. No concurrent build.
-
-The sole draft passed 16 jobs. Supabase Preview skipped. Primary domains serve 93fcf667 and the held secondary serves d47ecc8e. Sender v65 differs in its entry point and two dependencies. Inbound v49 differs in its entry point and three dependencies. Live history remains MIGRATIONS_FAILED with 422 records. Neither draft migration is live. The new version and function name are clear. Keep the existing S1 and release holds.
-
-| # | Repository path | Permitted local change |
-| ---: | --- | --- |
-| 1 | `implementation_plan.md` | Record the approved boundaries, verified branch, base, dependencies, file list and stop conditions before code. |
-| 2 | `supabase/migrations/20261224200000_manual_sms_contact_access.sql` | New. Authenticated, caller-rights boolean check for a single typed contact. No table or policy rewrite. |
-| 3 | `supabase/tests/ordinary_sms_contact_scope.sql` | Prove equivalent decisions with and without prior messages, real claims, grants and both parent and conversation checks. |
-| 4 | `supabase/functions/twilio-sms/manualScope.ts` | New. Parse the manual target, verify the presented session, call the check as the user and verify the destination. |
-| 5 | `supabase/functions/twilio-sms/index.ts` | Guard preview and both send branches. Correct direct history links and outcomes after provider acceptance. |
-| 6 | `supabase/functions/_shared/sms/dispatch.ts` | Limit changes to manual sends. Check replay and final permission, and distinguish a proven cancellation from an uncertain attempt. |
-| 7 | `supabase/functions/_shared/sms/sms_test.ts` | Cover replay, sender modes, conversion, cancellation races and unchanged nonmanual behavior. |
-| 8 | `scripts/tests/automations/sms-preview-scope.ts` | Extend the isolated handler suite. Count provider requests and message submissions separately. Preserve client cleanup and leak checks. |
-| 9 | `e2e/automations-local/run.sh` | Verify migration and fixture hashes. Apply in order on disposable databases and run the expanded regression. |
-| 10 | `.github/workflows/automation-sms-eligibility.yml` | Include the new helper and migration in path triggers. Keep read-only permissions, isolation and existing checks. |
-| 11 | `AGENT_RULES.md` | Document the narrow manual-send rule, evidence handling and remaining release constraints. Identify local-only state. |
-| 12 | `WORK_LOG.md` | Prepend actual results, files, decisions, gaps and next action. Distinguish local, draft and live. |
-
-**Sequence for the local build**
-
-1. Reconfirm the §8.1 work review, the active branch, latest work log, the two unapplied draft migrations and the live baseline below. Freeze these 12 files in the repo plan. Recheck the proposed migration version and function name for collisions. Both were clear at review. Stop on drift that changes the decision.
-2. Prove the current failure first in an isolated copy. Use real per-user database sessions for a shared-pool peer who can see a parent but cannot read its conversation, then an authorized owner with no prior messages. Capture actual differences on the inspected head. Block all external transport and count calls to the simulated provider.
-3. Add `public.manual_sms_contact_access(p_org uuid, p_id uuid, p_type text)` returning a boolean. Use a definition-time-bound SQL `SECURITY INVOKER` wrapper with an empty search path over [private.sms_preview_visible](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261224180000_sms_preview_scope.sql#L25-L85). Take the actor from the authenticated session. Use the [repository binding pattern](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261212031911_first_agency_admin.sql#L189-L197) and prove it under real PostgREST. Only authenticated execution on this new function. No `private` schema usage grant, bypass role, privileged fallback, arbitrary actor input or new access to tables. Fail closed if dependencies, grants or identity checks differ.
-4. Validate the bearer with the existing authentication flow. Compare the subject and agency from that same verified token with the server-resolved active profile before caller-side parent reads. Refuse an absent, blank, invalid or conflicting agency before any send. A refreshed user object, agreement status or supplied profile ID cannot substitute for the presented claims. Preserve the existing agreement checks. Reject View As in the client before credentials and reject any indicated impersonation on the server. Server authority always follows the real session.
-5. Parse the contact once under the rules below. Ask the boolean question through the caller's client, then require the current visible parent, same agency and exact normalized destination. Check the linked target before Edge preview, before provider readiness or sender lookup, on prior-intent replay before disclosing a receipt, and after conversion checks immediately before dispatch start. Direct delivery repeats the check after destination authorization and immediately before the provider request. Recheck conversion and phone changes on both paths. Keep shared `contactScope` behavior for workers, consent and confirmations intact.
-6. On a manual pre-handoff failure after reservation, conditionally cancel only this matching prepared intent. Require proof the cancellation won before treating that failure as a definitive refusal. If cancellation loses a race, its result is unknown or a prior receipt exists, preserve the strongest evidence. Never cancel an attempted send, expose a receipt after revocation or repeat the provider request.
-7. Save typed links on linked direct messages and generic SMS activities. Validate the provider acceptance evidence before reporting success. Use the existing accepted-with-history-problem outcome for a verified acceptance followed by failed persistence. A malformed success or lost response stays uncertain. No raw provider payload, message content, phone number or credential in new logs. Record the remaining direct replay and database timing risks for 2B.
-8. Run the 2A checks below. Provide the exact patch, hashes, baseline comparison, test output summary and residual risks. Update the log and tracker. Stop for review with no publication.
-
-### Contact and authorization rules
-
-| Input or permission | Required behavior |
-| --- | --- |
-| Valid current `contact_id` plus `lead`, `client` or `recruit` | Require the matching typed parent in the same agency. Current valid type and ID win over any stale lead reference. Accept old redundant aliases without using them for permission. Only a lead gets a populated `lead_id` on new linked writes. |
-| Absent current ID or SQL null | Permit a valid legacy `lead_id` only for an absent or lead type. Test agreement with the draft [ordinary read policy](https://github.com/cgarness/agentflow-life-insure/blob/22996f74c94cd2b0a2600a6e1db6366042e7be7c/supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql#L28-L74). |
-| Malformed supplied ID, blank string, bad type, missing current type, hidden, deleted or foreign current parent | Refuse even if the old lead or phone looks valid. A missing type here means a current ID was supplied without its type. A converted lead requires explicit review in the client record before sending. No silent redirects. |
-| No link at all | Reject any attempt that requires a linked contact, including first use. Keep the truly bare legacy input distinguishable in fixtures. Characterize its current behavior in isolation. Do not ship a bypass or silently remove a legitimate raw-number flow. Resolve it in 2B. |
-| Active owner, Team Leader, Admin, sole Super Admin | Parent must pass RLS. Match `leads.user_id` or client/recruit `assigned_agent_id`. Leaders need a nondeleted, same-agency downline owner and the existing hierarchy and role checks. Keep the draft's current profile and token conditions for Admin and the Super Admin's home-agency check. |
-| Peer, broader search, group, campaign, import or matching phone | None grants conversation access. Read access cannot override DNC, opt-out, communications agreement, sender eligibility, assignment, registration, suppression, agency restrictions or first-use checks. |
-
-Test with isolated JWTs and a simulated provider. Check owner, leader and administrator, peer, foreign tenant, inactive actor, malformed claims and transfer. Cover first use, override, direct and enforced sends, conversion, changed phone, cancellation races, accepted and ambiguous outcomes and unchanged worker and confirmation behavior. Preserve sanitizers and the previous leak control. Run SQL and PostgREST regressions, Deno, root and app type checks, lint, build, Vitest and runnable isolated browser tests. Compare failures with the pinned baseline.
-
-Stop at the local review. Preserve the bare legacy case for 2B. Atomic handoff, durable direct replay, browser receipt changes, inbound deduplication and wider session read repairs remain out of scope. No GitHub publication, merge, live change, provider traffic, release or migration repair.
-
----
-
-# December 24, 2026 Pacific · BUGFIX · V1 item 09 · SMS test cleanup
-
-Chris approved one test-only follow-up to [draft PR #566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `97b86ba221899c07c46d3ebf8e506835ea0d0792` on `fix/09-ordinary-sms-visibility`. Codex owns 09. Main is `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The §8.1 exception keeps Sheets 01 in passive verification. The earlier release holds remain.
-
-**Approved files** — `implementation_plan.md`, `scripts/tests/automations/sms-preview-scope.ts` and `WORK_LOG.md`.
-
-1. Reproduce the 33 timer leaks from [the isolated job](https://github.com/cgarness/agentflow-life-insure/actions/runs/51647135952/job/159643771956). Use operation and resource sanitizers with a trace to identify each source.
-2. Track the Supabase authentication clients that start auto-refresh during each synthetic request. Preserve the actual refresh call. In test teardown, restore the original method and stop those clients through their public API, including on failure. Keep assertion coverage and the leak checks enabled.
-3. Repeat the isolated suite with sanitizers, confirm unrelated leaked timers still fail, run focused lint and root TypeScript, and check the three-file diff. Publish only to this draft and verify checks at the updated head. Leave the workflows, application, database, deployment and S1 unchanged.
-
----
-
-# December 24, 2026 Pacific · SECURITY · V1 item 09 · SMS activity and alerts
-
-Chris approved Phase 1 locally, including `#APPROVE_RLS_CHANGE` for synthetic development before S1. Codex owns [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) on `fix/09-ordinary-sms-visibility`. Work from verified blobs of [draft 566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `eaa62c6aa230c191f434ca11be02ef451f31ffc9` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The only open PR has eight successful jobs after the earlier retry. Primary domains serve `93fcf667`, secondary `d47ecc8e`. Sender v65 and inbound v49 match both entry points, with two and three differing dependencies respectively. History has 422 entries and reports MIGRATIONS_FAILED. Neither SMS policy version is present. The new version is clear on main, the PR and in this isolated copy. Keep 01 passive under §8.1. Do not force a Sheets recovery.
-
-**Approved paths, 14 total**
-
-- `implementation_plan.md`
-- `AGENT_RULES.md`
-- `WORK_LOG.md`
+- `src/pages/__tests__/leaderboardPage.test.tsx`
+- `supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql`
 - `supabase/migrations/20261224180000_sms_preview_scope.sql`
+- `supabase/migrations/20261224200000_manual_sms_contact_access.sql`
+- `supabase/migrations/20261224202000_manual_sms_number_preview.sql`
+- `supabase/migrations/20261224204000_sms_session_read_guards.sql`
+- `supabase/migrations/20261224205000_communications_agreement_subject.sql`
+- `supabase/migrations/20261226204500_agency_group_privacy.sql`
+- `supabase/migrations/20261228185000_conversation_access_revision.sql`
+- `supabase/migrations/20261228190000_scoped_global_search.sql`
+- `supabase/migrations/20261229031500_conversation_inbox_revision.sql`
+- `supabase/migrations/20261230210000_recording_read_scope.sql`
+- `supabase/tests/agency_group_privacy.sql`
+- `supabase/tests/communications_agreement.sql`
+- `supabase/tests/conversation_access_revision.sql`
+- `supabase/tests/conversation_inbox_revision.sql`
+- `supabase/tests/manual_sms_sender_preview.sql`
+- `supabase/tests/ordinary_sms_contact_scope.sql`
+- `supabase/tests/policy_sale_call_links.sql`
+- `supabase/tests/policy_sale_premium_correction.sql`
+- `supabase/tests/recording_read_scope.sql`
+- `supabase/tests/scoped_global_search.sql`
+
+## Return to main
+
+Exclude the following paths from this release by using their exact main contents or leaving draft-only additions out. The old draft commit remains available. No production resource is deleted.
+
+- `docs/operations/sms-writer-recovery.md`
+- `e2e/automations-local/agentflow-09-rollback.mjs`
+- `scripts/tests/automations/inbound-sms-receipt-native.ts`
+- `scripts/tests/automations/inbound-sms-retention.ts`
+- `scripts/tests/automations/manual-sms-handoff-native.ts`
+- `scripts/tests/automations/sms-cutover.test.ts`
+- `scripts/tests/automations/sms-cutover.ts`
+- `scripts/tests/automations/sms-intake-archive.ts`
+- `scripts/tests/automations/sms-intake-recovery.ts`
+- `scripts/tests/automations/sms-intake-service.ts`
+- `scripts/tests/automations/sms-number-protection.ts`
+- `scripts/tests/automations/sms-preview-scope.ts`
+- `services/sms-intake/archive.ts`
+- `services/sms-intake/journal.ts`
+- `services/sms-intake/main.ts`
+- `services/sms-intake/receiver.ts`
+- `services/sms-intake/reconcile.ts`
+- `services/sms-intake/routeInventory.ts`
+- `services/sms-intake/sources.ts`
+- `services/sms-intake/worker.ts`
+- `src/lib/__tests__/numberReconciliation.test.ts`
+- `supabase/config.toml`
+- `supabase/functions/_shared/a2p/numberAttachment.ts`
+- `supabase/functions/_shared/a2p/workflow_test.ts`
+- `supabase/functions/_shared/phoneNumbers/purchase.ts`
+- `supabase/functions/_shared/phoneNumbers/purchase_test.ts`
+- `supabase/functions/_shared/sms/affinity.test.ts`
+- `supabase/functions/_shared/sms/dispatch.ts`
+- `supabase/functions/_shared/sms/inboundRetention.ts`
+- `supabase/functions/_shared/sms/intakeGate.ts`
+- `supabase/functions/_shared/sms/manualHandoff.ts`
+- `supabase/functions/_shared/sms/numberProtection.ts`
+- `supabase/functions/_shared/sms/sms_test.ts`
+- `supabase/functions/_shared/sms/webhook.ts`
+- `supabase/functions/_shared/twilioNumberConfig.ts`
+- `supabase/functions/repair-twilio-number-ownership/index.ts`
+- `supabase/functions/repair-twilio-number-ownership/reconcile.ts`
+- `supabase/functions/repair-twilio-number-ownership/repair.ts`
+- `supabase/functions/sms-inbound-recovery/index.ts`
 - `supabase/functions/twilio-sms-webhook/index.ts`
 - `supabase/functions/twilio-sms/index.ts`
-- `src/contexts/NotificationContext.tsx`
-- `src/components/notifications/NotificationRow.tsx`
-- `supabase/tests/ordinary_sms_contact_scope.sql`
-- `e2e/automations-local/run.sh`
-- `.github/workflows/automation-sms-eligibility.yml`
-- `scripts/tests/automations/sms-preview-scope.ts`
-- `src/contexts/__tests__/notificationContext.test.tsx`
-- `src/components/notifications/__tests__/notificationsDrawer.test.tsx`
-
-1. Reproduce unsafe reads with two synthetic agencies, the real history reader, isolated signed handler requests and UI tests. Disable external transport.
-2. Add two restrictive authenticated read checks on current typed SMS activity and inbound alerts. Preserve the existing message policy, other activity, recipient and agreement checks, write paths and stored history.
-3. Use unambiguous routing, active same-agency recipients and generic text. Recheck old alerts before display and navigation. Keep real user preferences, STOP, sender choice, deduplication and signed requests intact.
-4. Verify allowed and denied roles, transfers, malformed data, duplicate deliveries and unrelated events. Exercise existing history and notification suites, types, lint and the isolated runner where available. Record gaps, update rules, work log and tracker. Stop for review.
-
-No publication, remote mutation, release, live browser action or customer contact. Manual send authorization, broader session work, performance and S1 remain separate.
-
-# December 23, 2026 Pacific · SECURITY · V1 item 09 · Ordinary SMS reads
-
-Chris approved `#APPROVE_RLS_CHANGE` for the seven local files below and isolated synthetic testing before S1. This exception covers local ordering only. No GitHub publication, production policy change, migration-history repair, release or real provider traffic. Codex owns `fix/09-ordinary-sms-visibility` based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. No open PR at preflight. Primary sites serve `93fcf667` and the secondary site remains held at `d47ecc8e`. The last merge was test and documentation only.
-
-1. Keep [09](https://app.notion.com/p/43fc12023534816b9ae0dfe58f6d8768) the sole active work under Chris’s §8.1 exception. Sheets 01 is under passive verification. Recheck its baseline and linked receipts on the next natural recovery. Do not force a replay.
-2. In `supabase/tests/ordinary_sms_contact_scope.sql`, reproduce the same-agency denial failure with synthetic contacts and distinct authenticated sessions in two agencies. Require the intended owner, hierarchy and administrator reads. Verify transfer, stale claims, sign-out, legacy leads, converted contacts, invalid links, broader search permissions and unchanged automation visibility.
-3. In `supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql`, restrict ordinary message SELECT using active, same-agency, current ownership and invoker-visible contact rows. Preserve existing RLS, the automation rule and all write paths. Use no new privileged role or grant. The version was clear in main and the live migration inventory.
-4. Wire the new migration and regression into `e2e/automations-local/run.sh` and `.github/workflows/automation-sms-eligibility.yml`. Run the local database comparison, ownership and conversation regressions, root and app type checks, lint and diff checks. Record actual coverage and gaps in `WORK_LOG.md`, and update the local read contract in `AGENT_RULES.md`. This `implementation_plan.md` is the seventh file.
-5. Require independent review and the full isolated suite before release. Production still has 422 history entries and no baseline entry for `20260806000000`. Reconcile S1 under a fresh plan or obtain a separate release exception and exact remote approval. Never run the outdated 272-row procedure or restore agency-wide SMS reads as a production fallback. On regression stop, preserve the narrower access and review safe containment with Chris. Item 09 also requires the wider two-agency acceptance matrix.
+- `supabase/functions/twilio-sms/manualScope.ts`
+- `supabase/functions/update-sms-urls/index.ts`
+- `supabase/functions/workflow-executor/index.ts`
+- `supabase/migrations/20261224201000_manual_sms_handoff.sql`
+- `supabase/migrations/20261224203000_inbound_sms_receipt.sql`
+- `supabase/migrations/20261227090000_sms_writer_recovery.sql`
+- `supabase/migrations/20261230010000_inbound_sms_retention.sql`
+- `supabase/tests/inbound_sms_receipt.sql`
+- `supabase/tests/inbound_sms_retention.sql`
+- `supabase/tests/manual_sms_handoff.sql`
+- `supabase/tests/sms_writer_recovery.sql`
 
 ---
+
+Earlier item 09 plans are [archived with the broader draft](https://github.com/cgarness/agentflow-life-insure/blob/0fa50e505135cd8d412a305e465b90199377836a/implementation_plan.md). The access plan above supersedes them.
 
 # Google Sheets recovery · V1 item 01 · December 23, 2026 Pacific
 

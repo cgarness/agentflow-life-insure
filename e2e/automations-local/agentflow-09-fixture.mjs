@@ -132,8 +132,10 @@ DO $$ BEGIN
     OR EXISTS (SELECT FROM public.agency_group_resources)
     OR EXISTS (SELECT FROM public.messages) OR EXISTS (SELECT FROM public.contact_emails)
     OR EXISTS (SELECT FROM public.sms_dispatches) OR EXISTS (SELECT FROM public.calls)
-    OR EXISTS (SELECT FROM private.inbound_sms_writer_gates)
-    OR EXISTS (SELECT FROM private.inbound_sms_retention)
+    OR to_regclass('private.inbound_sms_writer_gates') IS NOT NULL
+    OR to_regclass('private.inbound_sms_retention') IS NOT NULL
+    OR to_regclass('private.inbound_sms_receipts') IS NOT NULL
+    OR NOT has_function_privilege('service_role','public.observe_contact_inbound_sms(uuid,text,text,text,text,text)','EXECUTE')
     OR NOT has_function_privilege('authenticated','public.conversation_inbox_revision(uuid,uuid,uuid,text)','EXECUTE')
     OR NOT has_function_privilege('authenticated','public.preview_contact_numbers(uuid,text,uuid)','EXECUTE')
     OR NOT EXISTS (SELECT FROM pg_db_role_setting WHERE setrole='authenticator'::regrole
@@ -161,13 +163,27 @@ function history(agency, { org, users, lead, control, contacts }) {
   const account = sid("AC");
   const latest = sid("SM");
   function inbound(kind, from, messageId) {
-    const args = `'${org}','${phone(from)}','${phone(90)}','${messageId}','${account}','AF09-${agency}-${kind}'`;
+    const body = `AF09-${agency}-${kind}`;
+    const parent = kind === "control" ? control : lead;
+    // Exercise the original observer. Seed the current webhook's resulting
+    // rows, including its raw preview and legacy link. No provider is called.
     return `
-      -- With sender affinity off, an observation records evidence but selects no sender.
-      IF public.observe_receipted_inbound_sms(${args}) IS DISTINCT FROM false
+      IF public.observe_contact_inbound_sms('${org}','${phone(from)}','${phone(90)}',
+        '${messageId}','${account}','${body}') IS DISTINCT FROM false
         THEN RAISE EXCEPTION 'Unexpected affinity change'; END IF;
-      IF public.store_inbound_sms(${args}) IS DISTINCT FROM 'stored'
-        THEN RAISE EXCEPTION 'Missing inbound evidence'; END IF;`;
+      INSERT INTO public.messages(organization_id,contact_id,contact_type,lead_id,direction,body,
+        from_number,to_number,status,provider_message_id,created_by,sent_at)
+      VALUES ('${org}','${parent}','lead','${parent}','inbound','${body}',
+        '${phone(from)}','${phone(90)}','received','${messageId}',NULL,now());
+      INSERT INTO public.notifications(user_id,organization_id,type,title,body,action_url,
+        action_label,metadata,read,event_key)
+      SELECT assigned_agent_id,organization_id,'inbound_sms','New Text Message',
+        first_name||' '||last_name||': ${body}','/contacts?contact='||id,'View Contact',
+        jsonb_build_object('contact_id',id,'contact_type','lead'),false,'inbound_sms:${messageId}'
+      FROM public.leads WHERE organization_id='${org}' AND id='${parent}' AND phone='${phone(from)}'
+      ON CONFLICT (user_id,event_key) DO NOTHING;
+      INSERT INTO public.contact_activities(organization_id,contact_id,contact_type,activity_type,description)
+        VALUES ('${org}','${parent}','lead','sms','Received SMS: ${body}');`;
   }
   return `
     INSERT INTO public.company_settings(organization_id,company_name,timezone)
@@ -209,14 +225,19 @@ function history(agency, { org, users, lead, control, contacts }) {
     UPDATE public.notifications SET read=true,dismissed_at=now()
       WHERE organization_id='${org}' AND type='inbound_sms' AND event_key<>'inbound_sms:${latest}';
     DO $$ BEGIN
-      IF (SELECT count(*) FROM public.messages m JOIN private.inbound_sms_receipts r
-        ON (m.organization_id,m.id,m.provider_message_id)=(r.organization_id,r.message_id,r.provider_sid)
+      IF (SELECT count(*) FROM public.messages m JOIN private.contact_number_inbound_sms r
+        ON (m.organization_id,m.provider_message_id,m.from_number,m.to_number)=
+          (r.organization_id,r.provider_sid,r.phone_e164,r.number_snapshot)
         WHERE m.organization_id='${org}' AND m.contact_type='lead' AND m.lead_id=m.contact_id
+          AND r.account_sid='${account}' AND r.ordinary AND NOT r.one_off_reply
           AND m.contact_id=CASE WHEN m.body='AF09-${agency}-control' THEN '${control}'::uuid ELSE '${lead}'::uuid END)<>3
         OR (SELECT count(*) FROM private.contact_number_inbound_sms WHERE organization_id='${org}')<>3
+        OR (SELECT count(*) FROM public.contact_activities WHERE organization_id='${org}'
+          AND activity_type='sms' AND description LIKE 'Received SMS: AF09-${agency}-%')<>3
         OR (SELECT count(*) FROM public.notifications WHERE organization_id='${org}' AND type='inbound_sms')<>3
         OR NOT EXISTS (SELECT FROM public.notifications WHERE organization_id='${org}'
           AND user_id='${users.owner.id}' AND event_key='inbound_sms:${latest}'
+          AND body='${title(agency)} Primary: AF09-${agency}-latest' AND action_url='/contacts?contact=${lead}'
           AND NOT read AND dismissed_at IS NULL AND metadata->>'contact_id'='${lead}')
         THEN RAISE EXCEPTION 'Incorrect conversation fixture'; END IF;
     END $$;`;

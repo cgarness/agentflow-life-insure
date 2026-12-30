@@ -15,7 +15,7 @@ function timingEnabled(): boolean {
   }
 }
 
-/** The authenticated client runs the same restricted typed-contact predicate as the handler. */
+/** Recheck the signed-in user's access to this contact before sending or showing a late result. */
 export async function checkManualSmsAccess(scope: SmsIdentityScope): Promise<boolean> {
   if (!scope.contactId || !pendingSmsStore.isScopeCurrent(scope)) return false;
   const generation = pendingSmsStore.generation;

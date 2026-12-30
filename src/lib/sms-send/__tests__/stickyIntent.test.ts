@@ -31,11 +31,10 @@ describe("first selected SMS sender", () => {
     const wire = manualSmsRequestBody(record.snapshot);
     expect(wire).toMatchObject({
       expected_sender_id: number, from: base.senderPreference,
-      manual_v2: { first_use: { sender_id: number, generation: 0, body: base.body } },
+      first_use: { sender_id: number, generation: 0, body: base.body },
     });
     expect(wire).not.toHaveProperty("override_sender_id");
     expect(wire).not.toHaveProperty("body");
-    expect(wire).not.toHaveProperty("first_use");
     store.settle(record.localId, record.attemptId, timeout);
     const retry = store.begin(first);
     if (!("record" in retry)) throw Error(retry.refusal);
@@ -70,40 +69,33 @@ describe("first selected SMS sender", () => {
     expect(explicitNewSend.record.snapshot.requestId).not.toBe(record.snapshot.requestId);
   });
 
-  it("keeps ordinary text out of the legacy body and refuses to upgrade an uncertain send", () => {
+  it("keeps the legacy body for old requests and refuses to upgrade an uncertain ordinary send", () => {
     const store = createPendingSmsStore();
     store.bindAuthority({ realUserId: actor, organizationId: org, impersonating: false });
     const ordinary = store.begin(base);
     if (!("record" in ordinary)) throw Error(ordinary.refusal);
     const wire = manualSmsRequestBody(ordinary.record.snapshot);
-    expect(wire.manual_v2).toEqual({ body: base.body });
-    expect(wire).not.toHaveProperty("body");
+    expect(wire.body).toBe(base.body);
     expect(wire).not.toHaveProperty("first_use");
     store.settle(ordinary.record.localId, ordinary.record.attemptId, timeout);
     expect(store.begin(first)).toEqual({ ok: false, refusal: "duplicate_unresolved" });
   });
 });
 
-describe("typed wire links", () => {
-  it("never wraps a prior version's pending intent or assigns it a new ID", () => {
-    const store = createPendingSmsStore();
-    store.bindAuthority({ realUserId: actor, organizationId: org, impersonating: false });
-    const result = store.begin(base);
-    if (!("record" in result)) throw Error(result.refusal);
-    const { record } = result;
-    const prior = { ...record.snapshot, requestId: crypto.randomUUID() };
-    const id = prior.requestId;
-    expect(() => manualSmsRequestBody(prior)).toThrow(/Review the original text/);
-    expect(prior.requestId).toBe(id);
-  });
-
-  it.each(["client", "recruit"] as const)("does not mirror a %s ID into the legacy lead field", (contactType) => {
+describe("typed permission with the current SMS sender", () => {
+  it.each(["lead", "client", "recruit"] as const)("keeps the %s identity and original request ID on the current wire", (contactType) => {
     const store = createPendingSmsStore();
     store.bindAuthority({ realUserId: actor, organizationId: org, impersonating: false });
     const result = store.begin({ ...base, contactType });
     if (!("record" in result)) throw Error(result.refusal);
-    const wire = manualSmsRequestBody(result.record.snapshot);
-    expect(wire).toMatchObject({ contact_id: contact, contact_type: contactType, request_id: result.record.snapshot.requestId });
-    expect(wire).not.toHaveProperty("lead_id");
+    const { snapshot } = result.record;
+    expect(snapshot.requestId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    // The endpoint takes contact_id and contact_type first. Keep its pre-existing
+    // compatibility field, which is never used as proof of conversation access.
+    expect(manualSmsRequestBody(snapshot)).toEqual({
+      request_id: snapshot.requestId, actor_id: actor, organization_id: org, view_as: false,
+      contact_id: contact, contact_type: contactType, lead_id: contact,
+      to: base.to, from: base.senderPreference, expected_sender_id: number, body: base.body,
+    });
   });
 });
