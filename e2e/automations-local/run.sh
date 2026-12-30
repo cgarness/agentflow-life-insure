@@ -68,9 +68,10 @@ b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
 6b45d1a550cb853638bf1f18e2e9f028ffb3eeaa e2e/automations-local/agentflow-09-fixture.mjs
 a4b318990e385d9bc9c85595afd9130413a86138 e2e/automations-local/agentflow-09-acceptance.spec.ts
-e3e0dd1c6c61c2bc9c3fadd78de11ee25c46cc3c services/sms-intake
+7938069f76e2d7858c183805db213e289d208ad9 services/sms-intake
 e486904a084bc40471e3135e5361bebc31afb299 scripts/tests/automations/sms-intake-recovery.ts
 50a3e029672fc1dda1e31882e32dadeb1f58ba6a scripts/tests/automations/sms-number-protection.ts
+bd2f75843ef4843707714a49e811036b9f8fbcdf scripts/tests/automations/sms-intake-service.ts
 PINNED09
   paths+=(e2e/automations-local/run.sh)
   git diff --quiet HEAD -- "${paths[@]}"

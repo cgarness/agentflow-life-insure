@@ -1,5 +1,36 @@
 # Recovering manual and inbound SMS across releases
 
+## Standalone process rehearsal · December 29, 2026 Pacific
+
+**Local testing only. S1 stays blocked.** The rehearsal starts a private SMS receiver as a child process and uses three synthetic HTTP sources on the same machine. No production service is running here. Do not give this command real tokens or customer records.
+
+From the repository root with existing dependencies, a populated local cache and Deno 2.9.6 on Linux, run the following in an isolated shell. The fixture creates test keys, approvals and disposable files, then removes only its own temporary directory.
+
+```bash
+DENO_BIN="$(realpath "$(command -v deno)")"
+PGOPTIONS='-c agentflow.synthetic_channels=on' "$DENO_BIN" run \
+  --no-lock --cached-only --node-modules-dir=manual --import-map=e2e/automations-local/import-map.json \
+  --allow-env=PGOPTIONS --allow-net=127.0.0.1 --allow-run="$DENO_BIN" \
+  --allow-read --allow-write=/tmp --allow-sys scripts/tests/automations/sms-intake-service.ts
+```
+
+The isolated GitHub runner checks the service tree and test file identities and continues to run the existing contract, recovery and browser cases. Its older runtime does not execute this SQLite process drill.
+
+### Startup and observation
+
+- The fixture launches `services/sms-intake/main.ts` with the absolute private JSON path. Use `--init` only for a brand-new journal. A missing or wrong journal, unsafe permissions or concurrent owner must stop startup. The child receives no inherited environment, network access beyond loopback or file access outside its private test directory at runtime.
+- The fixture is the configuration example. Use version `local-09`, a directory with mode 0700 and files with mode 0600. Keep the journal in that directory. Use four separate random 32-byte base64 keys for journal encryption, signed handoff, route control and source requests. Resolve test provider tokens per account. Configure four distinct loopback ports for the receiver, assignments, provider and primary. Only the callback includes the path `/v1/inbound`.
+- The worker serializes refresh, signed route changes and recovery. It polls both paginated inventories at the configured interval after a sweep. The fixture uses 500 ms. A simulated SMS-only correction requires a new comparison of both sources, a conditional write and readback. Refresh continues during the recovery pause. A purchase is never repeated.
+- Poll `GET /health` for process identity, revision, pause state, inventory freshness, verified line count, held agency count and journal totals. Watch for growing queue age, reader errors, unresolved claims, review entries and conflicts. A 200 response proves only that the process answers. Each agency still needs fresh writer and receipt evidence. The test limits are 1,024 rows per inventory, 4,096 receipts per response and 512 KiB per source body. Larger or incomplete results block the affected checks.
+
+### Pause, restore and rollback
+
+1. Start paused. Require complete matching inventories, verified ownership and current primary evidence. The fixture writes a private file beside the configuration with the suffix `.permit`, containing the current `boot`, `revision` and `expiresAt` in Unix milliseconds within five minutes of writing. A restart or new revision requires a new decision. Removing the grant stops new handoffs and admission. Wait for any existing claim to settle.
+2. Keep accepting authenticated replies on known bindings while paused. A saved event alone does not justify a success acknowledgment. An unconfirmed reply receives 503. The primary must independently confirm the exact receipt and any STOP action. Preserve unknown outcomes for review. Never clear an opt-out or transfer a queued event because the same digits reappeared.
+3. For a cold copy, isolate the test traffic, pause, send SIGTERM and wait for clean exit. Preserve the original journal. Copy the closed database to a new private path and recover the matching key independently. Stop on a missing key, incorrect identity, an unclean copy or any unexplained difference. Never use `--init` to recover. Restore the last verified compatible version against a separate copy for rollback.
+4. Compare the full event and receipt inventories, including unresolved claims and STOP records, before authorizing recovery. The fixture deliberately supplies a grant to an older copy to verify it cannot replay already committed events. Confirm STOP first, exactly one effect per verified delivery and no extra handoff on duplicate callbacks. Keep affected agencies paused if counts or identities differ.
+5. Maintain the production hold until independently hosted sources, durable storage, monitoring, key custody, fresh provider readback, an integrated timed restore and rollback and the remaining signed-in checks are proven. Follow the separate approval process for any hosted work. An outside number must be routed before its first reply can be protected.
+
 ## Automatic enrollment · Local only over 6420a850 · December 29, 2026 Pacific
 
 **S1 remains blocked.** The procedures below describe prerequisites for a separate, approved rehearsal. This version supplies the inventory logic and interfaces. Its simulated sources, private journal and two local processes do not establish an independent production service. Older instructions referring to startup lists apply only to the original loopback fixture.

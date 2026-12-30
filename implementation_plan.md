@@ -1,3 +1,24 @@
+# AgentFlow 09 · Independent SMS intake rehearsal
+
+**December 29, 2026 Pacific · Approved by Chris · Owner Codex.** Continue from `46a031c2` on the existing draft. The current four intake modules provide the queue, number inventory logic, request handler and a single-message recovery operation. There is no standalone process that starts these components, supplies trusted current evidence or supervises recovery. Starting those components locally is the next step toward an independently hosted receiver.
+
+| File | Scope |
+| --- | --- |
+| `implementation_plan.md` | Record approval, starting revision, owner, exact paths, operating limits and acceptance tests before code changes. |
+| `services/sms-intake/main.ts` | New. Assemble the receiver, journal, private configuration, startup checks, health reporting and graceful shutdown. Exercise on loopback only. |
+| `services/sms-intake/sources.ts` | New. Read complete agency assignments and independently observed provider routes. Verify revisions, ownership, account, service, credentials and fresh receipt and STOP evidence. Use test endpoints only in the rehearsal. Verify any simulated correction by reading it back. |
+| `services/sms-intake/worker.ts` | New. Supervise refresh and operator-approved recovery. Pause on missing proof, process verified STOP requests first, expose aggregate status and hold uncertain outcomes without automatic replay. |
+| `scripts/tests/automations/sms-intake-service.ts` | New. Start separate disposable processes with synthetic agencies, numbers, files and private test keys. Exercise outages, restart, backup, restore, duplicates and stale data without external calls. |
+| `e2e/automations-local/run.sh` | Refresh the reviewed service directory checksum and include the new test input. Preserve all remaining checks. Keep the full SQLite exercise in the compatible local Deno runtime. |
+| `docs/operations/sms-writer-recovery.md` | Document startup, monitoring, pause, reconciliation, backup, restore, rollback and remaining hosting requirements. |
+| `WORK_LOG.md` | Record the change, tests actually run and open release gates. |
+
+**Acceptance criteria.** Use fresh, private, disposable storage. Run the service as a separate process and keep the first reply and STOP safe through a primary outage. Verify all simulated active lines, a new agency, a suspension, reactivation and number reuse. Keep the suspended agency separate. Require both a verified assignment and an independently observed route. No purchase retries, sending on stale proof, implicit consent resets or voice changes. Check the root compiler, focused tests, runner inputs and the precise diff. Chris authorized publication after local verification. Update only draft #566 after local checks pass, then rerun the isolated checks.
+
+**Boundary.** This step does not connect a real provider, provision hosting, copy customer data, create a paid resource or change live routing. A hosting decision needs an identified environment, operating cost, persistent private storage, monitored availability, backup retention, key custody and an independent recovery demonstration. Do not enable live traffic or merge without separate approval. Temporary project cleanup remains separate.
+
+[Draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) · Branch `fix/09-ordinary-sms-visibility` over main `afb67d58`. Item 01 remains passive. Use Deno 2.9.6 for the process exercise. Require a fresh operator decision after restart, keep uncertain outcomes held and restrict all traffic to local fixtures. Keep the earlier runner checks intact.
+
 # AgentFlow 09 · Browser test correction for SMS number protection
 
 **December 29, 2026 Pacific · Owner Codex · Approved by Chris.** Continue [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility` from `d594c1da` over main `afb67d58`. Item 09 is active. Item 01 remains in passive verification. Production stays on hold.

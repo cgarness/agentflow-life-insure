@@ -1,3 +1,13 @@
+## December 29, 2026 Pacific · V1 09 · Standalone SMS rehearsal · Local pass, draft checks pending
+
+Owner Codex. Chris authorized the eight files in [implementation_plan.md](implementation_plan.md), local synthetic tests and publication to [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) after verification. Branch `fix/09-ordinary-sms-visibility` starts from `46a031c2` over main `afb67d58`. Item 01 remains passive.
+
+- Added `services/sms-intake/main.ts`, `sources.ts` and `worker.ts` for private loopback startup, independent test inventories, conditional SMS-only correction, health reporting, a time-limited recovery grant and supervised receipt reconciliation. Signed replies stay durable while recovery is paused. STOP has priority.
+- Added `scripts/tests/automations/sms-intake-service.ts`. Updated the reviewed service tree and added the test checksum in `e2e/automations-local/run.sh`. Updated `docs/operations/sms-writer-recovery.md`, `implementation_plan.md` and `WORK_LOG.md`. The existing GitHub runtime runs the previous isolated suites. Run the separate SQLite process test locally with Deno 2.9.6.
+- Three consecutive final process runs passed. Tested 23 starting lines and two additions, including the first reply and STOP in a third agency. Verified an outage, restart, operator grant expiry, conditional repair and readback, suspension, reactivation, number reuse, an uncertain response, duplicate and conflicting events, wrong key and cold restore without replay. No real requests left loopback during the drill.
+- Passed Deno checks, formatting and lint on the new files, the durable number test, the admission test with 59 holds and two allowed controls, 17 browser-configured number tests, root `npx tsc --noEmit` and runner syntax. Check the exact draft workflows and record later results in the handoff.
+- No migrations, permissions, deployments, real provider actions, calls, texts, purchases, hosted service or temporary project cleanup. S1 remains blocked pending trusted hosted sources and storage, current routing evidence, outstanding signed-in cases and integrated restore and rollback. Require separate production approval.
+
 ## December 29, 2026 Pacific · V1 09 · Number test timeout correction · Draft checks pending
 
 Owner Codex. Chris approved this four-file test correction and one follow-up to [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) on `fix/09-ordinary-sms-visibility`. Starting commit `d594c1da`, main `afb67d58`. Item 01 remains passive.
