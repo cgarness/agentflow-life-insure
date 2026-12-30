@@ -1,5 +1,11 @@
+vi.mock("@/hooks/useConversationAccess", () => ({
+  useConversationAccess: (actor: string, viewer: unknown) => {
+    const key = viewer ? JSON.stringify([actor, viewer]) : null;
+    return { key, listKey: key };
+  },
+}));
 // Existing behavior under an explicitly off-mode affinity dependency; enforcement is covered by native/Edge/browser suites.
-vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ data: { voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
+vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ smsAccess: true, isSmsCurrent: () => true, data: { sms_access: true, voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
 /**
  * Conversations — instant manual SMS (2026-10-14), driven through the REAL page, thread, store and
  * sender with a fake transport. Realtime handlers are registered but never fired, as in production
@@ -74,6 +80,7 @@ vi.mock("@/integrations/supabase/client", () => {
     supabase: {
       from: builder,
       rpc: async (name: string) => {
+        if (name === "manual_sms_contact_access") return { data: true, error: null };
         if (name === "get_contact_communication_channels") return { data: { email: null, sms: null, call: null }, error: null };
         throw new Error(`Unexpected RPC: ${name}`);
       },
@@ -132,9 +139,9 @@ const row = (id: string, body: string, iso: string, direction = "outbound") => (
 const saved = (body: string) => ({
   id: SAVED, direction: "outbound", body, from_number: "+15550002222", to_number: "+15125550123", status: "queued",
   sent_at: "2026-10-14T15:00:00Z", created_at: "2026-10-14T15:00:00Z", contact_id: null, lead_id: CONTACT_A,
-  contact_type: "lead", created_by: AGENT, organization_id: ORG, provider_message_id: "SM1",
+  contact_type: "lead", created_by: AGENT, organization_id: ORG, provider_message_id: "SM11111111111111111111111111111111",
 });
-const RECEIPT = { success: true, message_id: SAVED, provider_message_id: "SM1", status: "queued" };
+const RECEIPT = { success: true, message_id: SAVED, provider_message_id: "SM11111111111111111111111111111111", status: "queued" };
 
 const page = (showConversations = true) => (<><PendingSmsAuthorityBridge />{showConversations && <Conversations />}</>);
 const composer = () => document.querySelector('textarea[placeholder="Type SMS message…"]') as HTMLTextAreaElement;
@@ -253,7 +260,7 @@ describe("failures never overwrite a newer draft", () => {
 
     fireEvent.change(composer(), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(composer().value).toBe("First text");
+    await waitFor(() => expect(composer().value).toBe("First text"));
     expect(bubbles()).toHaveLength(0);
   });
 
@@ -721,7 +728,7 @@ describe("while the first history load is still pending (2026-10-15 review)", ()
 
     fireEvent.change(composer(), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(composer().value).toBe("First text");
+    await waitFor(() => expect(composer().value).toBe("First text"));
     expect(bubbles()).toHaveLength(0);
     expect(bigSpinner(), "nothing to show yet: the first-load spinner again").not.toBeNull();
     expect(screen.queryByText("No messages yet")).toBeNull();

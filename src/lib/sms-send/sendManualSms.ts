@@ -12,11 +12,12 @@ import {
   type BeginRefusal,
   type PendingSmsRecord,
   type PendingSmsStore,
+  type SmsIdentityScope,
   type SmsSnapshot,
 } from "./pendingSmsStore";
 
 /**
- * The one manual-SMS send path shared by Conversations and the contact record.
+ * The one manual-SMS send path shared by Conversations, the contact record and the dialer.
  *
  * `submit` is synchronous: it creates the pending record, clears the originating composer and
  * returns before anything is awaited, so the bubble paints on the next frame. The request then runs
@@ -57,6 +58,7 @@ export type SubmitResult = { ok: true; localId: string } | { ok: false; refusal:
 export interface ManualSmsSenderDeps {
   store: PendingSmsStore;
   getSession: () => Promise<{ accessToken: string; userId: string } | null>;
+  checkAccess: (scope: SmsIdentityScope) => Promise<boolean>;
   post: (body: ManualSmsRequestBody, accessToken: string, signal: AbortSignal) => Promise<{ status: number; text: string }>;
   /** One `messages` row by id within the organization, or null; throws on a failed read. */
   readRow: (messageId: string, organizationId: string) => Promise<unknown>;
@@ -74,7 +76,7 @@ export const REFUSAL_MESSAGES: Readonly<Record<Exclude<SubmitRefusal, "in_flight
   offline: "You're offline. The text was not sent.",
   authority: "Couldn't confirm your account. The text was not sent.",
   view_as: "View As is read-only — you can't send messages as another user.",
-  duplicate_unresolved: "An earlier attempt of this text isn't confirmed. Edit the text to send a new message.",
+  duplicate_unresolved: "This text has an earlier attempt. Check its history before sending anything else.",
   capacity: "Too many unresolved texts in this tab. The text was not sent.",
 });
 
@@ -120,56 +122,102 @@ export function createManualSmsSender(deps: ManualSmsSenderDeps) {
     return store.isScopeMounted(r.scopeKey) || !label ? message : `Text to ${label} ${verdict}: ${message}`;
   };
 
+  /** Pass only scope fields. An outdated check can neither grant access nor revoke a later attempt. */
+  async function check(record: PendingSmsRecord): Promise<boolean> {
+    if (!store.isAuthorityCurrent(record)) return false;
+    const { organizationId, actorId, viewerId, contactType, contactId } = record.snapshot;
+    try {
+      return await deps.checkAccess({ organizationId, actorId, viewerId, contactType, contactId }) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function permitted(record: PendingSmsRecord, allowed: boolean | "deadline", outcome?: SmsSendOutcome) {
+    if (!store.isAuthorityCurrent(record)) return false;
+    if (allowed === true) return true;
+    store.invalidateScope(record.scopeKey, allowed === "deadline" ? "deadline" : "authority",
+      outcome && { attemptId: record.attemptId, state: outcome.state });
+    return false;
+  }
+
+  // A POST can consume the whole 60 seconds. Any later disclosure still needs a fresh
+  // permission check. Bound that separate read so a failed check cannot strand an attempt.
+  async function verify(record: PendingSmsRecord) {
+    let cancel!: () => void;
+    const limit = new Promise<false>((resolve) => {
+      cancel = schedule(() => resolve(false), SLOW_AFTER_MS);
+    });
+    try {
+      return await Promise.race([check(record), limit]);
+    } finally {
+      cancel();
+    }
+  }
+
   async function reconcile(localId: string) {
-    let waited = 0;
+    const acceptedAt = now();
     for (const at of reconcileAt) {
-      if (at > waited) {
-        await sleep(at - waited);
-        waited = at;
-      }
+      const wait = acceptedAt + at - now();
+      if (wait > 0) await sleep(wait);
       const r = store.get(localId);
-      if (!r || r.state !== "accepted" || !r.receipt || r.canonical || r.observed) return;
+      // Observing a saved ID on one screen does not reconcile the other two.
+      if (!r || r.state !== "accepted" || !r.receipt || r.canonical || !permitted(r, await verify(r))) return;
       const seq = store.nextReadSeq();
+      let raw: unknown;
       try {
-        const raw = await deps.readRow(r.receipt.messageId, r.snapshot.organizationId);
-        if (raw) {
-          const row = matchCanonicalRow(raw, {
-            messageId: r.receipt.messageId,
-            organizationId: r.snapshot.organizationId,
-            contactId: r.snapshot.contactId,
-            actorId: r.snapshot.actorId,
-          });
-          if (row) {
-            store.attachCanonical(localId, row, seq);
-            mark(localId, "canonical");
-          } else {
-            store.markReconcile(localId, "mismatch");
-            store.emitScope(r.scopeKey, "recovery");
-          }
-          return;
-        }
+        raw = await deps.readRow(r.receipt.messageId, r.snapshot.organizationId);
       } catch {
         // A failed read never turns an accepted send into a failure; the next offset retries it.
       }
+      if (!permitted(r, await verify(r))) return;
+      if (raw == null) continue;
+      const row = matchCanonicalRow(raw, {
+        messageId: r.receipt.messageId,
+        providerMessageId: r.receipt.providerMessageId,
+        organizationId: r.snapshot.organizationId,
+        contactType: r.snapshot.contactType,
+        contactId: r.snapshot.contactId,
+        actorId: r.snapshot.actorId,
+      });
+      if (row) {
+        store.attachCanonical(localId, row, seq);
+        mark(localId, "canonical");
+      } else {
+        store.markReconcile(localId, "mismatch");
+        store.emitScope(r.scopeKey, "recovery");
+      }
+      return;
     }
     const r = store.get(localId);
-    if (r && r.state === "accepted" && !r.canonical && !r.observed) {
+    if (r && store.isAuthorityCurrent(r) && r.state === "accepted" && !r.canonical) {
       store.markReconcile(localId, "unavailable");
       store.emitScope(r.scopeKey, "recovery");
     }
   }
 
   function finish(localId: string, attemptId: string, outcome: SmsSendOutcome) {
+    const r = store.get(localId);
+    if (!r || r.attemptId !== attemptId) return;
+    if (r.invalidated) {
+      store.settle(localId, attemptId, outcome);
+      return;
+    }
+    if (r.state !== "sending") return;
+    if (!store.isAuthorityCurrent(r)) {
+      // No receipt, reason from the server, restoration or event survives an authority switch.
+      store.settle(localId, attemptId, r.dispatched && outcome.state !== "not_sent"
+        ? noResponse("transport") : notStarted("authority"));
+      return;
+    }
     const next = store.settle(localId, attemptId, outcome);
-    if (!next) return; // superseded, or cleared by a sign-out / user change
+    if (!next || !store.isAuthorityCurrent(next)) return;
     mark(localId, "settled");
     if (next.state === "accepted") {
       store.emitScope(next.scopeKey, "accepted");
       void reconcile(localId);
       return;
     }
-    // A late result under another identity restores nothing, toasts nothing and wakes nothing.
-    if (!store.isAuthorityCurrent(next)) return;
     if (next.state === "not_sent") {
       store.tryRestore(localId);
       if (next.snapshot.firstUse && next.code === FIRST_CONTACT_REJECTED) store.emitScope(next.scopeKey, "recovery");
@@ -199,40 +247,63 @@ export function createManualSmsSender(deps: ManualSmsSenderDeps) {
       reachDeadline();
     }, Math.max(0, record.deadlineAt - now()));
 
-    let outcome: SmsSendOutcome;
     try {
       const session = await Promise.race([
         Promise.resolve().then(deps.getSession).catch(() => null),
         deadline,
       ]);
-      if (session === "deadline") outcome = notStarted("deadline");
-      else if (!session) outcome = notStarted("session");
-      else {
-        // Immediately before the POST: same generation, actor, organization; not View As; in time.
-        const block = store.dispatchBlock(localId, attemptId, session.userId);
-        if (block === "stale") return;
-        if (block) outcome = notStarted(block);
-        else {
-          store.markDispatched(localId, attemptId);
-          mark(localId, "dispatch");
-          try {
-            const response = await deps.post(manualSmsRequestBody(record.snapshot), session.accessToken, controller.signal);
-            mark(localId, "response");
-            outcome = classifySmsResponse(response.status, response.text, !!record.snapshot.firstUse);
-          } catch {
-            // Aborting the browser request does not prove the server stopped: never "not sent".
-            outcome = noResponse(deadlineReached ? "deadline" : "transport");
-          }
-        }
+      if (!store.isAuthorityCurrent(record)) return finish(localId, attemptId, notStarted("authority"));
+      if (session === "deadline" || !session || session.userId !== record.snapshot.actorId) {
+        store.invalidateScope(record.scopeKey, session === "deadline" ? "deadline" : session ? "authority" : "session");
+        return;
       }
+      const allowed = await Promise.race([check(record), deadline]);
+      if (!permitted(record, allowed)) return finish(localId, attemptId, notStarted("authority"));
+      // The permission read can take time. Recheck all dispatch conditions after it.
+      const block = store.dispatchBlock(localId, attemptId, session.userId);
+      if (block === "stale") return;
+      if (block) return finish(localId, attemptId, notStarted(block));
+
+      store.markDispatched(localId, attemptId);
+      mark(localId, "dispatch");
+      if (!store.isAuthorityCurrent(record)) return finish(localId, attemptId, notStarted("authority"));
+      let outcome: SmsSendOutcome;
+      try {
+        const response = await Promise.race([
+          deps.post(manualSmsRequestBody(record.snapshot), session.accessToken, controller.signal), deadline,
+        ]);
+        if (response === "deadline" || deadlineReached) outcome = noResponse("deadline");
+        else {
+          mark(localId, "response");
+          outcome = classifySmsResponse(response.status, response.text, !!record.snapshot.firstUse);
+        }
+      } catch {
+        // Aborting the browser request does not prove the server stopped: never "not sent".
+        outcome = noResponse(deadlineReached ? "deadline" : "transport");
+      }
+      cancelDeadline();
+      if (store.isAuthorityCurrent(record)) {
+        // A changed destination or conversion still requires a fresh check for the original
+        // contact. Only explicit authorization refusals invalidate without consulting it.
+        const denied = outcome.state === "not_sent" && ((outcome.code === null && outcome.message === "Unauthorized") ||
+          ["ACTOR", "CONTACT_SCOPE", "SEND_SCOPE"].includes(outcome.code ?? ""));
+        permitted(record, !denied && await verify(record), outcome);
+      }
+      finish(localId, attemptId, outcome);
     } finally {
       cancelSlow();
       cancelDeadline();
     }
-    finish(localId, attemptId, outcome);
   }
 
   return {
+    async editIntoComposer(localId: string, sinkId: string | null): Promise<boolean> {
+      const r = store.get(localId);
+      if (!sinkId || !r || r.hidden || r.state !== "not_sent" || r.uncertainty) return false;
+      if (!permitted(r, await verify(r)) || store.get(localId)?.hidden) return false;
+      return store.editIntoComposer(localId, sinkId);
+    },
+
     submit(input: SubmitInput): SubmitResult {
       if (!isOnline()) {
         notify.error(REFUSAL_MESSAGES.offline);

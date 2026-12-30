@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
@@ -11,6 +11,27 @@ export type DbNotification = Tables<"notifications">;
 export const NOTIFICATION_NAVIGATE_EVENT = "agentflow-notification-navigate";
 
 const PAGE_SIZE = 30;
+const SMS_COLUMNS = "id,type,metadata,user_id,organization_id,read,created_at,dismissed_at";
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+type SmsRow = Pick<DbNotification, "id" | "type" | "metadata" | "user_id" | "organization_id" | "read" | "created_at" | "dismissed_at">;
+
+// RLS decides current access. Even an authorized legacy row must never pass its text, name,
+// phone number, event key or untrusted URL into React state, a browser alert or a click.
+function smsAlert(row: SmsRow, recipient: string, agency: string | null): DbNotification | null {
+    if (!agency || row.organization_id !== agency || row.user_id !== recipient ||
+        row.type !== "inbound_sms" || row.dismissed_at) return null;
+    const meta = row.metadata;
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+    const { contact_id, contact_type } = meta;
+    if (typeof contact_id !== "string" || !UUID.test(contact_id) ||
+        (contact_type !== "lead" && contact_type !== "client" && contact_type !== "recruit")) return null;
+    return {
+        id: row.id, type: row.type, organization_id: agency, user_id: recipient,
+        created_at: row.created_at, read: row.read, dismissed_at: null,
+        title: "New Text Message", body: "", event_key: "", metadata: { contact_id, contact_type },
+        action_label: "View Contact", action_url: `/${contact_type}s/${contact_id}`,
+    };
+}
 
 interface NotificationContextType {
     notifications: DbNotification[];
@@ -26,6 +47,8 @@ interface NotificationContextType {
     loadMore: () => Promise<void>;
     /** Keyset-paged older UNREAD rows — server-backed, so unread beyond the loaded window stay reachable. */
     loadMoreUnread: () => Promise<void>;
+    openSms: (n: DbNotification, onOpen: (current: DbNotification) => void) => Promise<void>;
+    watchSms: (n: DbNotification, allow: () => void) => () => void;
     markRead: (id: string) => Promise<void>;
     markAllRead: () => Promise<void>;
     /** Soft dismissal — sets dismissed_at; the row (and its event_key) survives until retention. */
@@ -44,6 +67,8 @@ const NotificationContext = createContext<NotificationContextType>({
     retry: () => { },
     loadMore: async () => { },
     loadMoreUnread: async () => { },
+    openSms: async () => { },
+    watchSms: () => () => { },
     markRead: async () => { },
     markAllRead: async () => { },
     dismissNotification: async () => { },
@@ -67,7 +92,9 @@ function dedupeById(items: DbNotification[]): DbNotification[] {
  */
 const SAFE_CURSOR_VALUE = /^[^,()\s]+$/;
 
-function keysetFilter(cursor: DbNotification): string | null {
+type Cursor = Pick<DbNotification, "id" | "created_at">;
+
+function keysetFilter(cursor: Cursor): string | null {
     const ts = cursor.created_at;
     const id = cursor.id;
     if (!SAFE_CURSOR_VALUE.test(ts) || !SAFE_CURSOR_VALUE.test(id)) return null;
@@ -79,7 +106,20 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     // below must match it. `useAuth().profile` is swapped for the VIEWED agent under "View As",
     // so reading it here let the viewed agent's `push_notifications_enabled` decide whether the
     // OPERATOR's browser shows push alerts for the operator's own notifications.
-    const { user, realProfile } = useAuth();
+    const { user: sessionUser, realProfile, profile, isImpersonating } = useAuth();
+    const user = realProfile?.id === sessionUser?.id && realProfile?.status === "Active" ? sessionUser : null;
+    const actor = user?.id;
+    const viewer = profile?.id;
+    const agency = realProfile?.organization_id;
+    const role = realProfile?.role;
+    const operator = !!actor && viewer === actor && !isImpersonating && profile?.organization_id === agency;
+    const smsAgency = operator && agency ? agency : null;
+    const superAdmin = realProfile?.is_super_admin;
+    // Object identity distinguishes a departure and return to the same account. Keep the
+    // provider mounted: its children include the live phone.
+    const identity = useMemo(() => ({ actor, viewer, agency, role, operator, smsAgency, superAdmin }),
+        [actor, viewer, agency, role, operator, smsAgency, superAdmin]);
+    const currentIdentity = useRef<typeof identity | null>(identity);
     const [notifications, setNotifications] = useState<DbNotification[]>([]);
     const [unreadCount, setUnreadCount] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
@@ -95,8 +135,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     // Independent keyset cursors — the All stream and the Unread stream each advance ONLY from
     // their own successful page responses, never from the combined loaded array (an older
     // unread-only row must not drag the All cursor past unfetched read rows).
-    const allCursorRef = useRef<DbNotification | null>(null);
-    const unreadCursorRef = useRef<DbNotification | null>(null);
+    const allCursorRef = useRef<Cursor | null>(null);
+    const unreadCursorRef = useRef<Cursor | null>(null);
     // Bumped on every state-changing Realtime event: a first-page/count snapshot that STARTED
     // before the event is stale and must not overwrite it.
     const realtimeEpochRef = useRef(0);
@@ -125,6 +165,119 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         fetchGenerationRef.current += 1;
     }, []);
 
+    useLayoutEffect(() => {
+        currentIdentity.current = identity;
+        loadedIdsRef.current.clear();
+        allCursorRef.current = unreadCursorRef.current = null;
+        hasCommittedFirstPageRef.current = false;
+        setNotifications([]);
+        setUnreadCount(0);
+        setIsLoading(true);
+        setLoadError(false);
+        setHasMore(false);
+        return () => {
+            currentIdentity.current = null;
+            invalidateInFlightFetches();
+        };
+    }, [identity, invalidateInFlightFetches]);
+
+    const visibleRows = useCallback((rows: DbNotification[]) => rows
+        .map(n => n.type === "inbound_sms" ? smsAlert(n, identity.actor, identity.smsAgency) : n)
+        .filter((n): n is DbNotification => n !== null), [identity]);
+
+    // A Realtime payload or an old OS alert is a hint, never proof of current ownership.
+    const verifySms = useCallback(async (n: DbNotification) => {
+        const expected = smsAlert(n, identity.actor, identity.smsAgency);
+        if (!expected || currentIdentity.current !== identity) return null;
+        try {
+            const { data, error } = await supabase.from("notifications").select(SMS_COLUMNS)
+                .eq("id", expected.id).eq("user_id", identity.actor).eq("organization_id", identity.smsAgency)
+                .eq("type", "inbound_sms").is("dismissed_at", null).maybeSingle();
+            if (error || !data || data.id !== expected.id || currentIdentity.current !== identity) return null;
+            const current = smsAlert(data, identity.actor, identity.smsAgency);
+            return current?.action_url === expected.action_url ? current : null;
+        } catch {
+            return null;
+        }
+    }, [identity]);
+
+    const forgetSms = useCallback((id: string) => {
+        if (!loadedIdsRef.current.has(id)) return;
+        realtimeEpochRef.current += 1;
+        loadedIdsRef.current.delete(id);
+        if (notificationsRef.current.some(n => n.id === id && !n.read)) {
+            setUnreadCount(c => Math.max(0, c - 1));
+        }
+        setNotifications(prev => prev.filter(n => n.id !== id));
+    }, []);
+
+    // The provider outlives the drawer. An old page is not evidence when it reopens.
+    // Batch mounted rows only, recheck while open, and never refresh the entire inbox on a timer.
+    const watchSms = useMemo(() => {
+        type Watch = { n: DbNotification; allow: () => void };
+        const watching = new Set<Watch>();
+        let timer: number;
+        let running = false;
+        const check = async (batch: Watch[]) => {
+            const visible = new Map<string, string>();
+            const controller = new AbortController();
+            const timeout = window.setTimeout(() => controller.abort(), 3000);
+            try {
+                const { data, error } = await supabase.from("notifications").select(SMS_COLUMNS)
+                    .eq("user_id", identity.actor).eq("organization_id", identity.smsAgency)
+                    .eq("type", "inbound_sms").is("dismissed_at", null)
+                    .in("id", batch.map(w => w.n.id)).abortSignal(controller.signal);
+                if (!error && !controller.signal.aborted) for (const row of data ?? []) {
+                    const checked = smsAlert(row, identity.actor, identity.smsAgency);
+                    if (checked) visible.set(checked.id, checked.action_url);
+                }
+            } catch { /* unavailable rows stay hidden */ }
+            finally { window.clearTimeout(timeout); }
+            if (currentIdentity.current !== identity) return;
+            for (const w of batch) {
+                if (!watching.has(w)) continue;
+                if (w.n.action_url && visible.get(w.n.id) === w.n.action_url) w.allow();
+                else forgetSms(w.n.id);
+            }
+        };
+        const run = async () => {
+            if (!watching.size || currentIdentity.current !== identity) return;
+            const rows = [...watching];
+            running = true;
+            if (document.visibilityState === "visible") {
+                const checks: Promise<void>[] = [];
+                for (let i = 0; i < rows.length; i += PAGE_SIZE) checks.push(check(rows.slice(i, i + PAGE_SIZE)));
+                await Promise.all(checks);
+            }
+            running = false;
+            const added = [...watching].some(w => !rows.includes(w));
+            if (watching.size) timer = window.setTimeout(run, added ? 0 : 12_000);
+        };
+        return (n: DbNotification, allow: () => void) => {
+            if (!identity.smsAgency || currentIdentity.current !== identity) return () => {};
+            const w = { n, allow };
+            watching.add(w);
+            if (!running) {
+                window.clearTimeout(timer);
+                timer = window.setTimeout(run, 0);
+            }
+            return () => {
+                watching.delete(w);
+                if (!watching.size) window.clearTimeout(timer);
+            };
+        };
+    }, [identity, forgetSms]);
+
+    const openSms = useCallback(async (n: DbNotification, onOpen: (current: DbNotification) => void) => {
+        const checked = await verifySms(n);
+        if (currentIdentity.current !== identity) return;
+        if (checked) onOpen(checked);
+        else {
+            forgetSms(n.id);
+            toast.error("This text notification is unavailable.");
+        }
+    }, [identity, verifySms, forgetSms]);
+
     const requestPushPermission = useCallback(async (): Promise<NotificationPermission | "unsupported"> => {
         if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
         if (Notification.permission === "default") {
@@ -151,14 +304,19 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 icon: "/favicon.ico",
                 tag: n.id,
             });
+            const navigate = (current: DbNotification) => {
+                if (current.action_url && isInternalAppPath(current.action_url)) {
+                    window.dispatchEvent(
+                        new CustomEvent(NOTIFICATION_NAVIGATE_EVENT, { detail: { path: current.action_url } }),
+                    );
+                }
+            };
             alert.onclick = () => {
                 try {
+                    if (currentIdentity.current !== identity) return;
                     window.focus();
-                    if (n.action_url && isInternalAppPath(n.action_url)) {
-                        window.dispatchEvent(
-                            new CustomEvent(NOTIFICATION_NAVIGATE_EVENT, { detail: { path: n.action_url } }),
-                        );
-                    }
+                    if (n.type === "inbound_sms") void openSms(n, navigate);
+                    else navigate(n);
                     alert.close();
                 } catch {
                     // focus/navigation support varies by browser — never throw from the handler
@@ -167,22 +325,23 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         } catch (err) {
             console.warn("Browser push failed:", err);
         }
-    }, []);
+    }, [identity, openSms]);
 
     const fetchUnreadCount = useCallback(async (): Promise<number | null> => {
         if (!user) return null;
-        const { count, error } = await supabase
+        const query = supabase
             .from("notifications")
             .select("id", { count: "exact", head: true })
             .eq("user_id", user.id)
             .eq("read", false)
             .is("dismissed_at", null);
+        const { count, error } = await (smsAgency ? query : query.neq("type", "inbound_sms"));
         if (error) {
             console.error("Failed to fetch unread count:", error);
             return null;
         }
         return count ?? 0;
-    }, [user]);
+    }, [user, smsAgency]);
 
     /**
      * Authoritative count refresh (used when a realtime event concerns an unloaded row).
@@ -197,6 +356,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             setUnreadCount(count);
         }
     }, [fetchUnreadCount]);
+
+    const pageQuery = useCallback(() => {
+        const query = supabase.from("notifications").select("*")
+            .eq("user_id", identity.actor).is("dismissed_at", null);
+        return identity.smsAgency ? query : query.neq("type", "inbound_sms");
+    }, [identity]);
 
     /**
      * First page + count. As a reconciliation (silent) this is AUTHORITATIVE: the list resets to
@@ -222,11 +387,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
 
         const [pageRes, count] = await Promise.all([
-            supabase
-                .from("notifications")
-                .select("*")
-                .eq("user_id", user.id)
-                .is("dismissed_at", null)
+            pageQuery()
                 .order("created_at", { ascending: false })
                 .order("id", { ascending: false })
                 .limit(PAGE_SIZE),
@@ -255,13 +416,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             // page exists. Before that, this fetch is the latest owner of a still-loading screen
             // (starting it invalidated the visible initial load), so it must settle into the
             // normal Retry error state — never leave the skeleton up forever.
-            if (opts?.silent && hasCommittedFirstPageRef.current) return;
+            if (opts?.silent && hasCommittedFirstPageRef.current) {
+                for (const n of notificationsRef.current) if (n.type === "inbound_sms") forgetSms(n.id);
+                return;
+            }
             setLoadError(true);
             setIsLoading(false);
             return;
         }
 
-        const page = (pageRes.data ?? []) as DbNotification[];
+        const rows = pageRes.data ?? [];
+        const page = visibleRows(rows);
         setNotifications(page);
         loadedIdsRef.current = new Set(page.map((n) => n.id));
         if (countSeq === countSeqRef.current) setUnreadCount(count);
@@ -271,20 +436,21 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         // this anchor is gap-free; starting from null instead would make the first "Load more
         // unread" click refetch (and dedupe away) rows this page already delivered, a pure no-op.
         // Null only when the page holds no unread rows (every unread row is then still unfetched).
-        allCursorRef.current = page.length > 0 ? page[page.length - 1] : null;
-        let oldestUnreadOnPage: DbNotification | null = null;
-        for (let i = page.length - 1; i >= 0; i -= 1) {
-            if (!page[i].read) {
-                oldestUnreadOnPage = page[i];
+        const last = rows[rows.length - 1];
+        allCursorRef.current = last ? { id: last.id, created_at: last.created_at } : null;
+        let oldestUnreadOnPage: Cursor | null = null;
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+            if (!rows[i].read) {
+                oldestUnreadOnPage = { id: rows[i].id, created_at: rows[i].created_at };
                 break;
             }
         }
         unreadCursorRef.current = oldestUnreadOnPage;
         hasCommittedFirstPageRef.current = true;
-        setHasMore(page.length === PAGE_SIZE);
+        setHasMore(rows.length === PAGE_SIZE);
         setLoadError(false);
         setIsLoading(false);
-    }, [user, fetchUnreadCount]);
+    }, [user, fetchUnreadCount, pageQuery, visibleRows, forgetSms]);
 
     const fetchOlderPage = useCallback(async (unreadOnly: boolean) => {
         if (!user) return;
@@ -293,11 +459,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const cursorRow = unreadOnly ? unreadCursorRef.current : allCursorRef.current;
         const generation = fetchGenerationRef.current;
 
-        let query = supabase
-            .from("notifications")
-            .select("*")
-            .eq("user_id", user.id)
-            .is("dismissed_at", null);
+        let query = pageQuery();
         if (unreadOnly) query = query.eq("read", false);
         if (cursorRow) {
             const filter = keysetFilter(cursorRow);
@@ -319,15 +481,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             toast.error("Couldn't load earlier notifications.");
             return;
         }
-        const page = (data ?? []) as DbNotification[];
-        if (page.length > 0) {
-            const last = page[page.length - 1];
+        const rows = data ?? [];
+        const page = visibleRows(rows);
+        if (rows.length > 0) {
+            const { id, created_at } = rows[rows.length - 1];
+            const last = { id, created_at };
             if (unreadOnly) unreadCursorRef.current = last;
             else allCursorRef.current = last;
         }
         setNotifications((prev) => dedupeById([...prev, ...page]));
-        if (!unreadOnly) setHasMore(page.length === PAGE_SIZE);
-    }, [user]);
+        if (!unreadOnly) setHasMore(rows.length === PAGE_SIZE);
+    }, [user, pageQuery, visibleRows]);
 
     const loadMore = useCallback(async () => {
         if (isLoadingMore) return;
@@ -369,17 +533,27 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         hasCommittedFirstPageRef.current = false;
         void fetchFirstPage();
 
+        let active = true;
+        const pending = new Set<string>();
+        const live = () => active && currentIdentity.current === identity;
+
         const channel = supabase
             .channel(`notifications:${user.id}`)
             .on(
                 "postgres_changes",
                 { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
-                (payload) => {
-                    const fresh = payload.new as DbNotification;
-                    if (fresh.dismissed_at) return;
+                async (payload) => {
+                    let fresh = payload.new as DbNotification;
+                    if (!live() || fresh.dismissed_at || fresh.user_id !== user.id) return;
                     // Dedupe decided against the imperative id set (not inside a setState updater),
                     // so same-tick duplicate deliveries cannot double-count or double-push.
-                    if (loadedIdsRef.current.has(fresh.id)) return;
+                    if (loadedIdsRef.current.has(fresh.id) || pending.has(fresh.id)) return;
+                    if (fresh.type === "inbound_sms") {
+                        pending.add(fresh.id);
+                        const checked = await verifySms(fresh);
+                        if (!pending.delete(fresh.id) || !live() || !checked || loadedIdsRef.current.has(fresh.id)) return;
+                        fresh = checked;
+                    }
                     realtimeEpochRef.current += 1;
                     loadedIdsRef.current.add(fresh.id);
                     setNotifications((prev) => (prev.some((n) => n.id === fresh.id) ? prev : [fresh, ...prev]));
@@ -391,8 +565,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 "postgres_changes",
                 { event: "UPDATE", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
                 (payload) => {
+                    if (!live()) return;
                     const updated = payload.new as DbNotification;
                     const prevItem = notificationsRef.current.find((n) => n.id === updated.id);
+                    if (updated.type === "inbound_sms" || prevItem?.type === "inbound_sms") {
+                        pending.delete(updated.id);
+                        if (!identity.smsAgency) return;
+                        if (prevItem) forgetSms(updated.id);
+                        // Reconcile from RLS instead of replacing a sanitized row with raw payload text.
+                        void fetchFirstPage({ silent: true });
+                        return;
+                    }
                     if (!prevItem) {
                         // The row isn't in the loaded window — its read/dismiss change still moves the
                         // authoritative unread count, so re-fetch it rather than leaving it stale.
@@ -417,6 +600,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 { event: "DELETE", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
                 (payload) => {
                     const deleted = payload.old as { id: string };
+                    if (!live()) return;
+                    pending.delete(deleted.id);
                     if (!loadedIdsRef.current.has(deleted.id)) return;
                     realtimeEpochRef.current += 1;
                     loadedIdsRef.current.delete(deleted.id);
@@ -424,6 +609,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 },
             )
             .subscribe((status) => {
+                if (!live()) return;
                 if (status === "SUBSCRIBED") {
                     // Reconcile on EVERY (re)connect, including the first: rows inserted between the
                     // initial fetch and the subscription becoming live would otherwise be lost.
@@ -437,45 +623,32 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         channelRef.current = channel;
 
         const reconcile = () => {
-            if (document.visibilityState === "visible") void fetchFirstPage({ silent: true });
+            if (live() && document.visibilityState === "visible") void fetchFirstPage({ silent: true });
         };
         window.addEventListener("focus", reconcile);
+        window.addEventListener("online", reconcile);
         document.addEventListener("visibilitychange", reconcile);
 
         return () => {
+            active = false;
             // A late response for this user must never repopulate state after logout / user switch.
             invalidateInFlightFetches();
             window.removeEventListener("focus", reconcile);
+            window.removeEventListener("online", reconcile);
             document.removeEventListener("visibilitychange", reconcile);
             if (channelRef.current) {
                 supabase.removeChannel(channelRef.current);
                 channelRef.current = null;
             }
         };
-    }, [user, fetchFirstPage, maybeFireBrowserPush, refreshUnreadCount, invalidateInFlightFetches]);
-
-    // Clear state on logout (and invalidate any still-in-flight fetches; both cursors reset).
-    useEffect(() => {
-        if (!user) {
-            invalidateInFlightFetches();
-            loadedIdsRef.current = new Set();
-            allCursorRef.current = null;
-            unreadCursorRef.current = null;
-            hasCommittedFirstPageRef.current = false;
-            setNotifications([]);
-            setUnreadCount(0);
-            setIsLoading(true);
-            setLoadError(false);
-            setHasMore(false);
-        }
-    }, [user, invalidateInFlightFetches]);
+    }, [user, identity, fetchFirstPage, maybeFireBrowserPush, refreshUnreadCount, invalidateInFlightFetches, verifySms, forgetSms]);
 
     // Optimistic mutations with TARGETED rollback: failures revert only what the action touched
     // (functional updates), never a whole-state snapshot — so a Realtime insert/update that
     // arrived while the request was pending survives the failure.
 
     const markRead = useCallback(async (id: string) => {
-        if (!user) return;
+        if (!user || !identity.operator || currentIdentity.current !== identity) return;
         const target = notificationsRef.current.find((n) => n.id === id);
         if (!target || target.read) return;
         setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
@@ -485,16 +658,16 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             .update({ read: true })
             .eq("id", id)
             .eq("user_id", user.id);
-        if (error) {
+        if (error && currentIdentity.current === identity) {
             console.error("Failed to mark notification as read:", error);
             setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: false } : n)));
             setUnreadCount((c) => c + 1);
             toast.error("Couldn't mark the notification as read.");
         }
-    }, [user]);
+    }, [user, identity]);
 
     const markAllRead = useCallback(async () => {
-        if (!user) return;
+        if (!user || !identity.operator || currentIdentity.current !== identity) return;
         // Only the rows that were unread AT ACTION TIME are touched — a row inserted while the
         // request is pending is neither flipped optimistically nor reverted on failure.
         const affectedIds = new Set(notificationsRef.current.filter((n) => !n.read).map((n) => n.id));
@@ -506,17 +679,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             .eq("user_id", user.id)
             .eq("read", false)
             .is("dismissed_at", null);
-        if (error) {
+        if (error && currentIdentity.current === identity) {
             console.error("Failed to mark all notifications as read:", error);
             setNotifications((prev) => prev.map((n) => (affectedIds.has(n.id) ? { ...n, read: false } : n)));
             // The true prior count may include unloaded rows — recover it authoritatively.
             void refreshUnreadCount();
             toast.error("Couldn't mark all notifications as read.");
         }
-    }, [user, refreshUnreadCount]);
+    }, [user, identity, refreshUnreadCount]);
 
     const dismissNotification = useCallback(async (id: string) => {
-        if (!user) return;
+        if (!user || !identity.operator || currentIdentity.current !== identity) return;
         const target = notificationsRef.current.find((n) => n.id === id);
         if (!target) return;
         loadedIdsRef.current.delete(id);
@@ -527,15 +700,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             .update({ dismissed_at: new Date().toISOString() })
             .eq("id", id)
             .eq("user_id", user.id);
-        if (error) {
+        if (error && currentIdentity.current === identity) {
             console.error("Failed to dismiss notification:", error);
+            if (target.type === "inbound_sms" && !await verifySms(target)) return;
+            if (currentIdentity.current !== identity) return;
             loadedIdsRef.current.add(id);
             // Re-insert just the dismissed row (grouping re-sorts by created_at).
             setNotifications((prev) => (prev.some((n) => n.id === id) ? prev : [...prev, target]));
             if (!target.read) setUnreadCount((c) => c + 1);
             toast.error("Couldn't delete the notification.");
         }
-    }, [user]);
+    }, [user, identity, verifySms]);
 
     return (
         <NotificationContext.Provider
@@ -550,6 +725,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 retry,
                 loadMore,
                 loadMoreUnread,
+                openSms,
+                watchSms,
                 markRead,
                 markAllRead,
                 dismissNotification,

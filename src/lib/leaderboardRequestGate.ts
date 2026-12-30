@@ -31,9 +31,9 @@ export interface LeaderboardLoadResult<T> {
 
 export type LeaderboardRunResult<T> =
   | { status: "ok"; data: T }
-  | { status: "failed"; kind: LeaderboardFailureKind; retryAt: number }
+  | { status: "failed"; kind: LeaderboardFailureKind; retryAt: number; denied?: boolean }
   /** The endpoint is in backoff / maintenance: nothing was sent. */
-  | { status: "blocked"; reason: "cooldown"; kind: LeaderboardFailureKind; retryAt: number }
+  | { status: "blocked"; reason: "cooldown"; kind: LeaderboardFailureKind; retryAt: number; denied?: boolean }
   /** Too soon after the previous request: nothing was sent; the status is unchanged. */
   | { status: "blocked"; reason: "throttled"; availableAt: number }
   /** The tab is hidden or offline: nothing was sent; load again when it is visible and online. */
@@ -97,7 +97,11 @@ export function canAutoRefreshLeaderboard(): boolean {
   return isPageActive();
 }
 
+const denialFlag = (denied?: boolean) => denied ? { denied: true } : {};
+
 type EndpointState = {
+  /** Preserve a definite denial through backoff without retaining any response data. */
+  denied?: boolean;
   failures: number;
   blockedUntil: number;
   kind: LeaderboardFailureKind | null;
@@ -133,9 +137,9 @@ export class LeaderboardRequestGate {
   }
 
   /** Active backoff / maintenance hold for an endpoint, if any. */
-  cooldown(endpoint: LeaderboardEndpoint): { kind: LeaderboardFailureKind; until: number } | null {
+  cooldown(endpoint: LeaderboardEndpoint): { kind: LeaderboardFailureKind; until: number; denied?: boolean } | null {
     const s = this.state(endpoint);
-    return s.kind && this.now() < s.blockedUntil ? { kind: s.kind, until: s.blockedUntil } : null;
+    return s.kind && this.now() < s.blockedUntil ? { kind: s.kind, until: s.blockedUntil, ...denialFlag(s.denied) } : null;
   }
 
   /** Earliest automatic start: 15 s after any start, and longer after slow responses. */
@@ -270,7 +274,7 @@ export class LeaderboardRequestGate {
       return now < availableAt ? { status: "blocked", reason: "throttled", availableAt } : null;
     }
     const hold = this.cooldown(endpoint);
-    if (hold) return { status: "blocked", reason: "cooldown", kind: hold.kind, retryAt: hold.until };
+    if (hold) return { status: "blocked", reason: "cooldown", kind: hold.kind, retryAt: hold.until, ...denialFlag(hold.denied) };
     if (mode === "auto") {
       const availableAt = this.autoAvailableAt(endpoint);
       if (now < availableAt) return { status: "blocked", reason: "throttled", availableAt };
@@ -321,11 +325,12 @@ export class LeaderboardRequestGate {
         controller.abort();
         result = this.fail(s, "timeout");
       } else if (response?.error || response?.data == null) {
-        result = this.fail(s, classifyLeaderboardFailure(response?.error ?? null));
+        result = this.fail(s, classifyLeaderboardFailure(response?.error ?? null), response?.error?.code === "42501");
       } else {
         s.failures = 0;
         s.blockedUntil = 0;
         s.kind = null;
+        s.denied = false;
         result = { status: "ok", data: response.data };
       }
     } catch (error) {
@@ -343,11 +348,12 @@ export class LeaderboardRequestGate {
     this.next();
   }
 
-  private fail(s: EndpointState, kind: LeaderboardFailureKind): LeaderboardRunResult<never> {
+  private fail(s: EndpointState, kind: LeaderboardFailureKind, denied = false): LeaderboardRunResult<never> {
     s.failures = Math.min(s.failures + 1, 10);
     s.kind = kind;
+    s.denied = denied;
     s.blockedUntil = this.now() + leaderboardRetryDelayMs(kind, s.failures, this.random);
-    return { status: "failed", kind, retryAt: s.blockedUntil };
+    return { status: "failed", kind, retryAt: s.blockedUntil, ...denialFlag(denied) };
   }
 
   private next(): void {

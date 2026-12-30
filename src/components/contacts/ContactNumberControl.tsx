@@ -42,7 +42,7 @@ function DialerDetails({ model, data, management }: {
 }) {
  const [open, setOpen] = useState(false);
  const trigger = useRef<HTMLButtonElement>(null);
- const reply = model.data?.reply;
+ const reply = model.smsAccess ? model.data?.reply : null;
  return <AssignedNumberDetails data={data} action={
   <Button ref={trigger} size="sm" variant="ghost" className="h-7 px-2" onClick={() => setOpen(true)}>Manage</Button>
  }>
@@ -50,9 +50,9 @@ function DialerDetails({ model, data, management }: {
    Last reply received on {formatPhoneNumber(reply.number)}.{" "}
    <Button variant="link" className="h-6 px-1 text-xs" disabled={!reply.id || reply.readiness !== "ready"} onClick={() => model.chooseOneText(reply)}>Reply once</Button>
   </p>}
-  {open && <ChangeNumberModal open onOpenChange={setOpen} onClosed={() => trigger.current?.focus()}
+  {open && <ChangeNumberModal isSmsCurrent={model.isSmsCurrent} smsAccess={model.smsAccess} visit={model.visit} open onOpenChange={setOpen} onClosed={() => trigger.current?.focus()}
    contactId={model.contactId!} type={model.type!} generation={data.generation}
-   dialerManagement={management} onChanged={() => void model.refresh()}
+   dialerManagement={management} onChanged={revoked => { if (revoked) model.revokeSms(); void model.refresh(); }}
    onOnce={(kind, choice) => { if (kind === "one_text") model.chooseOneText(choice); }} />}
  </AssignedNumberDetails>;
 }
@@ -75,19 +75,19 @@ export function ContactNumberControl({model,phone,name,variant="composer",assign
    : null;
  }
  if(details){
-  const data = assignedPreview ?? model.data;
+  const data = model.smsAccess ? assignedPreview ?? model.data : model.data;
   return dialerManagement
    ? <DialerDetails key={JSON.stringify([dialerManagement.visitKey, model.contactId, contactNumberRevision(data)])} model={model} data={data} management={dialerManagement} />
    : <AssignedNumberDetails data={data} />;
  }
  const sms=model.sender;const review=model.data.history==="needs_review"||model.data.sms.state==="needs_review";
  return <div className="rounded-md border border-border bg-muted/20 p-2 text-xs" role="group" aria-label="Contact numbers">
-  <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span>Calls <strong>{model.data.voice.number??"Eligible rotation"}</strong></span><span>Texts <strong>{sms?.number??"Review required"}</strong>{model.override&&" · once"}</span>
+  <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span>Calls <strong>{model.data.voice.number??"Eligible rotation"}</strong></span>{model.smsAccess && <span>Texts <strong>{sms?.number??"Review required"}</strong>{model.override&&" · once"}</span>}
    <Button ref={trigger} size="sm" variant="ghost" className="ml-auto h-7" onClick={()=>setOpen(true)}>Change</Button>
   </div>
-  <p className="mt-1 text-muted-foreground">{review&&!model.override?"Number history needs review.":readinessLabels[sms?.readiness??"unavailable"]??"Number unavailable"}</p>
-  {model.data.reply&&<p className="mt-1 text-muted-foreground">Last reply received on {model.data.reply.number}. <Button variant="link" className="h-6 px-1 text-xs" disabled={model.data.reply.readiness!=="ready"} onClick={()=>model.chooseOneText(model.data!.reply!)}>Reply once</Button></p>}
+  <p className="mt-1 text-muted-foreground">{!model.smsAccess?"Texting unavailable.":review&&!model.override?"Number history needs review.":readinessLabels[sms?.readiness??"unavailable"]??"Number unavailable"}</p>
+  {model.smsAccess&&model.data.reply&&<p className="mt-1 text-muted-foreground">Last reply received on {model.data.reply.number}. <Button variant="link" className="h-6 px-1 text-xs" disabled={model.data.reply.readiness!=="ready"} onClick={()=>model.chooseOneText(model.data!.reply!)}>Reply once</Button></p>}
   {model.override&&<Button variant="link" className="h-6 px-0 text-xs" onClick={()=>model.chooseOneText(null)}>Keep permanent texting number</Button>}
-  <ChangeNumberModal onClosed={()=>trigger.current?.focus()} open={open} onOpenChange={setOpen} contactId={model.contactId} type={model.type} generation={model.data.generation} onChanged={()=>void model.refresh()} onOnce={(kind,choice)=>{if(kind==="one_text")model.chooseOneText(choice);else if(phone&&choice.id)dispatchQuickCall({contactId:model.contactId!,type:model.type!,phone,name:name??"Contact",fromNumber:choice.number??undefined,oneCallNumberId:choice.id});}}/>
+  <ChangeNumberModal key={JSON.stringify([model.visit,model.smsAccess,model.data.generation])} isSmsCurrent={model.isSmsCurrent} smsAccess={model.smsAccess} visit={model.visit} onClosed={()=>trigger.current?.focus()} open={open} onOpenChange={setOpen} contactId={model.contactId} type={model.type} generation={model.data.generation} onChanged={revoked => { if (revoked) model.revokeSms(); void model.refresh(); }} onOnce={(kind,choice)=>{if(kind==="one_text")model.chooseOneText(choice);else if(phone&&choice.id)dispatchQuickCall({contactId:model.contactId!,type:model.type!,phone,name:name??"Contact",fromNumber:choice.number??undefined,oneCallNumberId:choice.id});}}/>
  </div>;
 }

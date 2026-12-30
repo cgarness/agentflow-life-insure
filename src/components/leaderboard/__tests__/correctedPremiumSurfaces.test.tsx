@@ -64,7 +64,7 @@ async function surfaces(stage: Record<string, unknown>, fixture: Record<string, 
   h.stage = stage;
   const signal = new AbortController().signal;
   const snapshot = await loadPerformanceSnapshot("This Month", null, (stage.snapshot as { organization_id: string }).organization_id, signal);
-  const wins = await loadPerformanceWins(null, signal);
+  const wins = await loadPerformanceWins(signal);
   const summary = await loadPerformanceSummary("month", "own", fixture.actor as string, signal);
   expect(snapshot.error).toBeNull();
   expect(wins.error).toBeNull();

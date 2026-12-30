@@ -38,10 +38,9 @@ export type SmsSendOutcome =
 
 const ReceiptSchema = z.object({
   success: z.literal(true),
-  message_id: z.string().uuid(),
-  // The legacy path echoes "" when Twilio omits a sid; the dispatcher always sends an SM… sid.
-  provider_message_id: z.string().max(64),
-  status: z.string().min(1).max(40),
+  message_id: z.string().uuid().refine((id) => id !== "00000000-0000-0000-0000-000000000000"),
+  provider_message_id: z.string().regex(/^SM[0-9a-f]{32}$/i),
+  status: z.string().max(40).refine((status) => !!status.trim()),
   replayed: z.boolean().optional(),
 });
 
@@ -198,21 +197,28 @@ export type CanonicalSmsRow = z.infer<typeof CanonicalSmsRowSchema>;
 
 /**
  * Accept a read-back row only when it is exactly the receipt's row, in the captured organization,
- * linked to the captured contact (`contact_id`, or `lead_id` for leads and legacy rows) and created
- * by the captured actor. Anything else is never shown in the pending item's place.
+ * linked to the captured typed contact and provider receipt, and created by the captured actor.
+ * Only a legacy lead with no current contact may use lead_id as its link.
  */
 export function matchCanonicalRow(
   raw: unknown,
-  expected: { messageId: string; organizationId: string; contactId: string; actorId: string },
+  expected: {
+    messageId: string; providerMessageId: string; organizationId: string; actorId: string;
+    contactId: string; contactType: "lead" | "client" | "recruit";
+  },
 ): CanonicalSmsRow | null {
   const parsed = CanonicalSmsRowSchema.safeParse(raw);
   if (!parsed.success) return null;
   const row = parsed.data;
-  const linked = row.contact_id === expected.contactId || row.lead_id === expected.contactId;
+  const linked = row.contact_id !== null
+    ? row.contact_id === expected.contactId && row.contact_type === expected.contactType
+    : expected.contactType === "lead" && row.lead_id === expected.contactId &&
+      (row.contact_type === null || row.contact_type === "lead");
   return row.id === expected.messageId &&
     row.direction === "outbound" &&
     row.organization_id === expected.organizationId &&
     row.created_by === expected.actorId &&
+    row.provider_message_id === expected.providerMessageId &&
     linked
     ? row
     : null;

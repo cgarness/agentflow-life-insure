@@ -1,3 +1,194 @@
+# AgentFlow 09 · Access and permissions on the existing SMS system
+
+December 30, 2026 Pacific · Owner Codex for Chris Garness · Chris approved local work, isolated checks and updating draft #566 with related test fixes. Live release requires a separate decision.
+
+Chris narrowed item 09 to access and permissions. Keep the current Twilio routes, Supabase sender, receiver, consent, STOP handling, manual request format, number provisioning and voice behavior. Shelve the separate receiver, new writer, delivery protocol, queues and backup hosting. Keep their previous work available in the history of draft #566 at `0fa50e505135cd8d412a305e465b90199377836a`. Base the smaller release on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. The Google Sheets item remains passive. No other implementation is active.
+
+## Execution and verification
+
+1. Compare the approved access subset against the current UI, main SQL history and service contracts. Preserve the approved read restrictions, including the typed contact check and number preview visibility. Use the current SMS request shape and original intent identifiers. No service code or configuration changes.
+2. Apply only the listed eleven access migrations to isolated PostgreSQL. Prove access after a transfer, denial on revocation, alert and file visibility, group privacy, recording rights, stale roles and signed-in View As. Preserve call credit. Test both directions with two synthetic agencies. Do not use real messages, phone numbers or invitations.
+3. Verify original message and STOP paths, stable request IDs, correct owners, account changes, reports, exports and existing browser behavior. Run the compiler, application diagnostic comparison, build, focused suites and isolated database checks. Verify the exact candidate tree. Append only to existing draft #566 and require the checks on the new SHA. Do not inherit results from the broader draft.
+4. Compare live versions and migration history read-only. Prepare a reviewed release sequence and a rollback that keeps data and read protections. Do not run a history repair, change Twilio, run hosted tests, create services, merge, deploy or alter production. Existing outage exposure is unchanged.
+
+## Planned paths
+
+The following list sets the maximum file scope for the access changes, test adjustments and documentation. Leave an unnecessary path at main. All listed SQL changes remain isolated until explicit authorization.
+
+- `.github/workflows/automation-sms-eligibility.yml`
+- `.github/workflows/policy-sale-recording.yml`
+- `.github/workflows/reports-backend.yml`
+- `.github/workflows/sms-consent.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `docs/operations/agentflow-09-acceptance.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/agentflow-09-services.mjs`
+- `e2e/automations-local/agentflow-09-services.sh`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/communications-agreement/README.md`
+- `scripts/tests/phone-number-purchases/browser/check.mjs`
+- `scripts/tests/sms-responsiveness/main.tsx`
+- `scripts/tests/sms-responsiveness/measure.mjs`
+- `scripts/tests/sms-responsiveness/stubs/supabase.ts`
+- `scripts/tests/sms-responsiveness/verify-number-preview.mjs`
+- `src/components/contacts/ChangeNumberModal.tsx`
+- `src/components/contacts/ContactFromNumberControl.tsx`
+- `src/components/contacts/ContactNumberControl.tsx`
+- `src/components/contacts/FullScreenContactView.tsx`
+- `src/components/contacts/__tests__/conversationDispositionColors.test.tsx`
+- `src/components/contacts/__tests__/dialerNumberManagement.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewConversation.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewFromNumber.test.tsx`
+- `src/components/conversations/ConversationThread.tsx`
+- `src/components/conversations/ConversationsSidebar.tsx`
+- `src/components/conversations/__tests__/conversationThreadIsolation.test.tsx`
+- `src/components/conversations/__tests__/conversationThreadPendingSms.test.tsx`
+- `src/components/conversations/__tests__/sidebarStaleReload.test.tsx`
+- `src/components/dashboard/__tests__/leaderboardWidget.test.tsx`
+- `src/components/dialer/DialerSmsComposer.tsx`
+- `src/components/dialer/__tests__/dialerSmsComposer.test.tsx`
+- `src/components/leaderboard/LeaderboardBoard.tsx`
+- `src/components/leaderboard/RecentWinsPanel.tsx`
+- `src/components/leaderboard/TVAgencyTotalsStrip.tsx`
+- `src/components/leaderboard/TVBoard.tsx`
+- `src/components/leaderboard/TVMode.tsx`
+- `src/components/leaderboard/__tests__/correctedPremiumSurfaces.test.tsx`
+- `src/components/messaging/MessageComposePanel.tsx`
+- `src/components/messaging/PendingSmsStatus.tsx`
+- `src/components/messaging/__tests__/pendingSmsStatus.test.tsx`
+- `src/components/notifications/NotificationRow.tsx`
+- `src/components/notifications/__tests__/notificationsDrawer.test.tsx`
+- `src/components/search/GlobalSearch.tsx`
+- `src/components/search/__tests__/GlobalSearch.test.tsx`
+- `src/components/settings/AgencyGroupSettings.tsx`
+- `src/components/settings/__tests__/AgencyGroupSettings.test.tsx`
+- `src/components/settings/agency-group/AgencyGroupResourceList.tsx`
+- `src/contexts/NotificationContext.tsx`
+- `src/contexts/__tests__/notificationContext.test.tsx`
+- `src/hooks/__tests__/useAgencyGroup.test.tsx`
+- `src/hooks/__tests__/useContactFromNumber.test.tsx`
+- `src/hooks/__tests__/useContactNumberAffinity.test.tsx`
+- `src/hooks/__tests__/useConversationAccess.test.tsx`
+- `src/hooks/__tests__/useLeaderboardData.test.tsx`
+- `src/hooks/useAgencyGroup.ts`
+- `src/hooks/useContactFromNumber.ts`
+- `src/hooks/useContactNumberAffinity.ts`
+- `src/hooks/useConversationAccess.ts`
+- `src/hooks/useLeaderboardData.ts`
+- `src/hooks/useLeaderboardWidgetStandings.ts`
+- `src/hooks/usePendingSms.ts`
+- `src/integrations/supabase/types.ts`
+- `src/lib/__tests__/leaderboardRequestGate.test.ts`
+- `src/lib/__tests__/performanceContract.test.ts`
+- `src/lib/contact-from-number.ts`
+- `src/lib/leaderboardRequestGate.ts`
+- `src/lib/number-affinity.ts`
+- `src/lib/performanceQueries.ts`
+- `src/lib/sms-intent.ts`
+- `src/lib/sms-send/__tests__/pendingSmsStore.test.ts`
+- `src/lib/sms-send/__tests__/sendManualSms.test.ts`
+- `src/lib/sms-send/__tests__/smsDisplayMerge.test.ts`
+- `src/lib/sms-send/__tests__/smsSendResult.test.ts`
+- `src/lib/sms-send/__tests__/stickyIntent.test.ts`
+- `src/lib/sms-send/manualSmsSender.ts`
+- `src/lib/sms-send/pendingSmsStore.ts`
+- `src/lib/sms-send/sendManualSms.ts`
+- `src/lib/sms-send/smsDisplayMerge.ts`
+- `src/lib/sms-send/smsSendResult.ts`
+- `src/pages/Conversations.tsx`
+- `src/pages/DialerPage.tsx`
+- `src/pages/Leaderboard.tsx`
+- `src/pages/__tests__/conversationsSendContract.test.tsx`
+- `src/pages/__tests__/conversationsViewAs.test.tsx`
+- `src/pages/__tests__/dialerAppointmentSave.test.tsx`
+- `src/pages/__tests__/dialerRingTimeout.test.tsx`
+- `src/pages/__tests__/leaderboardPage.test.tsx`
+- `supabase/migrations/20261224051000_ordinary_sms_contact_scope.sql`
+- `supabase/migrations/20261224180000_sms_preview_scope.sql`
+- `supabase/migrations/20261224200000_manual_sms_contact_access.sql`
+- `supabase/migrations/20261224202000_manual_sms_number_preview.sql`
+- `supabase/migrations/20261224204000_sms_session_read_guards.sql`
+- `supabase/migrations/20261224205000_communications_agreement_subject.sql`
+- `supabase/migrations/20261226204500_agency_group_privacy.sql`
+- `supabase/migrations/20261228185000_conversation_access_revision.sql`
+- `supabase/migrations/20261228190000_scoped_global_search.sql`
+- `supabase/migrations/20261229031500_conversation_inbox_revision.sql`
+- `supabase/migrations/20261230210000_recording_read_scope.sql`
+- `supabase/tests/agency_group_privacy.sql`
+- `supabase/tests/communications_agreement.sql`
+- `supabase/tests/conversation_access_revision.sql`
+- `supabase/tests/conversation_inbox_revision.sql`
+- `supabase/tests/manual_sms_sender_preview.sql`
+- `supabase/tests/ordinary_sms_contact_scope.sql`
+- `supabase/tests/policy_sale_call_links.sql`
+- `supabase/tests/policy_sale_premium_correction.sql`
+- `supabase/tests/recording_read_scope.sql`
+- `supabase/tests/scoped_global_search.sql`
+
+## Return to main
+
+Exclude the following paths from this release by using their exact main contents or leaving draft-only additions out. The old draft commit remains available. No production resource is deleted.
+
+- `docs/operations/sms-writer-recovery.md`
+- `e2e/automations-local/agentflow-09-rollback.mjs`
+- `scripts/tests/automations/inbound-sms-receipt-native.ts`
+- `scripts/tests/automations/inbound-sms-retention.ts`
+- `scripts/tests/automations/manual-sms-handoff-native.ts`
+- `scripts/tests/automations/sms-cutover.test.ts`
+- `scripts/tests/automations/sms-cutover.ts`
+- `scripts/tests/automations/sms-intake-archive.ts`
+- `scripts/tests/automations/sms-intake-recovery.ts`
+- `scripts/tests/automations/sms-intake-service.ts`
+- `scripts/tests/automations/sms-number-protection.ts`
+- `scripts/tests/automations/sms-preview-scope.ts`
+- `services/sms-intake/archive.ts`
+- `services/sms-intake/journal.ts`
+- `services/sms-intake/main.ts`
+- `services/sms-intake/receiver.ts`
+- `services/sms-intake/reconcile.ts`
+- `services/sms-intake/routeInventory.ts`
+- `services/sms-intake/sources.ts`
+- `services/sms-intake/worker.ts`
+- `src/lib/__tests__/numberReconciliation.test.ts`
+- `supabase/config.toml`
+- `supabase/functions/_shared/a2p/numberAttachment.ts`
+- `supabase/functions/_shared/a2p/workflow_test.ts`
+- `supabase/functions/_shared/phoneNumbers/purchase.ts`
+- `supabase/functions/_shared/phoneNumbers/purchase_test.ts`
+- `supabase/functions/_shared/sms/affinity.test.ts`
+- `supabase/functions/_shared/sms/dispatch.ts`
+- `supabase/functions/_shared/sms/inboundRetention.ts`
+- `supabase/functions/_shared/sms/intakeGate.ts`
+- `supabase/functions/_shared/sms/manualHandoff.ts`
+- `supabase/functions/_shared/sms/numberProtection.ts`
+- `supabase/functions/_shared/sms/sms_test.ts`
+- `supabase/functions/_shared/sms/webhook.ts`
+- `supabase/functions/_shared/twilioNumberConfig.ts`
+- `supabase/functions/repair-twilio-number-ownership/index.ts`
+- `supabase/functions/repair-twilio-number-ownership/reconcile.ts`
+- `supabase/functions/repair-twilio-number-ownership/repair.ts`
+- `supabase/functions/sms-inbound-recovery/index.ts`
+- `supabase/functions/twilio-sms-webhook/index.ts`
+- `supabase/functions/twilio-sms/index.ts`
+- `supabase/functions/twilio-sms/manualScope.ts`
+- `supabase/functions/update-sms-urls/index.ts`
+- `supabase/functions/workflow-executor/index.ts`
+- `supabase/migrations/20261224201000_manual_sms_handoff.sql`
+- `supabase/migrations/20261224203000_inbound_sms_receipt.sql`
+- `supabase/migrations/20261227090000_sms_writer_recovery.sql`
+- `supabase/migrations/20261230010000_inbound_sms_retention.sql`
+- `supabase/tests/inbound_sms_receipt.sql`
+- `supabase/tests/inbound_sms_retention.sql`
+- `supabase/tests/manual_sms_handoff.sql`
+- `supabase/tests/sms_writer_recovery.sql`
+
+---
+
+Earlier item 09 plans are [archived with the broader draft](https://github.com/cgarness/agentflow-life-insure/blob/0fa50e505135cd8d412a305e465b90199377836a/implementation_plan.md). The access plan above supersedes them.
+
 # Google Sheets recovery · V1 item 01 · December 23, 2026 Pacific
 
 Chris approved one production replacement of `google-sheets-push-maintenance` from `93fcf66716816e65cb3265d9fb8edb7e9b16f47f` and a separate four-file draft PR. Codex owns `test/sheets-recovery-20261223`. [Tracker item 01](https://app.notion.com/p/43fc12023534815d8894eb5aad5d582d) stays active through verification. The feature freeze and the secondary site hold remain in effect.

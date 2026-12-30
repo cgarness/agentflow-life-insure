@@ -15,12 +15,12 @@ type Props = Parameters<typeof useContactFromNumber>[0];
 const first: ContactNumberOption = { id: "10000000-0000-4000-8000-000000000001", number: "+12135550101",
   readiness: "ready", voice_readiness: "ready", provisional: true, state: "established", version: 1 };
 const alternate: ContactNumberOption = { ...first, id: "10000000-0000-4000-8000-000000000002", number: "+12135550102" };
-const preview: ContactNumberAffinity = { voice_mode: "enforced", sms_mode: "enforced", generation: 1,
+const preview: ContactNumberAffinity = { sms_access: true, voice_mode: "enforced", sms_mode: "enforced", generation: 1,
   history: "reconciled", voice: first, sms: first };
 function props(data: ContactNumberAffinity | undefined = preview,
   overrides: { data?: ContactNumberAffinity; isPending?: boolean; isError?: boolean } = {}): Props {
   return { phone: "+13105550100", canAssign: true, legacyNumber: "+12135550999",
-    model: { contactId: "contact-a", type: "lead", data, dataUpdatedAt: 1, isPending: false, isError: false,
+    model: { smsAccess: data?.sms_access === true, isSmsCurrent: () => data?.sms_access === true, contactId: "contact-a", type: "lead", data, dataUpdatedAt: 1, isPending: false, isError: false,
       readOnly: false, sender: data?.sms, canText: !!data, override: null,
       refetch: vi.fn(), refresh: vi.fn(), acceptPreview: vi.fn(), ...overrides } as unknown as Props["model"] };
 }
@@ -402,4 +402,33 @@ describe("contact FROM action ownership and readiness", () => {
     await act(async () => resolveOld([{ ...alternate, number: "+12135550888" }]));
     expect(result.current.options).toEqual([first, alternate]);
   });
+});
+
+describe("SMS preview and voice readiness are independent", () => {
+  it.each(["off", "shadow", "guard_only", "enforced"] as const)("does not enable %s SMS, even with a one-time override", async mode => {
+    const input = props({ ...preview, sms_access: false, sms_mode: mode, generation: 0,
+      sms: { ...alternate, id: null, number: null, readiness: "unavailable", state: "unassigned" } });
+    input.model.override = alternate;
+    const { result } = renderHook(() => useContactFromNumber(input));
+    await waitFor(() => expect(result.current.options).toHaveLength(2));
+    expect(result.current.canCall).toBe(true);
+    expect(result.current.captureCallSelection()?.fromNumber).toBe(first.number);
+    expect(result.current.canText).toBe(false);
+    expect(result.current.nextText).toBeNull();
+    act(() => result.current.select(alternate.id!));
+    expect(result.current.canAssign).toBe(false);
+    await act(async () => result.current.confirm(false));
+    expect(result.current.canText).toBe(false);
+    expect(result.current.captureCallSelection()?.fromNumber).toBe(alternate.number);
+    expect(result.current.smsSelection).toEqual({ expectedSenderId: null, senderPreference: null, overrideSenderId: null });
+    expect(api.change).not.toHaveBeenCalled();
+  });
+});
+
+it.each(["off", "shadow"] as const)("preserves ordinary voice when only SMS is guarded and denied, voice mode %s", voice_mode => {
+  const { result } = renderHook(() => useContactFromNumber(props({ ...preview, voice_mode, sms_access: false,
+    sms: { ...alternate, id: null, number: null, state: "unassigned", readiness: "unavailable" } })));
+  expect(result.current.canText).toBe(false);
+  expect(result.current.canCall).toBe(true);
+  expect(result.current.captureCallSelection()?.fromNumber).toBe("+12135550999");
 });

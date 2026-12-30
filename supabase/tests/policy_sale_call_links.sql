@@ -308,11 +308,27 @@ SELECT rt.eq('the link reader returns the captured links (same-org sale and call
   (SELECT count(*) FROM private.report_v3_sale_call_links(rt.v3('J'), clock_timestamp() + interval '1 day')), 3::bigint);
 SELECT rt.eq('a link captured after as_of is not read', (SELECT count(*) FROM private.report_v3_sale_call_links(rt.v3('J'), '2026-11-01 00:00+00')), 0::bigint);
 SELECT rt.eq('organization isolation', (SELECT count(*) FROM private.report_v3_sale_call_links(rt.v3('O1'), clock_timestamp() + interval '1 day')), 0::bigint);
-SELECT rt.eq('J19: a confirmed earlier unanswered attempt does not invalidate a verified 1 Call Close', rt.jmember(38, rt.jkey('JL3')),
+-- rt.jmember uses December 15. The insert trigger timestamps links at capture,
+-- which can be later. Keep the same October cohort and read all three outcomes
+-- together after capture. This table disappears with the test savepoint.
+CREATE TEMP TABLE pscl_linked_members ON COMMIT DROP AS
+SELECT m.identity_key,
+       concat_ws('|', coalesce(m.gate, '-'), coalesce(m.coverage_code, '-'), m.assessable::text,
+                 coalesce(m.metric_value::text, '-'), coalesce(m.success::text, '-'), coalesce(m.classification, '-')) AS result
+  FROM private.report_v3_journey_members(rt.v3('J'), NULL, 'America/Los_Angeles',
+    '2026-10-01 07:00+00', '2026-11-01 07:00+00', '2026-10-01', '2026-11-01',
+    greatest('2026-12-15 00:00+00'::timestamptz,
+      (SELECT max(captured_at) + interval '1 microsecond' FROM private.policy_sale_call_links
+        WHERE organization_id = rt.v3('J')))) m
+ WHERE m.kpi = 38;
+SELECT rt.eq('J19: a confirmed earlier unanswered attempt does not invalidate a verified 1 Call Close',
+  (SELECT result FROM pscl_linked_members WHERE identity_key = rt.jkey('JL3')),
   '-|-|true|-|-|yes');
-SELECT rt.eq('J4: a link to a call that was not a qualifying contact stays Unclassified, never No', rt.jmember(38, rt.jkey('JL12')),
+SELECT rt.eq('J4: a link to a call that was not a qualifying contact stays Unclassified, never No',
+  (SELECT result FROM pscl_linked_members WHERE identity_key = rt.jkey('JL12')),
   '-|sale_call_link_missing|false|-|-|unclassified');
-SELECT rt.eq('J4: an earlier confirmed contact makes it No', rt.jmember(38, rt.jkey('JL2')), '-|-|true|-|-|no');
+SELECT rt.eq('J4: an earlier confirmed contact makes it No',
+  (SELECT result FROM pscl_linked_members WHERE identity_key = rt.jkey('JL2')), '-|-|true|-|-|no');
 SELECT rt.expect_sql_failure($q$UPDATE private.policy_sale_call_links SET link_source = 'reviewed_repair'$q$, 'immutable');
 ROLLBACK TO SAVEPOINT pscl_v3;
 SELECT rt.eq('the v3 section leaves no link', (SELECT count(*) FROM private.policy_sale_call_links), 0::bigint);

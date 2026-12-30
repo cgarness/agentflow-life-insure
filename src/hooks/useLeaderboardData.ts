@@ -38,7 +38,7 @@ import {
 type FetchOptions = { silent?: boolean; mode?: LeaderboardRunMode };
 type WinsFetchOptions = {
   mode?: LeaderboardRunMode;
-  roster?: AgentStats[];
+  afterStandings?: boolean;
   notBefore?: number;
   /** Told when the gate deferred this read (nothing was sent). */
   onThrottled?: (availableAt: number) => void;
@@ -62,7 +62,6 @@ const boardDevLog = (...args: unknown[]) => {
 
 export function useLeaderboardData() {
   const { profile, user } = useAuth();
-  const { agencyGroup } = useAgencyGroup();
   const orgId = profile?.organization_id ?? null;
   const userId = user?.id ?? null;
   /** The real auth user (what the RPC checks as auth.uid()) plus the effective organization. */
@@ -71,6 +70,13 @@ export function useLeaderboardData() {
   const timeZoneRef = useRef<string | null>(null);
   const [performanceSnapshot, setPerformanceSnapshot] = useState<PerformanceSnapshot | null>(null);
   const [view, setView] = useState<LeaderboardView>("org");
+  // TV and the full rankings share this scope. Returning home also invalidates
+  // pending reads, exports and celebrations through the existing scope keys.
+  const returnHome = useCallback(() => setView("org"), []);
+  const displayedOrgs = useMemo(() => performanceSnapshot?.group_id
+    ? [...new Set(performanceSnapshot.rows.map(row => row.organizationId ?? ""))]
+    : [], [performanceSnapshot]);
+  const { agencyGroup } = useAgencyGroup(view === "group" ? { displayedOrgs, returnHome } : undefined);
   const [period, setPeriod] = useState<Period>("Today");
   const [agents, setAgents] = useState<AgentStats[]>([]);
   const [wins, setWins] = useState<Win[]>([]);
@@ -218,52 +224,59 @@ export function useLeaderboardData() {
     return gate;
   }, []);
 
-  // A different viewer: nothing of the previous one may remain on screen. Runs
-  // before paint, so the previous viewer's rows are never drawn for the new one.
-  useLayoutEffect(() => {
-    if (identityRef.current === identityKey) return;
-    identityRef.current = identityKey;
-    timeZoneRef.current = null;
-    setPerformanceSnapshot(null);
-    gateRef.current?.release(ownerRef.current);
-    gateRef.current = null;
-    fetchGenerationRef.current += 1;
+  const clearWins = useCallback(() => {
     winsGenerationRef.current += 1;
-    agentsRef.current = [];
-    hasLoadedOnceRef.current = false;
-    latestWinIdRef.current = null;
-    snapshotScopeRef.current = null;
     winsSnapshotScopeRef.current = null;
+    latestWinIdRef.current = null;
+    pendingWinRef.current = null;
+    celebrateRef.current = null;
+    if (winsTimerRef.current != null) window.clearTimeout(winsTimerRef.current);
+    winsTimerRef.current = null;
+    clearAllSequenceTimers();
+    setWins([]);
+    setFlashingWinId(null);
+    setSpotlightAgentId(null);
+  }, [clearAllSequenceTimers]);
+
+  // A rejected read invalidates the export, rankings and pending celebrations too.
+  const clearSnapshot = useCallback(() => {
+    clearWins();
+    setPerformanceSnapshot(null);
+    agentsRef.current = [];
+    snapshotScopeRef.current = null;
     lastUpdatedAtRef.current = null;
     previousDisplayedRanksRef.current = new Map();
     previousRankingValuesRef.current = new Map();
-    dirtyRef.current = false;
-    clearSchedulerTimers();
-    clearAllSequenceTimers();
     setAgents([]);
-    setWins([]);
-    setLoadError(null);
-    setStandingsStatus(STANDINGS_STATUS_OK);
-    setWinsStatus(WINS_STATUS_LOADING);
-    setInitialLoading(true);
-    setFilterRefreshing(false);
     setRankAnimations(new Map());
     setRankMovements(new Map());
     setRankMotions(new Map());
     setRankDeltas(new Map());
-    setFlashingWinId(null);
-    setSpotlightAgentId(null);
     setNewLeaderId(null);
-  }, [identityKey, clearSchedulerTimers, clearAllSequenceTimers]);
+  }, [clearWins]);
 
-  // Org wins never appear under the Group title (or the reverse) while the other loads.
+  // A different viewer: nothing of the previous one may remain on screen.
   useLayoutEffect(() => {
-    if (winsSnapshotScopeRef.current === null || winsSnapshotScopeRef.current === winsScopeKey) return;
-    winsGenerationRef.current += 1;
-    winsSnapshotScopeRef.current = null;
-    setWins([]);
+    if (identityRef.current === identityKey) return;
+    identityRef.current = identityKey;
+    timeZoneRef.current = null;
+    gateRef.current?.release(ownerRef.current);
+    gateRef.current = null;
+    fetchGenerationRef.current += 1;
+    hasLoadedOnceRef.current = false;
+    dirtyRef.current = false;
+    clearSchedulerTimers();
+    setLoadError(null);
+    setStandingsStatus(STANDINGS_STATUS_OK);
+    setInitialLoading(true);
+    setFilterRefreshing(false);
+  }, [identityKey, clearSchedulerTimers]);
+
+  // Both views read My Agency wins. Clear the old selection before paint.
+  useLayoutEffect(() => {
+    clearSnapshot();
     setWinsStatus(WINS_STATUS_LOADING);
-  }, [winsScopeKey]);
+  }, [winsScopeKey, clearSnapshot]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -426,7 +439,10 @@ export function useLeaderboardData() {
         return;
       }
       const kind = standingsStatusKind(result.kind);
-      if (snapshotScopeRef.current !== scope) {
+      if (result.denied) {
+        clearSnapshot();
+        setWinsStatus({ kind: "error", lastUpdatedAt: null });
+      } else if (snapshotScopeRef.current !== scope) {
         agentsRef.current = [];
         snapshotScopeRef.current = null;
         lastUpdatedAtRef.current = null;
@@ -446,7 +462,7 @@ export function useLeaderboardData() {
       });
       scheduleRetry(nextCheckAt);
     },
-    [scheduleRetry],
+    [scheduleRetry, clearSnapshot],
   );
 
   const fetchData = useCallback(
@@ -575,7 +591,7 @@ export function useLeaderboardData() {
       ) {
         void fetchWinsRef.current({
           mode: mode === "auto" ? "auto" : "initial",
-          roster: agentsRef.current,
+          afterStandings: true,
         });
       }
     },
@@ -604,18 +620,10 @@ export function useLeaderboardData() {
   const fetchWins = useCallback(
     async (options?: WinsFetchOptions): Promise<Win[] | null> => {
       if (!mountedRef.current || !identityKey || !orgId) return null;
-      if (!options?.roster && (agentsRef.current.length === 0 || snapshotScopeRef.current !== currentSnapshotTag())) {
+      if (!options?.afterStandings && (agentsRef.current.length === 0 || snapshotScopeRef.current !== currentSnapshotTag())) {
         // Recent Wins are read only while this selection's standings are on screen.
         dirtyRef.current = true;
         return null;
-      }
-      const roster = options?.roster ?? agentsRef.current;
-      if (groupId && roster.length === 0) {
-        // A group with nobody on its board has no wins to show (a read, not a guess).
-        winsSnapshotScopeRef.current = winsScopeKey;
-        setWins([]);
-        setWinsStatus({ kind: "ok", lastUpdatedAt: Date.now() });
-        return [];
       }
       if (!canAutoRefreshLeaderboard()) {
         // Re-checked before every Recent Wins dispatch (the read after standings
@@ -627,17 +635,14 @@ export function useLeaderboardData() {
       const gen = ++winsGenerationRef.current;
       const scope = winsScopeKey;
       const gate = gateFor(identityKey);
-      const agentIds = groupId ? roster.map((a) => a.id).sort() : [];
       const result = await gate.run<Win[]>({
         endpoint: "wins",
         channel: "wins",
-        key: groupId
-          ? `${CONSUMER}|wins|group|${groupId}|${agentIds.join(",")}`
-          : `${CONSUMER}|wins|org|${orgId}`,
+        key: `${CONSUMER}|wins|home|${winsScopeKey}`,
         mode: options?.mode ?? "initial",
         owner: ownerRef.current,
         notBefore: options?.notBefore,
-        load: (signal) => loadPerformanceWins(groupId, signal),
+        load: loadPerformanceWins,
       });
       if (!mountedRef.current) return null;
       if (result.status === "blocked" && result.reason === "inactive") {
@@ -667,13 +672,14 @@ export function useLeaderboardData() {
       }
       if (result.status === "failed" || (result.status === "blocked" && result.reason === "cooldown")) {
         // A failed read keeps the list on screen (same scope only) — never "No wins yet".
+        if (result.denied) clearWins();
         const kept = winsSnapshotScopeRef.current === scope;
         if (!kept) setWins([]);
         setWinsStatus((prev) => ({ kind: "error", lastUpdatedAt: kept ? prev.lastUpdatedAt : null }));
       }
       return null;
     },
-    [identityKey, orgId, groupId, winsScopeKey, gateFor, beginWinSequence, currentSnapshotTag],
+    [identityKey, orgId, winsScopeKey, gateFor, beginWinSequence, currentSnapshotTag, clearWins],
   );
 
   fetchDataRef.current = fetchData;
@@ -702,7 +708,7 @@ export function useLeaderboardData() {
       // comes from a request whose result was discarded (the viewer had moved
       // on): never "Live" or a skeleton during a hold.
       applyStandingsIssue(
-        { status: "blocked", reason: "cooldown", kind: hold.kind, retryAt: hold.until },
+        { status: "blocked", reason: "cooldown", kind: hold.kind, retryAt: hold.until, denied: hold.denied },
         gate,
         endpoint,
         currentSnapshotTag(),
@@ -838,7 +844,7 @@ export function useLeaderboardData() {
     };
 
     const handleWinInsert = (payload: { new: Record<string, unknown> }) => {
-      if (disposed) return;
+      if (disposed || identityRef.current !== identity || payload.new?.organization_id !== orgId) return;
       const row = payload.new as { id?: string; agent_id?: string | null; celebrated?: boolean };
       if (!canAutoRefreshLeaderboard() || agentsRef.current.length === 0) {
         dirtyRef.current = true;

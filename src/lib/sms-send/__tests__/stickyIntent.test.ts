@@ -81,3 +81,21 @@ describe("first selected SMS sender", () => {
     expect(store.begin(first)).toEqual({ ok: false, refusal: "duplicate_unresolved" });
   });
 });
+
+describe("typed permission with the current SMS sender", () => {
+  it.each(["lead", "client", "recruit"] as const)("keeps the %s identity and original request ID on the current wire", (contactType) => {
+    const store = createPendingSmsStore();
+    store.bindAuthority({ realUserId: actor, organizationId: org, impersonating: false });
+    const result = store.begin({ ...base, contactType });
+    if (!("record" in result)) throw Error(result.refusal);
+    const { snapshot } = result.record;
+    expect(snapshot.requestId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    // The endpoint takes contact_id and contact_type first. Keep its pre-existing
+    // compatibility field, which is never used as proof of conversation access.
+    expect(manualSmsRequestBody(snapshot)).toEqual({
+      request_id: snapshot.requestId, actor_id: actor, organization_id: org, view_as: false,
+      contact_id: contact, contact_type: contactType, lead_id: contact,
+      to: base.to, from: base.senderPreference, expected_sender_id: number, body: base.body,
+    });
+  });
+});

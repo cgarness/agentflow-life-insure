@@ -13,6 +13,7 @@ const PERIOD_OPTIONS: { value: Period; label: string }[] = [
 ];
 
 interface TVAgencyTotalsStripProps {
+  groupView?: boolean;
   agents: AgentStats[];
   period: Period;
   onPeriodChange: (period: Period) => void;
@@ -20,6 +21,7 @@ interface TVAgencyTotalsStripProps {
 
 /** Roster totals: Annual Premium (the ranking metric, always highlighted), then Policies. */
 const TVAgencyTotalsStrip: React.FC<TVAgencyTotalsStripProps> = ({
+  groupView = false,
   agents,
   period,
   onPeriodChange,
@@ -62,7 +64,7 @@ const TVAgencyTotalsStrip: React.FC<TVAgencyTotalsStripProps> = ({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Building2 className="h-4 w-4 text-blue-400" />
-          <h3 className="text-sm font-bold uppercase tracking-[0.2em] text-white">Active-Agent Totals</h3>
+          <h3 className="text-sm font-bold uppercase tracking-[0.2em] text-white">{groupView ? "Group Totals" : "Active-Agent Totals"}</h3>
           <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">
             · {agents.length} agents
           </span>
@@ -70,7 +72,7 @@ const TVAgencyTotalsStrip: React.FC<TVAgencyTotalsStripProps> = ({
         <div
           className="inline-flex rounded-full border border-white/10 bg-black/30 p-0.5"
           role="tablist"
-          aria-label="Agency totals period"
+          aria-label={groupView ? "Group totals period" : "Agency totals period"}
         >
           {PERIOD_OPTIONS.map((opt) => {
             const selected = period === opt.value;

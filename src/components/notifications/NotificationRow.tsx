@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bell, Trophy, PhoneMissed, UserPlus, Clock, Cake, Settings, MessageSquare, MoreHorizontal, Check, Trash2, Voicemail, Play,
 } from "lucide-react";
@@ -9,7 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { DbNotification } from "@/contexts/NotificationContext";
+import { useNotifications, type DbNotification } from "@/contexts/NotificationContext";
 import { notificationTimeAgo, voicemailIdFromNotification } from "@/lib/notification-presentation";
 
 // Category identity stays subtle: icon shape/color only, no colored row backgrounds.
@@ -43,13 +43,20 @@ export const NotificationRow: React.FC<NotificationRowProps> = ({
   onDismiss,
 }) => {
   const voicemailId = voicemailIdFromNotification(n);
+  const { openSms, watchSms } = useNotifications();
+  const sms = n.type === "inbound_sms";
+  const [verified, setVerified] = useState<DbNotification | null>(null);
   const [playerOpen, setPlayerOpen] = useState(false);
+  useEffect(() => {
+    if (sms) return watchSms(n, () => setVerified(n));
+  }, [n, sms, watchSms]);
+  if (sms && verified !== n) return null;
   return (
     <div className="group relative flex flex-col border-b border-border/60 px-2 py-1 hover:bg-accent/40 transition-colors motion-reduce:transition-none">
     <div className="relative flex items-start gap-1">
       <button
         type="button"
-        onClick={() => onOpen(n)}
+        onClick={() => sms ? void openSms(n, onOpen) : onOpen(n)}
         className="flex flex-1 min-w-0 items-start gap-3 rounded-md px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="mt-0.5 shrink-0" aria-hidden>{getNotifIcon(n.type)}</span>
@@ -59,13 +66,13 @@ export const NotificationRow: React.FC<NotificationRowProps> = ({
               data-testid="notification-title"
               className={`truncate text-sm ${n.read ? "font-medium text-foreground/90" : "font-semibold text-foreground"}`}
             >
-              {n.title}
+              {sms ? "New Text Message" : n.title}
             </span>
             {!n.read && (
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="Unread" />
             )}
           </span>
-          {n.body && (
+          {!sms && n.body && (
             <span className="mt-0.5 block truncate text-sm text-muted-foreground">{n.body}</span>
           )}
           <span className="mt-0.5 block text-xs text-muted-foreground/80">

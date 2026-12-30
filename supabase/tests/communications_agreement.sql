@@ -87,6 +87,56 @@ BEGIN
   PERFORM pg_temp.expect(EXISTS(SELECT FROM public.campaigns WHERE id=pg_temp.agreement_id(21)), 'eligible Realtime access restored');
 END
 $accepted$;
+
+-- A malformed subject used to fail inside auth.uid() before the agreement
+-- guard could refuse. Use the real predicate and pre-request hook. Require
+-- the normal refusal code and verify recovery with the same accepted actor.
+DO $subject$
+DECLARE
+  valid jsonb := auth.jwt();
+  bad record;
+BEGIN
+  PERFORM pg_temp.expect(public.has_my_communications_agreement() IS TRUE, 'accepted caller');
+  FOR bad IN SELECT * FROM (VALUES
+    (valid - 'sub', ''),
+    (valid || '{"sub":null}'::jsonb, ''),
+    (valid || '{"sub":""}'::jsonb, ''),
+    (valid || '{"sub":"invalid"}'::jsonb, ''),
+    (valid || '{"sub":"invalid"}'::jsonb, pg_temp.agreement_id(11)::text),
+    (valid || '{"sub":null}'::jsonb, pg_temp.agreement_id(11)::text),
+    (valid, 'invalid'),
+    (valid - 'sub', 'invalid'),
+    (valid, pg_temp.agreement_id(12)::text),
+    (jsonb_set(valid,'{sub}',to_jsonb(pg_temp.agreement_id(12))), pg_temp.agreement_id(11)::text)
+  ) AS cases(claims,scalar_sub) LOOP
+    PERFORM set_config('request.jwt.claims',bad.claims::text,true);
+    PERFORM set_config('request.jwt.claim.sub',bad.scalar_sub,true);
+    PERFORM pg_temp.expect(public.has_my_communications_agreement() IS FALSE, 'invalid subject refused');
+    PERFORM pg_temp.expect(NOT EXISTS(SELECT FROM storage.objects WHERE id=pg_temp.agreement_id(20)),
+      'invalid subject refused by Storage');
+    PERFORM pg_temp.expect(NOT EXISTS(SELECT FROM public.campaigns WHERE id=pg_temp.agreement_id(21)),
+      'invalid subject refused on a published campaign');
+    BEGIN
+      PERFORM public.require_communications_agreement();
+      RAISE EXCEPTION 'invalid subject reached protected route';
+    EXCEPTION WHEN insufficient_privilege THEN
+      PERFORM pg_temp.expect(SQLERRM='Communications agreement required', 'expected agreement refusal');
+    END;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims',(valid - 'sub')::text,true);
+  PERFORM set_config('request.jwt.claim.sub',pg_temp.agreement_id(11)::text,true);
+  PERFORM pg_temp.expect(public.has_my_communications_agreement() IS TRUE, 'valid legacy identity');
+  PERFORM set_config('request.jwt.claims',valid::text,true);
+  PERFORM pg_temp.expect(public.has_my_communications_agreement() IS TRUE, 'matching subjects');
+  PERFORM set_config('request.jwt.claim.sub','',true);
+  PERFORM public.require_communications_agreement();
+  PERFORM pg_temp.expect(EXISTS(SELECT FROM storage.objects WHERE id=pg_temp.agreement_id(20)),
+    'accepted identity restores Storage');
+  PERFORM pg_temp.expect(EXISTS(SELECT FROM public.campaigns WHERE id=pg_temp.agreement_id(21)),
+    'accepted identity restores published campaign');
+END
+$subject$;
+
 SELECT set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',pg_temp.agreement_id(12))::text,true);
 SELECT pg_temp.expect(NOT public.has_my_communications_agreement(), 'same agency teammate must agree independently');
 SELECT set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',pg_temp.agreement_id(99))::text,true);

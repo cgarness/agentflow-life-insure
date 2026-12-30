@@ -32,6 +32,7 @@ export const TVNewLeaderBanner: React.FC<{ leader?: AgentStats }> = ({ leader })
   ) : null;
 
 interface TVBoardProps {
+  groupView: boolean;
   /** AP-ranked rows (rank 1…N). */
   rankedAgents: AgentStats[];
   agents: AgentStats[];
@@ -48,7 +49,7 @@ interface TVBoardProps {
 
 /** Podium, ranks 4–10, ranks 11+ and Recent Wins — all in AP order. */
 const TVBoard: React.FC<TVBoardProps> = ({
-  rankedAgents, agents, period, selection, live, wins, winsStatus, flashingWinId, spotlightAgentId, newLeaderId,
+  groupView, rankedAgents, agents, period, selection, live, wins, winsStatus, flashingWinId, spotlightAgentId, newLeaderId,
 }) => {
   const tableAgents = rankedAgents.filter((a) => a.rank >= 4 && a.rank <= 10);
   const deepRankAgents = rankedAgents.filter((a) => a.rank >= 11);
@@ -75,6 +76,7 @@ const TVBoard: React.FC<TVBoardProps> = ({
 
         <div className="order-3 flex min-h-[18rem] flex-col xl:order-none xl:col-start-3">
           <RecentWinsPanel
+            groupView={groupView}
             wins={wins}
             agents={agents}
             flashingWinId={flashingWinId}

@@ -88,7 +88,7 @@ export function ContactFromNumberControl({ model, legacyNumber, legacyOptions, o
         <span>{model.error}</span><Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={model.retry}>Retry</Button>
       </div> : (model.automatic ? !model.disabled : model.sender || model.hasSplitAssignment || model.voiceOnlyAutomatic || model.ordinaryCall || model.ordinaryText) && <div className="mt-1 text-xs text-muted-foreground">
         {model.readiness.call !== "ready" && model.readiness.call !== "checking" && <p>Calls: {readinessLabels[model.readiness.call] ?? "Number unavailable"}</p>}
-        {model.readiness.sms !== "ready" && <p>{readinessLabels[model.readiness.sms] ?? "Texting unavailable"}</p>}
+        {model.smsAccess && model.readiness.sms !== "ready" && <p>{readinessLabels[model.readiness.sms] ?? "Texting unavailable"}</p>}
       </div>}
     </>}
     {model.pending && <NumberConfirmation key={`${model.pending.visit}:${model.pending.sender.id}:${model.canAssign}`}

@@ -1,5 +1,5 @@
 // Existing behavior under an explicitly off-mode affinity dependency; enforcement is covered by native/Edge/browser suites.
-vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ data: { voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
+vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ smsAccess: true, isSmsCurrent: () => true, data: { sms_access: true, voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
 /**
  * SMS readiness is an independent service boundary, covered by its hook tests.
  */

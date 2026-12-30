@@ -28,7 +28,7 @@ const CONTACT = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", firstName: "Jordan
 
 function affinity(id = A, number = N_A): ContactNumberAffinity {
   const choice = { id, number, readiness: "ready", provisional: true, state: "established", version: 1 };
-  return { voice_mode: "enforced", sms_mode: "enforced", generation: 1, history: "reconciled", voice: { ...choice }, sms: { ...choice }, reply: null };
+  return { sms_access: true, voice_mode: "enforced", sms_mode: "enforced", generation: 1, history: "reconciled", voice: { ...choice }, sms: { ...choice }, reply: null };
 }
 function unassignedAffinity(): ContactNumberAffinity {
   const data = affinity();
@@ -72,6 +72,7 @@ function query(table: string) {
 async function rpc(name: string, args: Row): Promise<RpcResult> {
   h.rpc.push({ name, args: clone(args) });
   if (name === "get_contact_communication_channels") return { data: { email: null, sms: null, call: null }, error: null };
+  if (name === "manual_sms_contact_access") return { data: true, error: null };
   if (name === "preview_contact_numbers") return h.previewReply ? h.previewReply(args) : { data: clone(h.saved), error: null };
   if (name === "contact_number_options") return { data: clone(h.options), error: null };
   if (name === "change_contact_number") {
@@ -116,6 +117,7 @@ vi.mock("@/components/contacts/TasksPanel", () => ({ TasksPanel: () => null }));
 
 import FullScreenContactView from "@/components/contacts/FullScreenContactView";
 import { PendingSmsAuthorityBridge } from "@/components/messaging/PendingSmsAuthorityBridge";
+import { REFUSAL_MESSAGES } from "@/lib/sms-send/sendManualSms";
 import { pendingSmsStore } from "@/lib/sms-send/pendingSmsStore";
 
 let client: QueryClient;
@@ -307,6 +309,7 @@ describe("Full contact shared FROM", () => {
       expected_sender_id: B, from: N_B, first_use: { sender_id: B, generation: 0, body: "Follow up" },
     });
     expect(h.posts[0]).not.toHaveProperty("body");
+    expect(h.posts[0]).not.toHaveProperty("manual_v2");
     expect(h.posts[0]).not.toHaveProperty("override_sender_id");
     await waitFor(() => expect(within(picker()).queryByRole("option", { name: "AI Local Presence" })).toBeNull());
     expect(picker()).toHaveValue(B);
@@ -352,6 +355,7 @@ describe("Full contact shared FROM", () => {
     await send("Keep agency number");
     expect(h.posts[0]).toMatchObject({ override_sender_id: B, expected_sender_id: B });
     expect(h.posts[0]).not.toHaveProperty("first_use");
+    expect(h.posts[0].body).toBe("Keep agency number");
     expect(screen.getByLabelText("Contact numbers")).toHaveTextContent("(555) 000-2222");
     expect(mutations()).toHaveLength(0);
   });
@@ -516,7 +520,7 @@ describe("Full contact shared FROM", () => {
     await waitFor(() => expect(screen.getByTestId("pending-sms-status")).toHaveTextContent("Not confirmed"));
     expect(selectedDigits()).toContain(digits(N_B));
     fireEvent.click(screen.getByTitle("Send SMS"));
-    await waitFor(() => expect(h.errors).toContain("An earlier attempt of this text isn't confirmed. Edit the text to send a new message."));
+    await waitFor(() => expect(h.errors).toContain(REFUSAL_MESSAGES.duplicate_unresolved));
     expect(h.posts).toHaveLength(1); expect(pendingSmsStore.getSnapshot()).toHaveLength(1);
     expect(pendingSmsStore.getSnapshot()[0]).toMatchObject({ state: "uncertain", snapshot: original });
     expect(h.posts[0].request_id).toBe(original.requestId); expect(calls).toHaveLength(0); expect(mutations()).toHaveLength(0);

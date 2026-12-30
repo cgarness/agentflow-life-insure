@@ -2,15 +2,39 @@ name: Automation SMS eligibility
 on:
   pull_request:
     paths:
+      - 'supabase/migrations/*_recording_read_scope.sql'
+      - 'supabase/tests/recording_read_scope.sql'
       - 'src/components/workflows/**'
       - 'supabase/functions/_shared/automations/**'
       - 'supabase/functions/_shared/sms/**'
+      - 'supabase/functions/twilio-sms/index.ts'
+      - 'supabase/migrations/*_manual_sms_contact_access.sql'
+      - 'supabase/migrations/*_manual_sms_number_preview.sql'
+      - 'supabase/tests/manual_sms_sender_preview.sql'
+      - 'supabase/migrations/*_sms_session_read_guards.sql'
+      - 'supabase/migrations/*_communications_agreement_subject.sql'
+      - 'supabase/tests/communications_agreement.sql'
+      - 'supabase/migrations/*_agency_group_privacy.sql'
+      - 'supabase/tests/agency_group_privacy.sql'
+      - 'supabase/migrations/*_conversation_access_revision.sql'
+      - 'supabase/tests/conversation_access_revision.sql'
+      - 'supabase/migrations/*_scoped_global_search.sql'
+      - 'supabase/tests/scoped_global_search.sql'
+      - 'supabase/migrations/*_conversation_inbox_revision.sql'
+      - 'supabase/tests/conversation_inbox_revision.sql'
+      - 'src/lib/sms-intent.ts'
+      - 'src/lib/sms-send/**'
+      - 'supabase/functions/twilio-sms-webhook/index.ts'
+      - 'supabase/functions/_shared/notification-recipients.ts'
+      - 'supabase/migrations/*_sms_preview_scope.sql'
       - 'supabase/migrations/*automation_sms_eligibility.sql'
       - 'supabase/migrations/rollback/*automation_sms_eligibility.rollback.sql'
       - 'supabase/migrations/*workflow_sms_sender*.sql'
+      - 'supabase/migrations/*_ordinary_sms_contact_scope.sql'
       - 'supabase/migrations/rollback/*workflow_sms_sender*.rollback.sql'
       - 'supabase/tests/automation_v2_authoring.sql'
       - 'supabase/tests/workflow_sms_sender_authoring.sql'
+      - 'supabase/tests/ordinary_sms_contact_scope.sql'
       - 'scripts/tests/automations/**'
       - 'e2e/automations-local/**'
       - '.github/workflows/automation-sms-eligibility.yml'
@@ -46,5 +70,35 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
           "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Run worker and two-agency database rehearsal with simulated providers
+      - name: Verify both access histories and the current SMS system
+        run: bash e2e/automations-local/run.sh sms-eligibility
+  completion:
+    if: github.event.pull_request.number == 566
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [services, extended]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - run: npm ci --no-audit --no-fund
+      - name: Install only the driver for the isolated browser image
+        if: matrix.stage == 'extended'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Verify against a fresh isolated history
+        env:
+          SMS_TEST_HISTORY: '136'
+          AF09_STAGE: ${{ matrix.stage }}
         run: bash e2e/automations-local/run.sh sms-eligibility

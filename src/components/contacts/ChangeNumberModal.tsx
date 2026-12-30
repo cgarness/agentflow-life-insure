@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { useAuth } from "@/contexts/AuthContext";
@@ -29,13 +29,16 @@ const schema = z.object({
 });
 
 type Props = {
+  smsAccess: boolean;
+  isSmsCurrent: () => boolean;
+  visit: string;
   open: boolean;
   onOpenChange: (value: boolean) => void;
   contactId: string;
   type: ContactNumberType;
   generation: number;
   onClosed?: () => void;
-  onChanged: () => void;
+  onChanged: (revoked: boolean) => void;
   onOnce: (kind: "one_text" | "one_call", choice: ContactNumberOption) => void;
   dialerManagement?: DialerNumberManagement;
 };
@@ -49,16 +52,21 @@ function oneCallBlock(management: DialerNumberManagement, choice?: ContactNumber
   return management.oneCallEligibility(choice);
 }
 
-export function ChangeNumberModal({ open, onOpenChange, contactId, type, generation, onChanged, onOnce, onClosed, dialerManagement }: Props) {
-  const { user, profile } = useAuth();
-  const [action, setAction] = useState<z.infer<typeof actionSchema>>("one_text");
+export function ChangeNumberModal({ smsAccess, isSmsCurrent, visit, open, onOpenChange, contactId, type, generation, onChanged, onOnce, onClosed, dialerManagement }: Props) {
+  const { user, profile, isImpersonating } = useAuth();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = !!open && !!user?.id && user.id === profile?.id && !isImpersonating;
+    return () => { active.current = false; };
+  }, [open, user?.id, profile?.id, isImpersonating]);
+  const [action, setAction] = useState<z.infer<typeof actionSchema>>(smsAccess ? "one_text" : "one_call");
   const [number, setNumber] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const options = useQuery({
-    queryKey: ["contact-number-options", profile?.organization_id, user?.id, contactId, type],
-    queryFn: () => contactNumberOptions(contactId, type), enabled: open, retry: false,
+    queryKey: ["contact-number-options", profile?.organization_id, user?.id, profile?.id, contactId, type, generation, visit, smsAccess],
+    queryFn: () => contactNumberOptions(contactId, type), enabled: open && !isImpersonating && !!user?.id && profile?.id === user.id, retry: false, gcTime: 0,
   });
   const canAssign = dialerManagement?.canAssign ?? true;
   const permanent = !action.startsWith("one_");
@@ -72,9 +80,10 @@ export function ChangeNumberModal({ open, onOpenChange, contactId, type, generat
   }
 
   async function submit() {
-    if (busy || blocked) return;
+    if (!active.current || busy || blocked || (action !== "one_call" && action !== "voice" && (!smsAccess || !isSmsCurrent()))) return;
     const parsed = schema.safeParse({ action, number, reason });
     if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
+    let revoked = false;
     setBusy(true);
     setError("");
     try {
@@ -89,14 +98,16 @@ export function ChangeNumberModal({ open, onOpenChange, contactId, type, generat
         }
       } else {
         if (action !== "reset" && !choice) throw new Error("Choose an available number.");
-        await changeContactNumber(contactId, type, action === "reset" ? "both" : action, action === "reset" ? null : number, generation, parsed.data.reason);
+        const saved = await changeContactNumber(contactId, type, action === "reset" ? "both" : action, action === "reset" ? null : number, generation, parsed.data.reason);
+        revoked = saved.sms_access !== true;
       }
-      onChanged();
+      if (!active.current) return;
+      onChanged(revoked);
       onOpenChange(false);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Number change failed.");
+      if (active.current) setError(failure instanceof Error ? failure.message : "Number change failed.");
     } finally {
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
   }
 
@@ -109,10 +120,10 @@ export function ChangeNumberModal({ open, onOpenChange, contactId, type, generat
       <label className="grid min-w-0 gap-1 text-sm">Action
         <select aria-label="Action" className="min-w-0 w-full max-w-full rounded-md border bg-background p-2" value={action}
           onChange={event => { setAction(actionSchema.parse(event.target.value)); setError(""); }}>
-          <option value="one_text">Use once for a text</option><option value="one_call">Use once for a call</option>
+          {smsAccess && <option value="one_text">Use once for a text</option>}<option value="one_call">Use once for a call</option>
           {canAssign && <>
-            <option value="voice">Change calls</option><option value="sms">Change texts</option>
-            <option value="both">Change calls and texts</option><option value="reset">Reset both for review</option>
+            <option value="voice">Change calls</option>{smsAccess && <><option value="sms">Change texts</option>
+            <option value="both">Change calls and texts</option><option value="reset">Reset both for review</option></>}
           </>}
         </select>
       </label>

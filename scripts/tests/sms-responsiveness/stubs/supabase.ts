@@ -34,6 +34,7 @@ const uuid = () => {
   idSeq += 1;
   return `9e1f0a2b-3c4d-4e5f-8a6b-${idSeq.toString(16).padStart(12, "0")}`;
 };
+const syntheticSid = (index: number) => `SM${index.toString(16).padStart(32, "0")}`;
 
 /** 100 SMS, 50 calls and 50 emails over the past 50 days, oldest first. */
 const db = { messages: [] as Row[], calls: [] as Row[], contact_emails: [] as Row[] };
@@ -46,7 +47,7 @@ for (let i = 0; i < 200; i += 1) {
       id: uuid(), direction: outbound ? "outbound" : "inbound", body: `Synthetic text ${i}: checking in about the policy review.`,
       from_number: outbound ? FIXTURE.agencySender : FIXTURE.phone, to_number: outbound ? FIXTURE.phone : FIXTURE.agencySender,
       status: outbound ? "delivered" : "received", sent_at: at, created_at: at, contact_id: null, lead_id: FIXTURE.contact,
-      contact_type: "lead", created_by: outbound ? FIXTURE.actor : null, organization_id: FIXTURE.org, provider_message_id: `SM${i}`,
+      contact_type: "lead", created_by: outbound ? FIXTURE.actor : null, organization_id: FIXTURE.org, provider_message_id: syntheticSid(i),
     });
   } else if (i % 4 === 2) {
     db.calls.push({
@@ -83,6 +84,19 @@ function historyPage(args: Row) {
 }
 
 async function resolveQuery(table: string, filters: Row, single: boolean, args: Row) {
+  if (table === "rpc:policy_issuance_available") {
+    return { data: new URLSearchParams(location.search).get("pilot") === "1", error: null };
+  }
+  if (table === "rpc:conversation_inbox_revision") {
+    // This fixture has one signed-in Agent and no impersonation or ownership changes.
+    const allowed = args.p_actor === FIXTURE.actor && args.p_viewer === FIXTURE.actor
+      && args.p_org === FIXTURE.org && args.p_role === "Agent";
+    return { data: allowed ? "11111111111111111111111111111111:22222222222222222222222222222222" : null, error: null };
+  }
+  if (table === "rpc:manual_sms_contact_access") {
+    const allowed = args.p_org === FIXTURE.org && args.p_id === FIXTURE.contact && args.p_type === "lead";
+    return { data: allowed && new URLSearchParams(location.search).get("affinity") !== "denied", error: null };
+  }
   if (table === "phone_numbers") {
     return { data: [{
       id: FIXTURE.agencyNumberId, organization_id: FIXTURE.org, phone_number: FIXTURE.agencySender.slice(1),
@@ -118,7 +132,7 @@ async function resolveQuery(table: string, filters: Row, single: boolean, args: 
       readiness: scenario === "blocked" ? "setup_required" : "ready",
     };
     return { data: {
-      voice_mode: "enforced", sms_mode: "enforced", generation: 1,
+      voice_mode: "enforced", sms_mode: "enforced", sms_access: scenario !== "denied", generation: 1,
       history: "reconciled", voice: { ...sender, readiness: "ready" }, sms: sender, reply: null,
     }, error: null };
   }
@@ -187,6 +201,7 @@ export const supabase = {
 /** The fake `twilio-sms`: one receipt after 1,500 ms, saving the row first (as the dispatcher does). */
 const realFetch = window.fetch.bind(window);
 let sendRequests = 0;
+const requestIds = new Set<string>();
 (window as unknown as { __smsFixtureTransport: { requestCount: () => number } }).__smsFixtureTransport = {
   requestCount: () => sendRequests,
 };
@@ -196,12 +211,20 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   sendRequests += 1;
   probe()?.mark("requestStart");
   const body = JSON.parse(String(init?.body ?? "{}")) as Row;
+  if (typeof body.body !== "string" || "manual_v2" in body || "first_use" in body ||
+      body.organization_id !== FIXTURE.org || body.actor_id !== FIXTURE.actor || body.view_as !== false ||
+      body.contact_id !== FIXTURE.contact || body.contact_type !== "lead" || body.lead_id !== FIXTURE.contact ||
+      typeof body.request_id !== "string" || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(body.request_id) ||
+      requestIds.has(body.request_id)) {
+    throw new Error("Synthetic send must carry the scoped actor, typed contact and a unique request ID");
+  }
+  requestIds.add(body.request_id);
   await sleep(FIXTURE.receiptMs);
   const at = new Date().toISOString();
   const row = {
     id: uuid(), direction: "outbound", body: body.body, from_number: FIXTURE.agencySender, to_number: body.to, status: "queued",
-    sent_at: at, created_at: at, contact_id: null, lead_id: FIXTURE.contact, contact_type: "lead", created_by: FIXTURE.actor,
-    organization_id: FIXTURE.org, provider_message_id: `SM-${idSeq}`,
+    sent_at: at, created_at: at, contact_id: FIXTURE.contact, lead_id: FIXTURE.contact, contact_type: "lead", created_by: FIXTURE.actor,
+    organization_id: FIXTURE.org, provider_message_id: syntheticSid(idSeq),
   };
   db.messages.push(row);
   probe()?.mark("receipt");

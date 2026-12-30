@@ -211,6 +211,7 @@ const CONTACT = {
 
 const surface = new URLSearchParams(location.search).get("surface") === "contact" ? "contact" : "conversations";
 const queryClient = new QueryClient();
+document.documentElement.classList.toggle("dark", new URLSearchParams(location.search).get("theme") === "dark");
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
@@ -222,6 +223,8 @@ createRoot(document.getElementById("root")!).render(
             <Bridge />
             <MemoryRouter>
               <div className="h-screen flex flex-col" data-surface={surface}>
+                {/* Reserve the same header space as AppLayout on phones. */}
+                <div className="h-16 shrink-0 md:hidden" />
                 {surface === "contact" ? (
                   <FullScreenContactView contact={CONTACT} type="lead" onClose={() => {}} onUpdate={async () => {}} onDelete={async () => {}} />
                 ) : (

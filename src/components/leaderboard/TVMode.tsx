@@ -30,6 +30,7 @@ import {
 const OBSOLETE_TV_PREFS = ["leaderboardTvMetricIndex", "leaderboardTvAutoRotate"];
 
 interface Props {
+  groupView?: boolean;
   performanceSnapshot?: PerformanceSnapshot | null;
   agents: AgentStats[];
   wins: Win[];
@@ -52,6 +53,7 @@ interface Props {
 }
 
 const TVMode: React.FC<Props> = ({
+  groupView = false,
   performanceSnapshot,
   agents,
   wins,
@@ -100,10 +102,14 @@ const TVMode: React.FC<Props> = ({
   }, [onExit]);
 
   const caption = performanceSnapshot ? performanceCaption(performanceSnapshot) : "";
-  const winsTicker =
-    wins.length > 0
-      ? wins.map(w => `🏆 ${w.agent_name || "Agent"} closed ${w.contact_name || "a deal"}${w.campaign_name ? ` (${w.campaign_name})` : ""}`).join("  ·  ")
-      : "🏆 No wins yet — get dialing!";
+  const groupBoard = groupView || !!performanceSnapshot?.group_id;
+  const winsTicker = wins.length > 0
+    ? wins.map(w => {
+        const agent = w.agent_name || "Agent";
+        if (groupBoard) return `🏆 My Agency · ${agent} closed a policy`;
+        return `🏆 ${agent} closed ${w.contact_name || "a deal"}${w.campaign_name ? ` (${w.campaign_name})` : ""}`;
+      }).join("  ·  ")
+    : "🏆 No wins yet — get dialing!";
   const customBanner = banner.customBanner;
 
   /** Nothing on screen for this selection: show the notice, never an empty podium or zero totals. */
@@ -172,11 +178,11 @@ const TVMode: React.FC<Props> = ({
         )}
         <div data-testid="tv-agency-totals" className="mx-auto w-full max-w-[72rem] shrink-0">
           {caption && <p className="text-xs text-slate-400 text-center">{caption}</p>}
-          <TVAgencyTotalsStrip agents={agents} period={period} onPeriodChange={onPeriodChange} />
+          <TVAgencyTotalsStrip groupView={groupBoard} agents={agents} period={period} onPeriodChange={onPeriodChange} />
         </div>
 
         {/* Totals and podium share the page center; lower panels size independently. */}
-        <TVBoard rankedAgents={rankedAgents} agents={agents} period={period}
+        <TVBoard groupView={groupBoard} rankedAgents={rankedAgents} agents={agents} period={period}
           selection={`${profile?.organization_id}:${period}`} live={live} wins={wins} winsStatus={winsStatus}
           flashingWinId={flashingWinId} spotlightAgentId={spotlightAgentId} newLeaderId={newLeaderId} />
         </>

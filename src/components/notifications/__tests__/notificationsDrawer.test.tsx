@@ -35,6 +35,8 @@ const dismissNotification = vi.fn(async () => {});
 const retry = vi.fn();
 const loadMore = vi.fn(async () => {});
 const loadMoreUnread = vi.fn(async () => {});
+const openSms = vi.fn(async (_n: DbNotification, _open: (n: DbNotification) => void) => {});
+const watchSms = vi.fn((_n: DbNotification, allow: () => void) => { allow(); return () => {}; });
 
 type CtxShape = {
   notifications: DbNotification[];
@@ -47,6 +49,8 @@ type CtxShape = {
   retry: typeof retry;
   loadMore: typeof loadMore;
   loadMoreUnread: typeof loadMoreUnread;
+  openSms: typeof openSms;
+  watchSms: typeof watchSms;
   markRead: typeof markRead;
   markAllRead: typeof markAllRead;
   dismissNotification: typeof dismissNotification;
@@ -64,6 +68,8 @@ const ctx: CtxShape = {
   retry,
   loadMore,
   loadMoreUnread,
+  openSms,
+  watchSms,
   markRead,
   markAllRead,
   dismissNotification,
@@ -113,6 +119,42 @@ const renderDrawer = (onClose = vi.fn()) => {
 beforeEach(() => {
   vi.clearAllMocks();
   setCtx({});
+});
+
+describe("inbound SMS in the drawer", () => {
+  it("waits for a fresh access check before displaying a cached SMS", () => {
+    watchSms.mockImplementationOnce(() => () => {});
+    setCtx({ notifications: [notif({ type: "inbound_sms", title: "Private Name" })] });
+    renderDrawer();
+    expect(screen.queryByTestId("notification-title")).toBeNull();
+    expect(watchSms).toHaveBeenCalledOnce();
+  });
+
+  it("never renders a legacy name or preview, marks read or navigates on denial", () => {
+    const n = notif({ type: "inbound_sms", title: "Private Name", body: "Private text +15550123456" });
+    setCtx({ notifications: [n] });
+    const { onClose } = renderDrawer();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/Private|15550123456/);
+    fireEvent.click(screen.getByText("New Text Message"));
+    expect(openSms).toHaveBeenCalledWith(n, expect.any(Function));
+    expect(markRead).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens only the freshly authorized typed link and then marks the notification read", async () => {
+    const n = notif({ type: "inbound_sms", action_url: "/wrong" });
+    const path = "/clients/10000000-0000-4000-8000-000000000001";
+    setCtx({ notifications: [n] });
+    const { onClose } = renderDrawer();
+    fireEvent.click(screen.getByText("New Text Message"));
+    expect(navigateMock).not.toHaveBeenCalled();
+    const [, allow] = openSms.mock.calls[0];
+    act(() => allow({ ...n, action_url: path }));
+    expect(markRead).toHaveBeenCalledWith(n.id);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(navigateMock).toHaveBeenCalledWith(path);
+  });
 });
 
 describe("drawer shell", () => {

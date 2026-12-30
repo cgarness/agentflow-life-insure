@@ -58,7 +58,7 @@ export function MessageComposePanel({
             onChange={(e) => onMessageChange(e.target.value)}
             placeholder={channel === "sms" ? "Type SMS message…" : "Type EMAIL message…"}
             className={cn(
-              "block w-full min-h-[76px] max-h-[184px] resize-none overflow-y-auto rounded-lg border border-border bg-accent px-3 py-2 pr-10 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:ring-1 focus:ring-primary",
+              "block w-full min-h-[76px] max-h-[184px] resize-none overflow-y-auto rounded-lg border border-border bg-accent px-3 py-2 pr-10 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:ring-1 focus:ring-primary max-md:pr-11 max-md:text-base",
               expanded && "min-h-[132px] max-h-[min(40dvh,360px)]",
             )}
             onKeyDown={(e) => {
@@ -73,7 +73,7 @@ export function MessageComposePanel({
             onClick={() => setExpanded((prev) => !prev)}
             aria-label={expanded ? "Collapse message editor" : "Expand message editor"}
             title={expanded ? "Collapse editor" : "Expand editor"}
-            className="absolute right-2 top-2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="absolute right-2 top-2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 max-md:right-0 max-md:top-0 max-md:h-11 max-md:w-11 max-md:grid max-md:place-items-center"
           >
             {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
@@ -88,7 +88,7 @@ export function MessageComposePanel({
               type="button"
               onClick={() => onChannelChange(tab)}
               className={cn(
-                "rounded-md px-3 py-1.5 text-[11px] font-bold uppercase tracking-tight transition-all sm:px-4",
+                "rounded-md px-3 py-1.5 text-[11px] font-bold uppercase tracking-tight transition-all max-md:min-h-11 max-md:min-w-11 max-sm:px-2 sm:px-4",
                 channel === tab
                   ? "bg-card text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
@@ -98,11 +98,11 @@ export function MessageComposePanel({
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:ml-auto">
           <button
             type="button"
             onClick={onOpenTemplates}
-            className="flex items-center gap-2 rounded-lg border border-border bg-accent px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/80"
+            className="flex items-center gap-2 rounded-lg border border-border bg-accent px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/80 max-md:min-h-11 max-sm:px-2"
           >
             <FileText className="h-3.5 w-3.5" />
             Templates
@@ -111,7 +111,7 @@ export function MessageComposePanel({
             type="button"
             onClick={onSendMessage}
             disabled={sendDisabled || sendLoading}
-            className="flex items-center gap-2 rounded-lg border border-success/20 bg-success px-4 py-1.5 text-xs font-bold text-success-foreground shadow-sm transition-all hover:bg-success/90 disabled:pointer-events-none disabled:opacity-50"
+            className="flex items-center gap-2 rounded-lg border border-success/20 bg-success px-4 py-1.5 text-xs font-bold text-success-foreground shadow-sm transition-all hover:bg-success/90 disabled:pointer-events-none disabled:opacity-50 max-md:min-h-11 max-sm:px-3"
             title={channel === "email" ? "Send Email" : "Send SMS"}
           >
             <span>Send</span>

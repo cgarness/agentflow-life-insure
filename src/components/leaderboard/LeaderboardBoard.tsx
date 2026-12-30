@@ -140,7 +140,7 @@ const LeaderboardBoard: React.FC<LeaderboardBoardProps> = ({
           wins={wins}
           agents={agents}
           flashingWinId={flashingWinId}
-          title={view === "group" ? "🏆 Group Recent Wins" : undefined}
+          groupView={view === "group"}
           status={winsStatus}
         />
       </div>

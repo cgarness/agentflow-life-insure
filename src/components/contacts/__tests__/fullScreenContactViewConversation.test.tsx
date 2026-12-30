@@ -1,5 +1,5 @@
 // Existing behavior under an explicitly off-mode affinity dependency; enforcement is covered by native/Edge/browser suites.
-vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ data: { voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
+vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ smsAccess: true, isSmsCurrent: () => true, data: { sms_access: true, voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
 /**
  * Conversation History (center column) — filters, channel visuals, inline endpoint
  * details, persisted email subject (2026-08-17 build).
@@ -51,7 +51,7 @@ vi.mock("@/integrations/supabase/client", () => ({
       return api;
     },
     removeChannel: () => {},
-    rpc: (fn: string, args: {p_filter?:string; p_cursor?:string}) => fn === "get_contact_communication_channels"
+    rpc: (fn: string, args: {p_filter?:string; p_cursor?:string}) => fn === "manual_sms_contact_access" ? Promise.resolve({ data: true, error: null }) : fn === "get_contact_communication_channels"
       ? Promise.resolve({ data: { email: null, sms: null, call: null }, error: null })
       : ({abortSignal: async () => {
       h.rpcCalls.push(fn);
@@ -498,7 +498,7 @@ describe("manual SMS composer", () => {
     id: SAVED_ID, direction: "outbound", body, sent_at: "2026-10-08T15:00:00Z", created_at: "2026-10-08T15:00:00Z",
     // The agency fallback sender, chosen by the server: no voice number was selected.
     status: "queued", from_number: "+12162706473", to_number: to,
-    contact_id: CONTACT.id, lead_id: null, contact_type: "lead", created_by: "user-1", organization_id: "org-1", provider_message_id: "SM1",
+    contact_id: CONTACT.id, lead_id: null, contact_type: "lead", created_by: "user-1", organization_id: "org-1", provider_message_id: "SM11111111111111111111111111111111",
   });
   const respond = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) }) as Response;
 
@@ -506,7 +506,7 @@ describe("manual SMS composer", () => {
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const payload = JSON.parse(String(init.body));
       tableData.messages = [savedRow(payload.body, payload.to)];
-      return respond(200, { success: true, message_id: SAVED_ID, provider_message_id: "SM1", status: "queued" });
+      return respond(200, { success: true, message_id: SAVED_ID, provider_message_id: "SM11111111111111111111111111111111", status: "queued" });
     });
     vi.stubGlobal("fetch", fetchMock);
     renderView();
@@ -580,12 +580,12 @@ describe("manual SMS composer", () => {
 
 describe("pending manual SMS on the contact record", () => {
   const SAVED_ID = "9e1f0a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b";
-  const RECEIPT = { success: true, message_id: SAVED_ID, provider_message_id: "SM1", status: "queued" };
+  const RECEIPT = { success: true, message_id: SAVED_ID, provider_message_id: "SM11111111111111111111111111111111", status: "queued" };
   const respond = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) }) as Response;
   const savedRow = (body: string) => ({
     id: SAVED_ID, direction: "outbound", body, sent_at: "2026-10-08T15:00:00Z", created_at: "2026-10-08T15:00:00Z",
     status: "queued", from_number: "+12162706473", to_number: "+15125550123", contact_id: CONTACT.id, lead_id: null,
-    contact_type: "lead", created_by: "user-1", organization_id: "org-1", provider_message_id: "SM1",
+    contact_type: "lead", created_by: "user-1", organization_id: "org-1", provider_message_id: "SM11111111111111111111111111111111",
   });
   const smsInput = () => screen.getByPlaceholderText("Type SMS message…");
   const sendSms = (text: string) => {
@@ -604,9 +604,9 @@ describe("pending manual SMS on the contact record", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     sendSms("Accepted text");
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(statusLine()?.textContent, "accepted: no failure, no label").toBe("");
+    expect(statusLine()).toHaveTextContent("Accepted · history pending");
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
-    expect(statusLine()?.textContent).toBe("");
+    expect(statusLine()).toHaveTextContent("Accepted · history pending");
     await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
     expect(statusLine()).toHaveTextContent("Accepted · history pending");
     expect(screen.getByText("Accepted text")).toBeInTheDocument();

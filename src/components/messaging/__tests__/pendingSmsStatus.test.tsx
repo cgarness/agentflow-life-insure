@@ -48,9 +48,9 @@ describe("PendingSmsStatus", () => {
     expect(buttons()).toEqual(["Dismiss"]);
   });
 
-  it("accepted: no label while the saved row is read; a pending-history label if it cannot be", () => {
+  it("shows acceptance during the saved row read without offering another action", () => {
     const { region } = renderStatus(view({ state: "accepted", reconcile: "pending" }));
-    expect(region).toHaveTextContent("");
+    expect(region).toHaveTextContent("Accepted · history pending");
     expect(buttons()).toEqual([]);
     cleanup();
     renderStatus(view({ state: "accepted", reconcile: "unavailable" }));

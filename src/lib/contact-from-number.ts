@@ -2,7 +2,7 @@ import type { ContactNumberAffinity, ContactNumberOption, SenderChoice } from ".
 
 const guarded = (mode?: string) => mode === "enforced" || mode === "guard_only";
 export const stickyFromEnabled = (data?: ContactNumberAffinity) => !!data &&
-  [data.voice_mode, data.sms_mode].some(guarded);
+  (guarded(data.voice_mode) || (data.sms_access !== false && guarded(data.sms_mode)));
 
 export const LOCAL_PRESENCE_OPTION = "local-presence";
 
@@ -17,7 +17,7 @@ const saved = (sender?: SenderChoice) => !!sender?.number &&
 
 export function contactAssignment(data?: ContactNumberAffinity) {
   const voice = guarded(data?.voice_mode) && saved(data?.voice) ? data!.voice : null;
-  const sms = guarded(data?.sms_mode) && saved(data?.sms) ? data!.sms : null;
+  const sms = data?.sms_access !== false && guarded(data?.sms_mode) && saved(data?.sms) ? data!.sms : null;
   const split = !!voice && !!sms && (voice.id !== sms.id || voice.number !== sms.number);
   const review = data?.history === "needs_review" ||
     (guarded(data?.voice_mode) && data?.voice?.state === "needs_review") ||
@@ -33,7 +33,7 @@ export function initialContactFrom(data?: ContactNumberAffinity, options: Contac
   if (assignment.split || data.history === "needs_review") return null;
   // SMS prepares its own first sender. Use that preview so ordinary first sends still found pins.
   const sender = assignment.sms ?? assignment.voice ?? (
-    (unassigned || guarded(data.sms_mode)) && data.sms.state !== "needs_review" ? data.sms :
+    data.sms_access !== false && (unassigned || guarded(data.sms_mode)) && data.sms.state !== "needs_review" ? data.sms :
       guarded(data.voice_mode) && data.voice.state !== "needs_review" ? data.voice : null
   );
   if (!sender?.number) return null;
@@ -56,7 +56,7 @@ export function contactFromReadiness(data: ContactNumberAffinity | undefined,
 }
 
 export function contactNumberRevision(data?: ContactNumberAffinity) {
-  return JSON.stringify([data?.generation, data?.history, data?.voice_mode, data?.sms_mode,
+  return JSON.stringify([data?.sms_access, data?.generation, data?.history, data?.voice_mode, data?.sms_mode,
     data?.voice?.state === "unassigned" ? null : data?.voice?.id, data?.voice?.state, data?.voice?.version,
     data?.sms?.state === "unassigned" ? null : data?.sms?.id, data?.sms?.state, data?.sms?.version]);
 }

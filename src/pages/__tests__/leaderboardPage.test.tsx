@@ -313,6 +313,24 @@ describe("AP-only board", () => {
     expect(screen.queryByText("You")).not.toBeInTheDocument();
   });
 
+  it.each(["org", "group"])("keeps Recent Wins local and protects the %s TV ticker", (view) => {
+    const win: Win = { id: "w1", agent_id: ROSTER[0].id, agent_name: "Avery Adams", contact_name: "Sample Client",
+      campaign_name: "Sample Campaign", policy_type: "Term", created_at: "2026-10-04T04:56:52.764Z" };
+    h.hookState = { ...baseHookState(), view, wins: [win], agencyGroup: { groupId: "g-1", groupName: "Summit" } };
+    render(<Leaderboard />);
+    const heading = view === "group" ? /Recent Wins · My Agency/ : /Recent Wins$/;
+    expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Full Screen Display Mode" }));
+    expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+    const ticker = screen.getByRole("contentinfo");
+    if (view === "group") {
+      expect(ticker).toHaveTextContent("My Agency · Avery Adams closed a policy");
+      expect(ticker).not.toHaveTextContent(/Sample Client|Sample Campaign/);
+    } else {
+      expect(ticker).toHaveTextContent("Avery Adams closed Sample Client (Sample Campaign)");
+    }
+  });
+
   it("names the Agency Group in Group view", () => {
     h.hookState = { ...baseHookState(), view: "group", agencyGroup: { groupId: "g-1", groupName: "FFL National" } };
     render(<Leaderboard />);

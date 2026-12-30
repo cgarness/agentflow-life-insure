@@ -3,6 +3,7 @@ import { buildSmsItem, type ConversationItem } from "@/components/contacts/conve
 import type { PendingSmsRecord } from "../pendingSmsStore";
 import { mergeThreadRows, mergeTimelineItems } from "../smsDisplayMerge";
 
+const SID = "SM0123456789abcdef0123456789abcdef";
 const ORG = "11111111-1111-4111-8111-111111111111";
 const A = "00000000-0000-4000-8000-00000000000a";
 const C1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -18,17 +19,17 @@ function record(over: Partial<PendingSmsRecord> = {}): PendingSmsRecord {
     }),
     createdAt: Date.parse("2026-10-14T15:00:00Z"), state: "sending", reason: null, code: null, message: null,
     uncertainty: null, attemptId: "att-1", attempts: 1, dispatched: true, slow: false, deadlineAt: 0, authorityGen: 1,
-    receipt: null, canonical: null, reconcile: "none", observed: false, hidden: false, origin: null, ...over,
+    receipt: null, canonical: null, reconcile: "none", observed: false, hidden: false, invalidated: false, origin: null, ...over,
   };
 }
 
-const receipt = (messageId = MSG) => ({ messageId, providerMessageId: "SM1", status: "queued", replayed: false });
+const receipt = (messageId = MSG) => ({ messageId, providerMessageId: SID, status: "queued", replayed: false });
 const canonical = (status = "queued", readSeq = 5) => ({
   readSeq,
   row: {
     id: MSG, direction: "outbound" as const, body: "Same words", from_number: "+15550002222", to_number: "+15125550123", status,
     sent_at: "2026-10-14T15:00:01Z", created_at: "2026-10-14T15:00:01Z", contact_id: C1, lead_id: null, contact_type: "lead",
-    created_by: A, organization_id: ORG, provider_message_id: "SM1",
+    created_by: A, organization_id: ORG, provider_message_id: SID,
   },
 });
 const threadSms = (id: string, body: string, iso: string, status = "queued") => ({
@@ -100,6 +101,18 @@ describe("Conversations thread merge", () => {
     const { items } = mergeThreadRows(rows, 1, [record({ state: "uncertain", message: "Not confirmed." })]);
     expect(items).toHaveLength(2);
     expect(items[1]).toMatchObject({ type: "pending_sms", pending: { state: "uncertain" } });
+  });
+
+  it("observing the row elsewhere does not hide a verified row on a screen with an older list", () => {
+    const accepted = record({ state: "accepted", receipt: receipt(), canonical: canonical(), observed: true });
+    expect(mergeThreadRows([], 0, [accepted]).items.map((r) => r.id)).toEqual([MSG]);
+    expect(mergeTimelineItems([], [accepted]).items.map((r) => r.id)).toEqual([MSG]);
+  });
+
+  it("an invalidated record produces neither an overlay nor a pending item on either screen", () => {
+    const denied = record({ state: "accepted", receipt: receipt(), canonical: canonical(), invalidated: true });
+    expect(mergeThreadRows([], 0, [denied]).items).toEqual([]);
+    expect(mergeTimelineItems([], [denied]).items).toEqual([]);
   });
 });
 

@@ -76,6 +76,7 @@ export function mergeThreadRows(
   const pending: ThreadRow[] = [];
   const observed: string[] = [];
   for (const r of records) {
+    if (r.invalidated) continue;
     const at = r.receipt ? index.get(r.receipt.messageId) : undefined;
     if (at !== undefined) {
       observed.push(r.localId);
@@ -121,6 +122,7 @@ export function mergeTimelineItems(
   const pending: SmsConversationItem[] = [];
   const observed: string[] = [];
   for (const r of records) {
+    if (r.invalidated) continue;
     if (r.receipt && saved.has(r.receipt.messageId)) {
       observed.push(r.localId);
       continue;

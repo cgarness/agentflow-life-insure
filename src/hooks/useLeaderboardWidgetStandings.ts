@@ -125,6 +125,7 @@ export function useLeaderboardWidgetStandings(
       // snapshot on screen (no skeleton flash).
       if (snapshotScopeRef.current !== tag) {
         const hadRows = rankedRef.current.length > 0;
+        setPerformanceSnapshot(null);
         rankedRef.current = [];
         snapshotScopeRef.current = null;
         lastUpdatedAtRef.current = null;
@@ -157,7 +158,10 @@ export function useLeaderboardWidgetStandings(
       // The month can roll while the request is queued or on the wire: last
       // month's rows, kept or just loaded, never show under this month.
       const settledTag = snapshotTag(scope, timeZoneRef.current, new Date());
-      if (snapshotScopeRef.current !== settledTag) {
+      const denied = (result.status === "failed" || (result.status === "blocked" && result.reason === "cooldown"))
+        && result.denied;
+      if (denied || snapshotScopeRef.current !== settledTag) {
+        setPerformanceSnapshot(null);
         rankedRef.current = [];
         snapshotScopeRef.current = null;
         lastUpdatedAtRef.current = null;

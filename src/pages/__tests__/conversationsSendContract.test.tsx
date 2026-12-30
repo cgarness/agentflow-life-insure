@@ -1,5 +1,11 @@
+vi.mock("@/hooks/useConversationAccess", () => ({
+  useConversationAccess: (actor: string, viewer: unknown) => {
+    const key = viewer ? JSON.stringify([actor, viewer]) : null;
+    return { key, listKey: key };
+  },
+}));
 // Existing behavior under an explicitly off-mode affinity dependency; enforcement is covered by native/Edge/browser suites.
-vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ data: { voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
+vi.mock("@/hooks/useContactNumberAffinity", () => ({ useContactNumberAffinity: () => ({ smsAccess: true, isSmsCurrent: () => true, data: { sms_access: true, voice_mode: "off", sms_mode: "off" }, canText: true, sender: null, override: null, readOnly: false, chooseOneText: vi.fn(), refresh: vi.fn(), refetch: vi.fn() }) }));
 /**
  * A failed send must not destroy the message the user typed.
  *
@@ -31,7 +37,7 @@ const AGENT = "00000000-0000-4000-8000-000000000001";
 const CONTACT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CONTACT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const MESSAGE_ID = "6f2c1a8e-7d3b-4c5a-9e1f-0a2b3c4d5e6f";
-const RECEIPT = { success: true, message_id: MESSAGE_ID, provider_message_id: "SM1", status: "queued" };
+const RECEIPT = { success: true, message_id: MESSAGE_ID, provider_message_id: "SM11111111111111111111111111111111", status: "queued" };
 const PROVEN_REFUSAL = { success: false, code: "PHONE", error: "carrier rejected" };
 
 const sendState = vi.hoisted(() => ({
@@ -130,7 +136,7 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: (table: string) => builder(table),
-      rpc: (name: string) => name === "get_contact_communication_channels"
+      rpc: (name: string) => name === "manual_sms_contact_access" ? Promise.resolve({ data: true, error: null }) : name === "get_contact_communication_channels"
         ? Promise.resolve({ data: { email: null, sms: null, call: null }, error: null })
         : builder("rpc"),
       channel: () => ({ on() { return this; }, subscribe() { return this; } }),
@@ -217,7 +223,7 @@ beforeEach(() => {
   sendState.savedRow = {
     id: MESSAGE_ID, direction: "outbound", body: DRAFT, from_number: "+15550001111", to_number: "+15550100",
     status: "queued", sent_at: "2026-10-14T15:00:00Z", created_at: "2026-10-14T15:00:00Z",
-    contact_id: null, lead_id: CONTACT_A, contact_type: "lead", created_by: AGENT, organization_id: ORG, provider_message_id: "SM1",
+    contact_id: null, lead_id: CONTACT_A, contact_type: "lead", created_by: AGENT, organization_id: ORG, provider_message_id: "SM11111111111111111111111111111111",
   };
   sendState.messageReads = [];
   sendState.contacts = [convo(CONTACT_A, "Alpha")];
@@ -287,15 +293,17 @@ const DRAFT = "PLEASE-DO-NOT-LOSE-THIS";
 const pending = () => screen.queryByTestId("pending-sms");
 const pendingStatus = () => pending()?.querySelector('[role="status"]')?.textContent ?? "";
 
-describe("a PROVEN failure returns the SMS draft", () => {
-  it("expired session", async () => {
+describe("a proven refusal only restores a draft while access is current", () => {
+  it("hides the draft on an expired session without attempting a POST", async () => {
     sendState.accessToken = null;
     await openThread();
     await typeSms(DRAFT);
     await clickSend();
 
-    expect(composer().value, "the draft was destroyed by a failed send").toBe(DRAFT);
-    expect(toastState.errors.join(" ")).toMatch(/session expired/i);
+    await waitFor(() => expect(pendingSmsStore.getSnapshot()[0]?.invalidated).toBe(true));
+    expect(composer().value).toBe("");
+    expect(document.body.textContent).not.toContain(DRAFT);
+    expect(toastState.errors.join(" ")).not.toContain(DRAFT);
     expect(sendState.smsRequests).toHaveLength(0);
   });
 
@@ -596,6 +604,7 @@ describe("manual SMS request contract", () => {
     expect(composer().value).toBe("");
     expect(sendState.smsRequests).toHaveLength(1);
     expect(sendState.smsRequests[0]).toMatchObject({ body: DRAFT, contact_id: CONTACT_A, contact_type: "lead", actor_id: AGENT, organization_id: ORG, view_as: false });
+    expect(sendState.smsRequests[0]).not.toHaveProperty("manual_v2");
     expect(sendState.smsRequests[0]).not.toHaveProperty("purpose");
     expect(sendState.smsRequests[0]).not.toHaveProperty("from");
     expect(sendState.smsRequests[0].request_id).toEqual(expect.any(String));

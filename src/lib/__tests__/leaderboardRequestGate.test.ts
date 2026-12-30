@@ -63,6 +63,17 @@ describe("classification, backoff and cadence", () => {
     expect(classifyLeaderboardFailure(null)).toBe("error");
   });
 
+  it("keeps an explicit denial distinct from a transient failure through backoff", async () => {
+    const gate = new LeaderboardRequestGate(now, mid);
+    const denied = req({ load: async () => ({ data: null, error: { code: "42501" } }) });
+    expect(await gate.run(denied)).toMatchObject({ status: "failed", kind: "error", denied: true });
+    expect(await gate.run(req({}))).toMatchObject({ status: "blocked", reason: "cooldown", denied: true });
+    clock += 30_000;
+    expect(await gate.run(req({}))).toMatchObject({ status: "ok" });
+    const transient = req({ load: async () => ({ data: null, error: { code: "500" } }) });
+    expect(await gate.run(transient)).toEqual({ status: "failed", kind: "error", retryAt: clock + 30_000 });
+  });
+
   it("holds maintenance for 5 minutes (±10 %) and backs off errors 30 s → 5 min, busy 15 s → 2 min", () => {
     expect(leaderboardRetryDelayMs("maintenance", 1, mid)).toBe(300_000);
     expect(leaderboardRetryDelayMs("maintenance", 1, () => 0)).toBe(270_000);

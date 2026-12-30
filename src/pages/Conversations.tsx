@@ -3,10 +3,15 @@ import { useContactNumberAffinity } from "@/hooks/useContactNumberAffinity";
 import { ContactNumberControl } from "@/components/contacts/ContactNumberControl";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useTwilio } from "@/contexts/TwilioContext";
 import { useBranding } from "@/contexts/BrandingContext";
+import { useConversationAccess } from "@/hooks/useConversationAccess";
 import { useEffectiveViewer } from "@/hooks/useEffectiveViewer";
 import { useAuth } from "@/contexts/AuthContext";
 import { usersSupabaseApi as usersApi } from "@/lib/supabase-users";
@@ -30,6 +35,8 @@ const VIEW_AS_READ_ONLY = "View As is read-only — you can't send messages as a
 
 const ConversationsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const isMobile = useIsMobile();
+  const [mobilePane, setMobilePane] = useState<"list" | "thread" | "details">("thread");
   const rawContactId = searchParams.get("contactId") || undefined;
   // A `?contactId=` is only honoured once it is (a) a real UUID and (b) proven to be inside the
   // effective viewer's scope. `?contactType=` from the URL is deliberately IGNORED — the previous
@@ -52,15 +59,18 @@ const ConversationsPage = () => {
   // ---- Effective viewer + scope ------------------------------------------------------------
   // Identity comes from useAuth().profile via useEffectiveViewer — NEVER useAuth().user, which is
   // always the real Super Admin while "View As" is active.
-  const { viewer, key: viewerKey } = useEffectiveViewer();
+  const effective = useEffectiveViewer();
   // READS are effective-viewer scoped and stay available under "View As"; WRITES do not.
   const { isImpersonating, profile, user } = useAuth();
+  const access = useConversationAccess(user?.id, effective.viewer, selected);
+  const viewerKey = access.key;
+  const viewer = viewerKey ? effective.viewer : null;
   const [agentScope, setAgentScope] = useState<{ key: string; ids: string[] } | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [scopeReloadToken, setScopeReloadToken] = useState(0);
   const scopeSeqRef = useRef(0);
 
-  const scopeKey = viewerKey ? `${viewerKey}::${scopeReloadToken}` : null;
+  const scopeKey = access.listKey ? `${access.listKey}::${scopeReloadToken}` : null;
   const orgWide = isOrganizationWideViewer(viewer);
 
   // Render-time identity match — nothing loaded for a previous viewer can survive into this render.
@@ -132,7 +142,7 @@ const ConversationsPage = () => {
 
   const channels = useContactCommunicationChannels(smsScope?.actorId, smsScope?.organizationId,
     selectedContact?.contact_type, selectedContact?.contact_id, selectedContact?.contact_phone, selectedContact?.contact_email);
-  const contactNumbers = useContactNumberAffinity(selectedContact?.contact_id, selectedContact?.contact_type);
+  const contactNumbers = useContactNumberAffinity(selectedContact?.contact_id, selectedContact?.contact_type, undefined, selectedContact?.contact_phone);
 
   // ---- Deep link validation ----------------------------------------------------------------
   // A viewer change needs no clearing effect: `selectedContact` and `deepLinkState` above stop
@@ -144,6 +154,7 @@ const ConversationsPage = () => {
 
     let cancelled = false;
     const keyAtStart = viewerKey;
+    setMobilePane("thread");
     setDeepLink({ key: keyAtStart, state: "resolving" });
     messagesSupabaseApi
       .resolveScopedContact(deepLinkContactId, scope)
@@ -169,6 +180,7 @@ const ConversationsPage = () => {
 
   const handleSelectContact = (convo: ConversationPreview) => {
     if (!viewerKey) return;
+    setMobilePane("thread");
     setSelected({ key: viewerKey, contact: convo });
     setDeepLink({ key: viewerKey, state: "idle" });
     setSearchParams({
@@ -192,7 +204,7 @@ const ConversationsPage = () => {
       toast.error("This contact has no phone number.");
       return false;
     }
-    if (!smsScope || smsScope.contactId !== selectedContact.contact_id) {
+    if (!smsScope || smsScope.contactId !== selectedContact.contact_id || smsScope.contactType !== selectedContact.contact_type || !contactNumbers.isSmsCurrent()) {
       toast.error(REFUSAL_MESSAGES.authority);
       return false;
     }
@@ -207,6 +219,7 @@ const ConversationsPage = () => {
       contactLabel: selectedContact.contact_name || null,
       origin,
     });
+    if (started.ok) contactNumbers.chooseOneText(null);
     return "localId" in started;
   };
 
@@ -291,19 +304,37 @@ const ConversationsPage = () => {
     }
   };
 
+  // Keep each pane mounted so switching between them preserves the draft and scroll position.
+  const showList = mobilePane === "list" || (!selectedContact && deepLinkState !== "denied");
   return (
-    <div className="flex h-full overflow-hidden bg-background">
-      <ConversationsSidebar
-        selectedContactId={selectedContact?.contact_id}
-        onSelectContact={handleSelectContact}
-        scope={scope}
-        scopeKey={scopeKey}
-        scopeError={scopeError}
-        onRetryScope={retryScope}
-      />
+    <div className={cn("flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex-row", access.masked && "invisible")}>
+      <div className={cn("md:contents", showList ? "contents" : "hidden")}>
+        <ConversationsSidebar
+          activityKey={access.activityKey}
+          selectedContactId={selectedContact?.contact_id}
+          onSelectContact={handleSelectContact}
+          scope={scope}
+          scopeKey={scopeKey}
+          scopeError={access.error ?? scopeError}
+          onRetryScope={access.error ? access.retry : retryScope}
+        />
+      </div>
+      {isMobile && !showList && (
+        <div className="flex shrink-0 items-center gap-2 border-b bg-card p-1 md:hidden">
+          <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label="Back to conversations" onClick={() => setMobilePane("list")}>
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
+          {selectedContact && <>
+            <span className="flex-1 truncate text-sm font-semibold">{selectedContact.contact_name}</span>
+            <Button variant="ghost" className="h-11" onClick={() => setMobilePane(mobilePane === "details" ? "thread" : "details")}>
+              {mobilePane === "details" ? "Messages" : "Details"}
+            </Button>
+          </>}
+        </div>
+      )}
 
       {deepLinkState === "denied" ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-12 bg-accent/5">
+        <div className={cn("flex-1 flex flex-col items-center justify-center text-center p-12 bg-accent/5", showList && "max-md:hidden")}>
           <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center text-muted-foreground/40 mb-6">
             <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
@@ -316,42 +347,49 @@ const ConversationsPage = () => {
         </div>
       ) : selectedContact ? (
         <>
-          <ConversationThread
-            key={viewerKey}
-            contactId={selectedContact.contact_id}
-            contactName={selectedContact.contact_name}
-            // The RESOLVED type, from the table the contact was actually found in — never the URL.
-            contactType={selectedContact.contact_type}
-            templateMergeInput={{
-              contact: {
-                id: selectedContact.contact_id,
-                first_name: selectedContact.contact_first_name,
-                last_name: selectedContact.contact_last_name,
-                phone: selectedContact.contact_phone,
-                email: selectedContact.contact_email,
-              },
-              agentFirstName: profile?.first_name,
-              agentLastName: profile?.last_name,
-              agentPhone: profile?.phone,
-              agentEmail: profile?.email,
-              agencyName: branding.companyName,
-            }}
-            onSendMessage={handleSendMessage}
-            numberControl={<ContactNumberControl model={contactNumbers} phone={selectedContact.contact_phone} name={selectedContact.contact_name} />}
-            smsReady={contactNumbers.canText}
-            onSubmitSms={handleSubmitSms}
-            smsScope={smsScope}
-            channelBlocks={channels}
-            sending={sending}
-            readOnly={isImpersonating}
-          />
-          <ContactBriefView
-            contactId={selectedContact.contact_id}
-            contactType={selectedContact.contact_type}
-          />
+          <div className={cn("md:contents", mobilePane === "thread" ? "contents" : "hidden")}>
+            <ConversationThread
+              accessKey={access.listKey}
+              activityKey={access.activityKey}
+              key={JSON.stringify([viewerKey, selectedContact.contact_type])}
+              contactId={selectedContact.contact_id}
+              contactName={selectedContact.contact_name}
+              // The RESOLVED type, from the table the contact was actually found in — never the URL.
+              contactType={selectedContact.contact_type}
+              templateMergeInput={{
+                contact: {
+                  id: selectedContact.contact_id,
+                  first_name: selectedContact.contact_first_name,
+                  last_name: selectedContact.contact_last_name,
+                  phone: selectedContact.contact_phone,
+                  email: selectedContact.contact_email,
+                },
+                agentFirstName: profile?.first_name,
+                agentLastName: profile?.last_name,
+                agentPhone: profile?.phone,
+                agentEmail: profile?.email,
+                agencyName: branding.companyName,
+              }}
+              onSendMessage={handleSendMessage}
+              numberControl={<ContactNumberControl model={contactNumbers} phone={selectedContact.contact_phone} name={selectedContact.contact_name} />}
+              smsReady={contactNumbers.canText}
+              onSubmitSms={handleSubmitSms}
+              smsScope={contactNumbers.smsAccess ? smsScope : null}
+              smsHidden={!!isImpersonating || !contactNumbers.smsAccess}
+              channelBlocks={channels}
+              sending={sending}
+              readOnly={isImpersonating}
+            />
+          </div>
+          <div className={cn("md:contents", mobilePane === "details" ? "flex min-h-0 flex-1 max-md:[&>div]:w-full" : "hidden")}>
+            <ContactBriefView
+              contactId={selectedContact.contact_id}
+              contactType={selectedContact.contact_type}
+            />
+          </div>
         </>
       ) : (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-12 bg-accent/5">
+        <div className="hidden flex-1 flex-col items-center justify-center text-center p-12 bg-accent/5 md:flex">
           <div className="w-20 h-20 rounded-full bg-primary/5 flex items-center justify-center text-primary/30 mb-6">
             <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />

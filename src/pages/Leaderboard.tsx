@@ -93,6 +93,7 @@ const Leaderboard: React.FC = () => {
   if (tvMode) {
     return (
       <TVMode
+        groupView={view === "group"}
         performanceSnapshot={performanceSnapshot}
         agents={agents}
         wins={wins}

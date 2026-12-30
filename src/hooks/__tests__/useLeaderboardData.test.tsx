@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     rpcCalls: [] as Array<{ fn: string; args: Record<string, unknown> }>,
     rpcSelections: [] as string[],
     feedRequests: 0,
+    feedArgs: [] as Record<string, unknown>[],
     fromTables: [] as string[],
     signals: [] as AbortSignal[],
     channelBindings: [] as Array<{ table: string; event: string }>,
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => {
     removeChannelCount: 0,
     userId: "aaaa0000-0000-0000-0000-000000000001",
     orgId: "0f000000-0000-0000-0000-0000000000aa",
+    groupWatch: undefined as undefined | { displayedOrgs: string[]; returnHome: () => void },
     agencyGroup: null as null | { groupId: string; groupName: string; role: "leader" | "member" },
     fromResult: (() => ({ data: [] as unknown, error: null as unknown })) as (table: string) => {
       data: unknown;
@@ -107,6 +109,7 @@ vi.mock("@/integrations/supabase/client", () => {
       rpc: (fn: string, args: Record<string, unknown>) => {
         if (fn === "get_leaderboard_recent_wins") {
           h.feedRequests++;
+          h.feedArgs.push(args);
           const query = makeQuery("wins");
           const builder = { abortSignal: () => builder, then: (yes: any, no: any) => Promise.resolve(query).then((r: any) => yes(r.error ? r : { ...r, data: performanceFeed(r.data ?? []) }), no) };
           return builder;
@@ -150,7 +153,10 @@ vi.mock("@/contexts/AuthContext", () => ({
 }));
 
 vi.mock("@/hooks/useAgencyGroup", () => ({
-  useAgencyGroup: () => ({ agencyGroup: h.agencyGroup }),
+  useAgencyGroup: (watch?: typeof h.groupWatch) => {
+    h.groupWatch = watch;
+    return { agencyGroup: h.agencyGroup };
+  },
 }));
 
 import { useLeaderboardData } from "@/hooks/useLeaderboardData";
@@ -185,6 +191,7 @@ const rpcRow = (over: Record<string, unknown> = {}) => ({
 });
 
 const rpcOk = (rows: unknown[]) => () => ({ data: rows, error: null });
+const transientFailure = () => ({ data: null, error: { message: "unavailable", code: "500" } });
 const rpcFail = () => () => ({
   data: null,
   error: { message: "permission denied", code: "42501" },
@@ -203,6 +210,7 @@ beforeEach(() => {
   h.rpcCalls.length = 0;
   h.rpcSelections.length = 0;
   h.feedRequests = 0;
+  h.feedArgs.length = 0;
   h.fromTables.length = 0;
   h.signals.length = 0;
   h.channelBindings.length = 0;
@@ -426,6 +434,7 @@ describe("AP is the only ranking metric", () => {
     await waitFor(() => expect(hookResult.agents[0]?.id).toBe(AGENT_A));
     const groupCalls = h.rpcCalls.filter((c) => c.args.p_group_id === "bbbb0000-0000-0000-0000-000000000001");
     expect(groupCalls).toHaveLength(1);
+    await waitFor(() => expect(h.feedArgs).toEqual([{ p_group_id: null }, { p_group_id: null }]));
     expect(hookResult.agents.map((a) => a.id)).toEqual([AGENT_A, AGENT_B, AGENT_C]);
     expect(hookResult.rankMovements.size).toBe(0);
   });
@@ -539,7 +548,7 @@ describe("error contract — failures are never zero standings", () => {
     await waitFor(() => expect(hookResult.agents).toHaveLength(1));
     expect(hookResult.agents[0].callsMade).toBe(7);
 
-    h.autoResult = rpcFail();
+    h.autoResult = transientFailure;
     await act(async () => {
       await hookResult.fetchData();
     });
@@ -901,6 +910,113 @@ describe("request discipline", () => {
 describe("Recent Wins truthfulness", () => {
   const WIN = { id: "dddd0000-0000-0000-0000-000000000001", agent_id: AGENT_A, agent_name: "Avery A.", contact_name: "C", campaign_name: "", policy_type: "Term", created_at: new Date().toISOString() };
 
+  it("discards an agency response that arrives after switching to group standings", async () => {
+    h.agencyGroup = { groupId: "bbbb0000-0000-0000-0000-000000000001", groupName: "Summit", role: "member" };
+    h.autoResult = rpcOk([rpcRow()]);
+    h.holdWins = true;
+    render(<Probe />);
+    await waitFor(() => expect(h.winsPending).toHaveLength(1));
+    act(() => hookResult.setView("group"));
+    act(() => h.winsPending[0]({ data: [WIN], error: null }));
+    await waitFor(() => expect(h.winsPending).toHaveLength(2));
+    expect(hookResult.wins).toEqual([]);
+    expect(hookResult.winsStatus.kind).toBe("loading");
+    expect(h.feedArgs).toEqual([{ p_group_id: null }, { p_group_id: null }]);
+    act(() => h.winsPending[1]({ data: [{ ...WIN, premiumSold: 1440, premium_known: true }], error: null }));
+    await waitFor(() => expect(hookResult.wins[0]?.premiumSold).toBe(1440));
+  });
+
+  it("ignores missing and other-agency Realtime hints in Group before scheduling any reads", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+    h.agencyGroup = { groupId: "bbbb0000-0000-0000-0000-000000000001", groupName: "Summit", role: "member" };
+    h.autoResult = rpcOk([rpcRow()]);
+    render(<Probe />);
+    await advance(10);
+    act(() => hookResult.setView("group"));
+    await advance(10);
+    expect(h.feedRequests).toBe(2);
+    const reads = h.rpcCalls.length;
+    act(() => h.winInsert?.({ new: WIN }));
+    act(() => h.winInsert?.({ new: { ...WIN, organization_id: "0f000000-0000-0000-0000-0000000000bb" } }));
+    await advance(16_000);
+    expect(h.feedRequests).toBe(2);
+    expect(h.rpcCalls).toHaveLength(reads);
+    expect(hookResult.flashingWinId).toBeNull();
+    h.fromResult = table => ({ data: table === "wins" ? [WIN] : [], error: null });
+    act(() => h.winInsert?.({ new: { ...WIN, organization_id: h.orgId } }));
+    await advance(10);
+    expect(h.feedArgs.at(-1)).toEqual({ p_group_id: null });
+    expect(hookResult.flashingWinId).toBe(WIN.id);
+  });
+
+  it("returns the board and TV to home without stale exports or late group responses after removal", async () => {
+    h.agencyGroup = { groupId: "bbbb0000-0000-0000-0000-000000000001", groupName: "Summit", role: "member" };
+    const peer = "0f000000-0000-0000-0000-0000000000bb";
+    const groupRow = rpcRow({ organization_id: peer, first_name: "Peer" });
+    h.autoResult = rpcOk([rpcRow()]);
+    render(<Probe />);
+    await waitFor(() => expect(hookResult.agents).toHaveLength(1));
+    expect(h.groupWatch).toBeUndefined();
+    h.autoResult = rpcOk([groupRow]);
+    act(() => hookResult.setView("group"));
+    await waitFor(() => expect(h.groupWatch?.displayedOrgs).toEqual([peer]));
+    expect(hookResult.performanceSnapshot?.group_id).toBe(h.agencyGroup.groupId);
+    h.mode = "manual";
+    act(() => { void hookResult.fetchData({ silent: true }); });
+    await waitFor(() => expect(h.pending).toHaveLength(1));
+    act(() => h.groupWatch!.returnHome());
+    expect(hookResult.view).toBe("org");
+    expect(hookResult.performanceSnapshot).toBeNull();
+    expect(hookResult.agents).toEqual([]);
+    expect(hookResult.wins).toEqual([]);
+    act(() => h.pending[0]({ data: [groupRow], error: null }));
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(hookResult.agents).toEqual([]);
+    expect(h.rpcCalls.at(-1)?.args.p_group_id).toBeNull();
+    act(() => h.pending[1]({ data: [rpcRow()], error: null }));
+    await waitFor(() => expect(hookResult.agents[0]?.organizationId).toBe(h.orgId));
+    expect(h.groupWatch).toBeUndefined();
+  });
+
+  it("drops group standings, export and celebrations when membership is denied", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+    h.agencyGroup = { groupId: "bbbb0000-0000-0000-0000-000000000001", groupName: "Summit", role: "member" };
+    h.autoResult = rpcOk([rpcRow()]);
+    render(<Probe />);
+    await advance(10);
+    act(() => hookResult.setView("group"));
+    await advance(10);
+    h.fromResult = table => ({ data: table === "wins" ? [WIN] : [], error: null });
+    act(() => h.winInsert?.({ new: { ...WIN, organization_id: h.orgId } }));
+    await advance(15_600);
+    expect(hookResult.performanceSnapshot?.group_id).toBe(h.agencyGroup.groupId);
+    expect(hookResult.flashingWinId).toBe(WIN.id);
+    expect(hookResult.spotlightAgentId).toBe(AGENT_A);
+    const reads = h.feedRequests;
+    h.autoResult = rpcFail();
+    await act(async () => { await hookResult.fetchData({ silent: true }); });
+    expect(hookResult.view).toBe("group");
+    expect(hookResult.performanceSnapshot).toBeNull();
+    expect(hookResult.agents).toEqual([]);
+    expect(hookResult.wins).toEqual([]);
+    expect(hookResult.flashingWinId).toBeNull();
+    expect(hookResult.spotlightAgentId).toBeNull();
+    expect(hookResult.standingsStatus).toMatchObject({ kind: "error", lastUpdatedAt: null });
+    expect(h.feedRequests).toBe(reads);
+  });
+
+  it("clears only the feed when the agency wins read is explicitly refused", async () => {
+    h.autoResult = rpcOk([rpcRow()]);
+    h.fromResult = table => ({ data: table === "wins" ? [WIN] : [], error: null });
+    render(<Probe />);
+    await waitFor(() => expect(hookResult.wins).toHaveLength(1));
+    h.fromResult = rpcFail();
+    await act(async () => { await hookResult.fetchWins(); });
+    expect(hookResult.winsStatus).toEqual({ kind: "error", lastUpdatedAt: null });
+    expect(hookResult.wins).toEqual([]);
+    expect(hookResult.agents).toHaveLength(1);
+  });
+
   it("a failed Recent Wins read is an error state, never an empty feed", async () => {
     h.autoResult = rpcOk([rpcRow()]);
     h.fromResult = (t) => (t === "wins" ? { data: null, error: { code: "500", message: "boom" } } : { data: [], error: null });
@@ -996,7 +1112,7 @@ describe("review follow-ups", () => {
 
     h.fromResult = (t) => (t === "wins" ? { data: [WIN], error: null } : { data: [], error: null });
     for (let i = 0; i < 5; i += 1) {
-      act(() => h.winInsert?.({ new: { id: "dddd0000-0000-0000-0000-000000000009", agent_id: AGENT_A } }));
+      act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: "dddd0000-0000-0000-0000-000000000009", agent_id: AGENT_A } }));
       await advance(1_000);
     }
     expect(winsReads()).toBe(1);
@@ -1011,7 +1127,7 @@ describe("review follow-ups", () => {
     h.autoResult=rpcOk([rpcRow()]);render(<Probe/>);await advance(10);
     const repaired={id:"dddd0000-0000-0000-0000-000000000019",agent_id:AGENT_A,agent_name:"Avery A.",contact_name:"Historical",campaign_name:"",policy_type:"Term",created_at:new Date().toISOString(),celebrated:true};
     h.fromResult=t=>t==="wins"?{data:[repaired],error:null}:{data:[],error:null};
-    act(()=>h.winInsert?.({new:repaired}));await advance(15_000);
+    act(()=>h.winInsert?.({new:{...repaired,organization_id:h.orgId}}));await advance(15_000);
     expect(hookResult.wins[0]?.id).toBe(repaired.id);expect(hookResult.flashingWinId).toBeNull();
   });
 
@@ -1049,8 +1165,8 @@ describe("late-entered sales (Sold Date)", () => {
       created_at: now.toISOString(), entered_at: now.toISOString(), sold_date: soldDate };
     h.fromResult = (t) => (t === "wins" ? { data: [LATE], error: null } : { data: [], error: null });
     h.autoResult = rpcOk([rpcRow({ policies_sold: 0, annualized_premium: 0, recent_wins_7d: 1 })]);
-    act(() => h.winInsert?.({ new: { id: LATE.id, agent_id: AGENT_A } }));
-    act(() => h.winInsert?.({ new: { id: LATE.id, agent_id: AGENT_A } })); // a redelivered event
+    act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: LATE.id, agent_id: AGENT_A } }));
+    act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: LATE.id, agent_id: AGENT_A } })); // a redelivered event
     await advance(30_000);
     expect(hookResult.wins).toHaveLength(1);
     expect(hookResult.wins[0]).toMatchObject({ id: LATE.id, sold_date: soldDate, entered_at: LATE.entered_at });
@@ -1097,7 +1213,7 @@ describe("review follow-ups (3)", () => {
     expect(h.pending).toHaveLength(1);
 
     h.fromResult = (t) => (t === "wins" ? { data: [WIN], error: null } : { data: [], error: null });
-    act(() => h.winInsert?.({ new: { id: "dddd0000-0000-0000-0000-000000000007", agent_id: AGENT_A } }));
+    act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: "dddd0000-0000-0000-0000-000000000007", agent_id: AGENT_A } }));
     await advance(10);
     act(() => {
       h.pending[0]({ data: [rpcRow()], error: null });
@@ -1149,7 +1265,7 @@ describe("review round 2", () => {
     await advance(10);
     expect(h.winsPending).toHaveLength(1); // the post-standings wins read is still in flight
     await advance(16_000);
-    act(() => h.winInsert?.({ new: { id: "dddd0000-0000-0000-0000-000000000005", agent_id: AGENT_A } }));
+    act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: "dddd0000-0000-0000-0000-000000000005", agent_id: AGENT_A } }));
     await advance(10);
     h.holdWins = false;
     h.fromResult = (t) => (t === "wins" ? { data: [WIN], error: null } : { data: [], error: null });
@@ -1170,7 +1286,7 @@ describe("review round 2", () => {
     await advance(10);
     const reads = () => h.feedRequests;
     const before = reads();
-    act(() => h.winInsert?.({ new: { id: "dddd0000-0000-0000-0000-000000000005", agent_id: AGENT_A } })); // < 15 s after the last read → timer
+    act(() => h.winInsert?.({ new: { organization_id: h.orgId, id: "dddd0000-0000-0000-0000-000000000005", agent_id: AGENT_A } })); // < 15 s after the last read → timer
     act(() => setVisibility("hidden"));
     await advance(60_000);
     expect(reads()).toBe(before);
