@@ -1,3 +1,11 @@
+## December 30, 2026 Pacific · V1 09 · Transfer and owner checks · Draft follow-up
+
+Codex on #566, same approved scope and base. The outage job on `94c09f69` restored and compared the receipt evidence, recovered ten interrupted deliveries and two controls, and returned to paused. Its measured run took 17.117 seconds. Neither agency sent a message. All eight signed-in roles passed the populated reporting, export, transfer and alert checks. The additional owner entered read-only View As. Two new checks still needed correction.
+
+- In `e2e/automations-local/agentflow-09-services.mjs`, account for the assignment alert generated separately from SMS by the existing lead trigger. Match each exact assignment to the new recipient, agency and lead. Require all 12 controls and the four authorized SMS alerts with no extras.
+- In `e2e/automations-local/agentflow-09-acceptance.spec.ts`, observe the authenticated exit transition before the new dashboard document replaces the previous context. Preserve the actor, target, revision, real navigation and restored identity checks.
+- Added upload-before-attachment and agreement-loss controls in `supabase/tests/recording_read_scope.sql`. The local recording, group and retention suites passed again. Refresh the reviewed hashes in `e2e/automations-local/run.sh`. Recheck both workflows on the new commit. No application change, database application, deployment, send or merge in this correction.
+
 ## December 30, 2026 Pacific · V1 09 · Isolated recovery and access · Draft checks pending
 
 Codex continues [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) from `5e89a234` over `afb67d58`. Chris approved the [completion plan](implementation_plan.md), isolated recording read restriction, eight ordinary users and a separate synthetic owner, the dedicated retention rehearsal and draft checks. Item 01 remains passive.

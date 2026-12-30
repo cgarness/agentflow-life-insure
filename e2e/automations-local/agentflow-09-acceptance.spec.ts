@@ -805,10 +805,20 @@ async function platformExercise(browser: Browser, data: Platform, problems: Set<
     assert.equal(await preview(page,marker("cedar","recruit")).count(),0);
     await absent(page,"harbor",["history","latest","control","client","recruit"]);
     stage = "View As exit and restored owner identity";
-    const [restored] = await Promise.all([transition(null), exit.click()]);
+    // AuthContext immediately replaces the document after a successful exit.
+    // Keep Chromium from discarding the real RPC body before we inspect it.
+    // The subsequent navigation still goes through the context's allowlist.
+    let release!: () => void;
+    const inspected = new Promise<void>(resolve => { release = resolve; });
+    await page.route(app + "/super-admin", async route => {
+      await inspected;
+      return route.fallback();
+    }, { times: 1 });
+    const [restored] = await Promise.all([transition(null).finally(release), exit.click()]);
     assert(restored > revision);
     await page.waitForURL(u => u.origin === app && u.pathname === "/super-admin");
     await menu.click();
+    await page.getByText("Cedar Platform", {exact:true}).first().waitFor();
     await page.getByText(label("cedar","platform"), {exact:true}).first().waitFor();
     await page.getByRole("button", {name:"View As",exact:true}).waitFor();
     assert.equal(await exit.count(),0);

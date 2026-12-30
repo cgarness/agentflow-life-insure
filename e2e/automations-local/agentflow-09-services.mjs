@@ -245,7 +245,7 @@ async function marker(actor, org) {
   return key;
 }
 
-async function delivery(batch) {
+async function delivery(batch, assignments = new Map()) {
   const control = new Map();
   const expected = new Map();
   const records = [];
@@ -272,12 +272,14 @@ async function delivery(batch) {
   // stream must advance. No timeout or disconnected channel counts as denial.
   await poll(() => connections.every(r => r.events.some(event => event.id === control.get(r.user))));
   for (const { events, user, agency, broken } of connections) {
-    const allowed = [control.get(user), expected.get(user)].filter(Boolean);
-    check(!broken && events.length === allowed.length && allowed.every(key =>
+    const allowed = new Map([[control.get(user), "system"]]);
+    if (expected.has(user)) allowed.set(expected.get(user), "inbound_sms");
+    if (assignments.has(user)) allowed.set(assignments.get(user), "lead_claimed");
+    check(!broken && events.length === allowed.size && [...allowed].every(([key, type]) =>
       events.some(event => event.id === key && event.user_id === user.id &&
-        event.organization_id === lab[agency].org && event.type === (key === control.get(user) ? "system" : "inbound_sms"))));
-    events.length = 0;
+        event.organization_id === lab[agency].org && event.type === type)));
   }
+  for (const stream of connections) stream.events.length = 0;
 }
 
 async function serviceChecks() {
@@ -299,6 +301,7 @@ async function serviceChecks() {
   await delivery("initial");
   stage = "Realtime original alert audience";
   await delivery("owner");
+  const assignments = new Map();
   for (const agency of agencies) {
     stage = agency + " transfer without message publication";
     const { org, lead, users } = lab[agency];
@@ -306,6 +309,12 @@ async function serviceChecks() {
     const receiver = await marker(users.receiver, org);
     check(sql(`UPDATE public.leads SET user_id='${users.receiver.id}',assigned_agent_id='${users.receiver.id}'
       WHERE id='${lead}' AND organization_id='${org}' AND user_id='${users.owner.id}' RETURNING 1`) === "1");
+    // notify_lead_assignments emits its own event on an assignment change.
+    // Count that exact row on the receiving stream only, alongside the SMS.
+    const assignment = sql(`SELECT id FROM public.notifications WHERE organization_id='${org}'
+      AND user_id='${users.receiver.id}' AND type='lead_claimed' AND metadata->>'lead_id'='${lead}'`);
+    uuid(assignment);
+    assignments.set(users.receiver, assignment);
     check(await marker(users.owner, org) !== owner && await marker(users.receiver, org) !== receiver);
     const route = "/rest/v1/messages?select=id,body&contact_id=eq." + lead;
     const permitted = await api(users.receiver, route);
@@ -314,9 +323,10 @@ async function serviceChecks() {
       ["latest", "history"].every(k => permitted.some(m => m.body === "AF09-" + agency + "-" + k)));
   }
   stage = "Realtime reassigned alert audience";
-  await delivery("receiver");
+  check(assignments.size === 2);
+  await delivery("receiver", assignments);
   check(connections.every(c => !c.broken && c.events.length === 0));
-  console.log("PASS 4 live subscriptions, 12 controls, 4 authorized SMS alerts, both transfers and scoped rereads");
+  console.log("PASS 4 live subscriptions, 12 controls, 4 authorized SMS alerts, 2 assignment notices, both transfers and scoped rereads");
 }
 
 async function main() {
@@ -398,6 +408,13 @@ async function main() {
 
 main().catch(() => {
   console.error("Isolated service check failed during " + stage);
+  // Never log event contents, tenant IDs, tokens or private URLs.
+  for (const { agency, user, events, broken } of connections) {
+    const role = lab[agency].users.owner === user ? "owner" : "receiver";
+    const count = type => events.filter(event => event?.type === type).length;
+    console.error(agency, role, "disconnected", broken, "total", events.length,
+      "controls", count("system"), "SMS", count("inbound_sms"), "assignments", count("lead_claimed"));
+  }
   process.exitCode = 1;
 }).finally(() => {
   for (const c of connections) c.client.disconnect();

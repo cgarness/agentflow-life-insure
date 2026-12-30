@@ -92,13 +92,20 @@ RESET ROLE;
 UPDATE public.profiles SET role='Agent' WHERE id=pg_temp.gid(12);
 UPDATE public.calls SET recording_url='storage:'||recording_storage_path,recording_storage_path=NULL
   WHERE id=pg_temp.gid(102);
-DELETE FROM private.communications_agreement_acceptances WHERE actor_id=pg_temp.gid(23);
+
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.files_for(12,0),pg_temp.files_for(13,2),pg_temp.files_for(23,0);
+SELECT pg_temp.files_for(12,0),pg_temp.files_for(13,2);
 SELECT pg_temp.group_login(21);
 RESET ROLE;
 UPDATE public.calls SET recording_storage_path=NULL WHERE id=pg_temp.gid(201);
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.files_for(21,1);
+-- The upload is already at its UUID path, but the call update has not landed.
+-- Only the original agent can see the newly uploaded object in that window.
+SELECT pg_temp.files_for(21,1),pg_temp.files_for(22,1),pg_temp.files_for(23,2),pg_temp.files_for(24,0);
+SELECT pg_temp.group_login(21);
+RESET ROLE;
+DELETE FROM private.communications_agreement_acceptances WHERE actor_id=pg_temp.gid(23);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.files_for(23,0);
 RESET ROLE;
 ROLLBACK;
