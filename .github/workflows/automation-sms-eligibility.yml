@@ -2,6 +2,9 @@ name: Automation SMS eligibility
 on:
   pull_request:
     paths:
+      - 'services/sms-intake/**'
+      - 'supabase/migrations/*_recording_read_scope.sql'
+      - 'supabase/tests/recording_read_scope.sql'
       - 'src/components/workflows/**'
       - 'supabase/functions/_shared/automations/**'
       - 'supabase/functions/_shared/sms/**'
@@ -80,4 +83,44 @@ jobs:
           "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
       - name: Run SMS, concurrent handoff and inbound replay checks on both isolated histories
+        run: bash e2e/automations-local/run.sh sms-eligibility
+  completion:
+    if: github.event.pull_request.number == 566
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [outage, services, extended]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - run: npm ci --no-audit --no-fund
+      - name: Install only the driver for the isolated browser image
+        if: matrix.stage == 'extended'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock playwright@1.56.1
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Verify independent recovery and enrollment on loopback
+        if: matrix.stage == 'outage'
+        run: |
+          exe=$(realpath "$(command -v deno)")
+          deno cache --no-lock --node-modules-dir=manual --import-map=e2e/automations-local/import-map.json \
+            services/sms-intake/{archive,main}.ts scripts/tests/automations/sms-intake-service.ts
+          PGOPTIONS='-c agentflow.synthetic_channels=on' "$exe" run \
+            --no-lock --cached-only --node-modules-dir=manual --import-map=e2e/automations-local/import-map.json \
+            --allow-env=PGOPTIONS --allow-net=127.0.0.1 --allow-run="$exe" \
+            --allow-read --allow-write=/tmp --allow-sys scripts/tests/automations/sms-intake-service.ts
+      - name: Verify against a fresh isolated history
+        env:
+          SMS_TEST_HISTORY: '136'
+          AF09_STAGE: ${{ matrix.stage }}
         run: bash e2e/automations-local/run.sh sms-eligibility

@@ -1,6 +1,7 @@
 // Synthetic process drill. Run from the repository root with Deno 2.9.
-// All four listeners bind only loopback. No outbound text operation exists here.
+// All listeners bind only loopback. No outbound text operation exists here.
 import assert from "node:assert/strict";
+import { archiveFixture } from "./sms-intake-archive.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import type { Assignment, Observed } from "../../../services/sms-intake/routeInventory.ts";
 import type { Evidence } from "../../../services/sms-intake/journal.ts";
@@ -35,6 +36,10 @@ const caller = "+12025550191", other = "+12025550192";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function drill(dir: string) {
+  await using archive = await archiveFixture();
+  await archive.start(true);
+  const supervisorSecret = key();
+  let supervised = false;
   const secret = key(), sourceSecret = key(), controlSecret = key(), token = key();
   const account = sid("AC"), first = uid(), second = uid();
   const reserved = Deno.listen({ hostname, port: 0 });
@@ -78,7 +83,9 @@ async function drill(dir: string) {
       },
     }, (req) => {
       const u = new URL(req.url);
-      if (u.pathname !== relayPath) assert(req.headers.get("authorization") === "Bearer " + sourceSecret);
+      if (u.pathname !== relayPath && u.pathname !== "/v1/supervise") {
+        assert(req.headers.get("authorization") === "Bearer " + sourceSecret);
+      }
       return handler(req, u);
     });
   }
@@ -93,7 +100,27 @@ async function drill(dir: string) {
       next: end < all.length ? String(end) : null,
     });
   }
-  await using assignments = listen((req, u) => {
+  await using assignments = listen(async (req, u) => {
+    if (u.pathname === "/v1/supervise") {
+      const raw = await req.text();
+      const nonce = await verifyRequest(req, raw, supervisorSecret, u.pathname);
+      const scope = JSON.parse(raw);
+      if (
+        !supervised || scope.revision !== revision || scope.callback !== callback || fault === "revoked"
+      ) {
+        return new Response(null, { status: 403 });
+      }
+      const body = JSON.stringify({
+        ...scope,
+        nonce,
+        ok: true,
+        revision: fault === "stale-grant" ? revision - 1 : revision,
+        expiresAt: Date.now() + 5000,
+      });
+      return new Response(body, {
+        headers: await signedHeaders(supervisorSecret, u.pathname + "/receipt", body),
+      });
+    }
     assert.equal(u.pathname, "/v1/assignments");
     if (!u.search) sweeps++;
     return page(req, u, rows);
@@ -108,7 +135,10 @@ async function drill(dir: string) {
       if (fault === "no-captures" || Number(u.searchParams.get("revision")) !== revision) {
         return new Response(null, { status: 503 });
       }
-      const captures = [...(arrivals.get(org) ?? [])].map(([fingerprint, stop]) => ({ fingerprint, stop }));
+      const captures = [...(arrivals.get(org) ?? [])].map(([fingerprint, stop]) => ({
+        fingerprint,
+        stop,
+      }));
       if (captures.length && fault === "changed-stop") captures[0].stop = !captures[0].stop;
       if (captures.length && fault === "wrong-capture") captures[0].fingerprint = "0".repeat(64);
       if (captures.length && fault === "duplicate-capture") captures.push(captures[0]);
@@ -146,7 +176,9 @@ async function drill(dir: string) {
       }
       const receipts = org === added.organization_id ? committed.slice() : [];
       if (receipts.length && fault === "duplicate") receipts.push(receipts[0]);
-      if (receipts.length && fault === "missing-stop") receipts[0] = { ...receipts[0], stopApplied: false };
+      if (receipts.length && fault === "missing-stop") {
+        receipts[0] = { ...receipts[0], stopApplied: false };
+      }
       return Response.json({
         revision,
         writerReady: fault !== "paused",
@@ -167,6 +199,7 @@ async function drill(dir: string) {
     assert.equal(delivery.route.phoneSid, added.phoneSid);
     assert.equal(fault, "");
     assert.equal(form.MessageSid, [stop, reply, uncertain][attempts.length]);
+    assert.equal(form.Body, ["STOP", "synthetic reply", "uncertain reply"][attempts.length]);
     attempts.push(form.MessageSid);
     const fingerprint = await fingerprintOf(organization_id, delivery, form);
     const receipt = { fingerprint, stopApplied: isStop(form) };
@@ -190,6 +223,8 @@ async function drill(dir: string) {
     callback,
     journal: dir + "/intake.db",
     intervalMs: 500,
+    archive: archive.origin,
+    archiveSecret: archive.secret,
     key: key(),
     secret,
     controlSecret,
@@ -206,6 +241,8 @@ async function drill(dir: string) {
   function redacted(output: string) {
     const sensitive = [
       config.key,
+      archive.secret,
+      supervisorSecret,
       secret,
       controlSecret,
       sourceSecret,
@@ -285,7 +322,9 @@ async function drill(dir: string) {
   const current = (s: Health) => s.inventoryReady && s.revision === revision;
   async function permit() {
     const { boot } = await health("complete inventory", current);
-    await privateFile(file + ".permit", { boot, revision, expiresAt: Date.now() + 120000 });
+    if (!supervised) {
+      await privateFile(file + ".permit", { boot, revision, expiresAt: Date.now() + 120000 });
+    }
     return await health("operator approval", (s) => current(s) && !s.paused);
   }
   async function cycles() {
@@ -364,6 +403,15 @@ async function drill(dir: string) {
     await held(rows[0]);
     await permit();
 
+    // Explicitly start supervised operation. No local file is written by
+    // the supervisor. Only this boot's fresh, signed decisions can enable it.
+    await shutdown();
+    await Deno.remove(file + ".permit");
+    supervised = true;
+    await privateFile(file, { ...config, supervisorSecret });
+    launch();
+    await health("first supervised inventory", (s) => current(s) && !s.paused && s.verified === 23);
+
     // Reserve a new agency's first number before any purchase receipt exists.
     const change = {
       kind: "purchase",
@@ -382,9 +430,16 @@ async function drill(dir: string) {
     fault = "offline";
     const firstReply = () => submit(added, "synthetic reply", reply);
     const firstStop = () => submit(added, "STOP", stop);
+    // The original holds the first reply when archive writes are blocked.
+    // The failed copy must recover independently without a repeated callback.
+    await archive.stop(true);
     assert.equal(await firstReply(), 503);
+    await health("local durability without archive", (s) => s.pending === 1);
+    await held(rows[0]);
+    await archive.start();
+    await cycles();
     assert.equal(await firstStop(), 503);
-    assert.equal(await firstReply(), 503);
+    assert.equal(await firstStop(), 503);
     const retained = (s: Health) => s.pending === 2 && s.stops === 1 && !s.confirmed;
     await health("reply and STOP retained", retained);
 
@@ -406,10 +461,20 @@ async function drill(dir: string) {
     await held(added);
     assert.equal(attempts.length, 0);
 
+    await assert.rejects(() => Deno.stat(file + ".permit"), Deno.errors.NotFound);
     await shutdown();
+    supervised = false;
     const backup = dir + "/cold-copy.db";
     await Deno.copyFile(config.journal, backup);
     redacted(new TextDecoder().decode(await Deno.readFile(backup)));
+    // Prove the independent copy works with no access to the original disk
+    // or its key. Both server processes stop before offline restoration.
+    const originalKey = config.key;
+    await Deno.remove(config.journal);
+    const recovery = await archive.recover();
+    config.key = recovery.key;
+    await Deno.writeFile(config.journal, recovery.bytes, { createNew: true, mode: 0o600 });
+    await privateFile(file, config);
     fault = "";
     launch();
     const restarted = await health("durable restart", current);
@@ -455,6 +520,24 @@ async function drill(dir: string) {
     await held(added);
     await allow(rows[0]);
     assert(delayed);
+    // Repeat a total journal loss *after* forwarding. A missing response
+    // must survive restoration as a review even without the third receipt.
+    await shutdown();
+    await Deno.remove(config.journal);
+    const fenced = await archive.recover();
+    config.key = fenced.key;
+    await Deno.writeFile(config.journal, fenced.bytes, { createNew: true, mode: 0o600 });
+    await Deno.remove(file + ".permit");
+    supervised = true;
+    await privateFile(file, { ...config, supervisorSecret });
+    launch();
+    await health(
+      "new supervised boot, retained attempts",
+      (s) => current(s) && !s.paused && s.review === 3,
+    );
+    await cycles();
+    await held(added);
+    assert.deepEqual(attempts, [stop, reply, uncertain]);
     committed.push(delayed);
     await health("independent resolution", (s) => s.confirmed === 3 && !s.review);
     await allow(added);
@@ -466,14 +549,27 @@ async function drill(dir: string) {
       await health("inventory recovery", current);
       await allow(added);
     }
+    for (fault of ["revoked", "stale-grant"]) {
+      await health("closed on supervisor refusal", (s) => s.paused);
+      await held(added);
+      fault = "";
+      await allow(added);
+    }
+    await privateFile(file + ".pause", {});
+    await held(added);
+    await Deno.remove(file + ".pause");
+    await allow(added);
     rows.push(imported);
     observed.push({ ...observe(imported), callback: url + "/v1/old", method: "GET" });
     revision++;
-    const repaired = await health("independent callback readback", (s) => current(s) && s.verified === 25);
+    const repaired = await health(
+      "independent callback readback",
+      (s) => current(s) && s.verified === 25 && !s.paused,
+    );
     assert.equal(installs, 1);
-    assert(repaired.paused);
-    await held(imported);
-    await permit();
+    // A verified new line enrolls without any new local operator grant.
+    assert(!repaired.paused);
+    await assert.rejects(() => Deno.stat(file + ".permit"), Deno.errors.NotFound);
     await allow(imported);
     const suspended = rows[0];
     suspended.active = false;
@@ -488,6 +584,16 @@ async function drill(dir: string) {
     await allow(suspended);
     await held(added, caller);
 
+    const last = rows.pop()!, lastObservation = observed.pop()!;
+    assert(last === imported);
+    revision++;
+    await health("number removed", (s) => current(s) && s.verified === 24);
+    await held(imported);
+    rows.push(last);
+    observed.push(lastObservation);
+    revision++;
+    await allow(imported);
+    await assert.rejects(() => Deno.stat(file + ".permit"), Deno.errors.NotFound);
     // Same digits with a different acquisition must never inherit a pending reply.
     fault = "offline";
     assert.equal(await submit(suspended, "prior owner", sid("SM")), 503);
@@ -521,6 +627,8 @@ async function drill(dir: string) {
 
     // Restore to a distinct file, preserving the current journal. This backup
     // predates the primary receipts. No event may be written a second time.
+    supervised = false;
+    config.key = originalKey;
     const restored = dir + "/restored.db";
     await Deno.copyFile(backup, restored);
     await privateFile(file, { ...config, journal: restored, key: key() });
@@ -546,6 +654,11 @@ async function drill(dir: string) {
     assert.equal(installs, 1);
     assert.deepEqual(attempts, [stop, reply, uncertain]);
     if (failure) throw failure;
+    console.log(
+      "PASS independent encrypted archive: 2 disk losses, reply and STOP bodies restored in priority order, uncertain handoff held, signed supervision, automatic additions and reconnect, offline recovery ms",
+      recovery.elapsed,
+      fenced.elapsed,
+    );
     console.log(
       "PASS local intake process: 23 existing lines, 2 additions, STOP first, outage, isolated holds, suspension, reuse, restart, post-backup STOP hold and cold restore without replay",
     );

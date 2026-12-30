@@ -1,3 +1,14 @@
+## December 30, 2026 Pacific · V1 09 · Isolated recovery and access · Draft checks pending
+
+Codex continues [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) from `5e89a234` over `afb67d58`. Chris approved the [completion plan](implementation_plan.md), isolated recording read restriction, eight ordinary users and a separate synthetic owner, the dedicated retention rehearsal and draft checks. Item 01 remains passive.
+
+- Updated the plan, this log, AGENT_RULES and the two operations guides. Added the recording read migration and SQL test. Scope file access to current call visibility and exact browser or provider path. Preserve the current call credit.
+- Updated the SMS eligibility workflow, local runner, fixture and browser spec. Added the services shell and JS runners and rollback runner. Exercise populated reports, historical links, reversed membership, View As, actual isolated file and event services and restart with the database offline.
+- Added the independent encrypted archive and process fixture. Updated intake main, journal, receiver, reconciliation, worker and the recovery and service tests. Signed decisions recheck automatic enrollment. Preserve STOP priority and hold attempted messages when recovery cannot prove the outcome.
+- The local 136-history database passed the recording, group privacy and retention suites. Three final independent archive runs recovered actual synthetic contents after two journal losses. Native PostgreSQL 17.6 and PostgREST 12.2.12 recovered ten outage deliveries and two controls with five opt-out requests, no replay of eight missing confirmations and no calls or sends. Browser guard, compiler and Deno checks passed.
+- Only the dedicated AgentFlow-09-Rehearsal project received the exact retention SQL at hosted version `20261230185438`. The earlier 13 matched. Both rollback-only exercises passed. Four encrypted deliveries returned for verification across two agencies. Zero remaining gates, messages, receipts and dispatches. Advisors reported an informational policy notice on a deliberately private table. No hosted recording policy, production migration, provider route, live deployment, cleanup or merge.
+- Review the exact draft jobs before signoff. Keep the independent live receiver, provider routing, legacy history acceptance, coordinated pause, rollback and release decision separate. No live action is authorized.
+
 ## December 29, 2026 Pacific · V1 09 · Post-backup STOP verification · Local pass, draft only
 
 Owner Codex. Same approved eight paths on `fix/09-ordinary-sms-visibility`, [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566) over main `afb67d58`. Item 01 remains passive.

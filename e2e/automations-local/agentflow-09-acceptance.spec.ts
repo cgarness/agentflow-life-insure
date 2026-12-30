@@ -13,11 +13,14 @@ const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver:
 type Role = keyof typeof roles;
 const actors = Object.keys(roles) as Role[];
 const agencies = ["cedar", "harbor"] as const;
+const extended = process.env.AF09_EXTENDED === "1";
+const order = extended ? [...agencies].reverse() : agencies;
 type Agency = typeof agencies[number];
 type User = { id: string; password: string };
 type Fixture = { org: string; lead: string; control: string; contacts: string[]; users: Record<Role, User> };
 type Input = { revision: string; group: string } & Record<Agency, Fixture>;
-const label = (agency: Agency, role: Role) => "af09-" + agency + "-" + role + "@example.invalid";
+type Platform = { revision: string; org: string; target: string; actor: User };
+const label = (agency: Agency, role: Role | "platform") => "af09-" + agency + "-" + role + "@example.invalid";
 const marker = (agency: Agency, kind: string) => "AF09-" + agency + "-" + kind;
 let stage = "isolation";
 // Only allowlisted operation names, methods and status codes may reach the log.
@@ -84,7 +87,7 @@ function assignment(url: URL, body: Record<string, unknown>, fixture: Fixture) {
     body.assigned_agent_id === fixture.users.receiver.id && body.user_id === fixture.users.receiver.id;
 }
 
-async function open(browser: Browser, problems: Set<string>, fixture: Fixture, role: Role) {
+async function open(browser: Browser, problems: Set<string>, fixture: Fixture | null, role: Role | "platform") {
   const context = await browser.newContext({
     // Give Chromium a known network state on a loopback-only host. The browser
     // still has no interface to the outside. Only the two local sockets work.
@@ -95,7 +98,7 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
     const url = new URL(request.url());
     if (request.method() === "PATCH" && url.pathname === "/rest/v1/leads") {
       let valid = false;
-      try { valid = role === "admin" && assignment(url, request.postDataJSON(), fixture); }
+      try { valid = role === "admin" && !!fixture && assignment(url, request.postDataJSON(), fixture); }
       catch { /* Refuse an unreadable assignment. */ }
       if (!valid) {
         problems.add("unexpected lead update");
@@ -124,8 +127,10 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
   });
   const page = await context.newPage();
   page.on("download", download => {
-    const expected = download.url().startsWith("blob:" + app + "/") &&
-      /^(?:leaderboard-today|report-summary-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2})\.csv$/.test(download.suggestedFilename());
+    const file = download.suggestedFilename();
+    const expected = download.url().startsWith("blob:" + app + "/") && (
+      /^(?:leaderboard-today|report-summary-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2})\.csv$/.test(file) ||
+      (extended && /^agent-performance-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/.test(file)));
     if (!expected) { problems.add("unexpected download"); void download.cancel().catch(() => {}); }
   });
   await context.setOffline(false);
@@ -151,8 +156,8 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture, r
   return page;
 }
 
-async function login(page: Page, agency: Agency, role: Role, user: User) {
-  activeRole.set(page, role);
+async function login(page: Page, agency: Agency, role: Role | "platform", user: User) {
+  if (role !== "platform") activeRole.set(page, role);
   // The second sign-in uses the still-mounted login page after normal logout.
   if (page.url() === "about:blank") await page.goto(app + "/login", { waitUntil: "domcontentloaded" });
   await page.waitForURL(u => u.origin === app && u.pathname === "/login");
@@ -167,6 +172,7 @@ async function login(page: Page, agency: Agency, role: Role, user: User) {
   const menu = page.getByRole("button", { name: /^Account menu,/ });
   await menu.click();
   await page.getByText(label(agency, role), { exact: true }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "View As", exact: true }).count(), role === "platform" ? 1 : 0);
   await menu.click();
 }
 
@@ -219,10 +225,93 @@ const composer = (page: Page) => page.getByPlaceholder("Type SMS message…", { 
 async function allowed(page: Page, agency: Agency, kind = "history") {
   await thread(page, marker(agency, kind)).waitFor();
   if (kind === "history") await thread(page, marker(agency, "latest")).waitFor();
+  if (extended && kind === "history") {
+    await thread(page, marker(agency, "legacy")).waitFor();
+    await absent(page, agency, ["wrongtype", "untyped"]);
+  }
   await preview(page, marker(agency, kind === "history" ? "latest" : kind)).waitFor();
 }
 
-async function absent(page: Page, agency: Agency, kinds = ["history", "latest", "draft"]) {
+// Copied destinations and old lead references cannot identify the audience.
+// Observe successful thread reads, not a timeout or an empty/error screen.
+async function typedHistory(page: Page, agency: Agency, fixture: Fixture, role: Role) {
+  const cases = [
+    { kind: "client", id: fixture.contacts[1], name: "ClientB", roles: ["admin","receiver"] },
+    { kind: "recruit", id: fixture.contacts[3], name: "RecruitA", roles: ["admin","leader","owner"] },
+  ];
+  for (const { kind, id, name, roles: readers } of cases) {
+    const item = preview(page, marker(agency, kind));
+    if (!readers.includes(role)) {
+      assert.equal(await item.count(), 0);
+      continue;
+    }
+    await item.getByText(agencyTitle(agency) + " " + name, { exact: true }).waitFor();
+    const [reply] = await Promise.all([
+      page.waitForResponse(r => isApi(r, "/rest/v1/messages","GET") &&
+        new URL(r.url()).searchParams.get("or") === "(lead_id.eq." + id + ",contact_id.eq." + id + ")"),
+      item.click(),
+    ]);
+    const rows = await reply.json();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].contact_id, id);
+    assert.equal(rows[0].organization_id, fixture.org);
+    assert.equal(rows[0].contact_type, kind);
+    assert.equal(rows[0].body, marker(agency, kind));
+    await thread(page, marker(agency, kind)).waitFor();
+    await absent(page, agency, ["wrongtype", "untyped"]);
+  }
+}
+
+// Only a local browser request can reach this handler. Neither the synthetic
+// request nor a response reaches an Edge function. The default route still
+// blocks every other function request. Hold until the former owner loses access.
+async function holdIntent(page: Page, agency: Agency, f: Fixture, problems: Set<string>) {
+  const destination = api + "/functions/v1/twilio-sms";
+  const body = marker(agency, "pending");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let count = 0;
+  await page.route(destination, async route => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    const value = request.postDataJSON();
+    if (value?.action === "preview") return route.fallback();
+    if (++count !== 1 || value?.manual_v2?.body !== body) {
+      problems.add("unexpected local submission");
+      return route.abort("blockedbyclient");
+    }
+    await held;
+    return route.abort("failed");
+  });
+  await composer(page).fill(body);
+  const [access, request] = await Promise.all([
+    page.waitForResponse(r => isApi(r, "/rest/v1/rpc/manual_sms_contact_access") &&
+      r.request().postDataJSON()?.p_id === f.lead),
+    page.waitForRequest(r => r.url() === destination && r.method() === "POST" &&
+      r.postDataJSON()?.manual_v2?.body === body),
+    page.locator('button[title="Send SMS"]').click(),
+  ]);
+  assert.equal(await access.json(), true);
+  const data = request.postDataJSON();
+  assert.equal(data.organization_id, f.org);
+  assert.equal(data.actor_id, f.users.owner.id);
+  assert.equal(data.contact_type, "lead");
+  assert.equal(data.contact_id, f.lead);
+  assert.equal(data.lead_id, f.lead);
+  assert.equal(data.view_as, false);
+  assert.match(data.request_id, /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert(!("body" in data));
+  await page.getByText(body, { exact: true }).first().waitFor();
+  return async () => {
+    const settled = page.waitForEvent("requestfailed", r => r === request);
+    release();
+    await settled;
+    assert.equal(count, 1);
+    await absent(page, agency);
+  };
+}
+
+async function absent(page: Page, agency: Agency, kinds = ["history", "latest", "draft", "legacy", "wrongtype", "untyped", "pending"]) {
   const text = await page.locator("body").textContent();
   assert(text !== null && kinds.every(k => !text.includes(marker(agency, k))));
   assert.equal(await page.locator("textarea").evaluateAll((nodes, v) => nodes.some(n => (n as HTMLTextAreaElement).value === v), marker(agency, "draft")), false);
@@ -231,7 +320,8 @@ async function absent(page: Page, agency: Agency, kinds = ["history", "latest", 
 async function denied(page: Page, agency: Agency) {
   await page.getByRole("heading", { name: "Conversation not available", exact: true }).waitFor();
   // A loading, missing or failed sidebar is not evidence of successful denial.
-  await page.locator("button").filter({ hasText: /AF09-(?:cedar|harbor)-(?:latest|control)/ })
+  const ready = extended ? /AF09-(?:cedar|harbor)-(?:latest|control|recruit|client)/ : /AF09-(?:cedar|harbor)-(?:latest|control)/;
+  await page.locator("button").filter({ hasText: ready })
     .or(page.getByText("No conversations found.", { exact: true })).first().waitFor();
   await absent(page, agency);
   assert.equal(await composer(page).count(), 0);
@@ -369,7 +459,7 @@ async function search(page: Page, agency: Agency, query: string, expected: strin
   if (!keep) await box.press("Escape");
 }
 
-async function report(page: Page, fixture: Fixture, role: Role | "demoted") {
+async function report(page: Page, fixture: Fixture, role: Role | "demoted", agency: Agency) {
   assert.equal(activeRole.get(page), role === "demoted" ? "leader" : role);
   const go = () => page.goto(app + "/reports", { waitUntil: "domcontentloaded" });
   if (role === "owner" || role === "receiver" || role === "demoted") {
@@ -391,7 +481,9 @@ async function report(page: Page, fixture: Fixture, role: Role | "demoted") {
   assert.equal(s.can_export, true);
   assert.deepEqual(s.agents.map((v: {id:string}) => v.id).sort(), allowed);
   assert.equal(totals.scope, s.scope);
-  assert.equal(totals.call_population.attempts, 0);
+  const attempts = extended ? (role === "admin" ? 2 : 1) : 0;
+  assert.equal(totals.call_population.attempts, attempts);
+  assert.equal(totals.metrics.find((m: {id:number}) => m.id === 5)?.value, attempts);
   assert.deepEqual(totals.by_agent.map((v: {agent_id:string}) => v.agent_id).sort(), allowed);
   assert.equal(totals.metrics.find((m: {id:number}) => m.id === 2)?.value, 0);
   await page.locator("#reports-scope-panel").waitFor();
@@ -404,8 +496,33 @@ async function report(page: Page, fixture: Fixture, role: Role | "demoted") {
   assert(csv.includes('"Time zone","America/Los_Angeles"'));
   assert(csv.includes('"Metric ID","Metric","Status","In progress","Value"'));
   assert.match(csv, /^2,"Policies sold","available","","0",/m);
-  assert.match(csv, /^5,"Calls","available","","0",/m);
+  assert.match(csv, new RegExp('^5,"Calls","available","","' + attempts + '",', "m"));
   assert(!/AF09-|Cedar|Harbor|@example|[a-f0-9]{8}-[a-f0-9]{4}-/i.test(csv));
+  if (!extended) return;
+  const expected = (role === "admin" ? actors : ["leader", "owner"] as Role[]).map(key => {
+    const seconds = key === "owner" ? 60 : key === "receiver" ? 90 : 0;
+    const name = agencyTitle(agency) + " " + key[0].toUpperCase() + key.slice(1);
+    const row = totals.by_agent.find((r: {agent_id:string}) => r.agent_id === fixture.users[key].id);
+    assert.equal(row.name, name);
+    const metric = (id:number) => row.metrics.find((m: {id:number}) => m.id === id)?.value;
+    assert.equal(metric(5), Number(seconds > 0));
+    assert.equal(metric(24), seconds);
+    return [name, String(Number(seconds > 0)), String(seconds)];
+  });
+  const [byAgent] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", { name: "Export Agent performance CSV", exact: true }).click(),
+  ]);
+  const detail = await readExport(byAgent, /^agent-performance-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert(!/AF09-|@example|Primary|Client[AB]|Recruit[AB]|recording|[a-f0-9]{8}-[a-f0-9]{4}-/i.test(detail));
+  const lines = detail.trimEnd().split(/\r?\n/);
+  const start = lines.findIndex(l => l.startsWith('"Agent","Policies sold","Annual premium (AP)","Calls",'));
+  assert(start > 0);
+  // This fixture's names and numeric values contain no separators.
+  assert.deepEqual(lines.slice(start + 1).map(line => {
+    const cells = line.split(",").map(c => c.replace(/^"|"$/g, ""));
+    assert.equal(cells.length, 10);
+    return [cells[0], cells[3], cells[9]];
+  }).sort(), expected.sort());
 }
 
 // Playwright keeps these synthetic files inside the read-only container's tmpfs.
@@ -441,7 +558,11 @@ async function rankings(page: Page, data: Input, agency: Agency, joined: boolean
   const ids = rows.map(line => {
     const cells = line.split(",").map(v => v.slice(1,-1));
     assert.equal(cells.length, 23);
-    assert.deepEqual(cells.slice(5,11), ["0","0","0.00","0","0","0"]);
+    const hit = agencies.find(a => data[a].org === cells[4]);
+    assert(hit);
+    const seconds = extended ? (cells[2] === data[hit].users.owner.id ? 60 :
+      cells[2] === data[hit].users.receiver.id ? 90 : 0) : 0;
+    assert.deepEqual(cells.slice(5,11), [seconds ? "1" : "0","0","0.00","0","0",String(seconds)]);
     assert.equal(cells[18], joined ? data.group : "");
     assert.equal(cells[19], "current");
     return [cells[2],cells[4]];
@@ -470,7 +591,7 @@ async function accessChanges(pages: Record<Role, Page>, data: Input, agency: Age
   await admin.goto(app + "/settings?section=agency-group", {waitUntil:"domcontentloaded"});
   const listing = admin.getByRole("button", { name:"AF09 Practice Sheet", exact:true });
   await listing.waitFor();
-  assert.equal(await admin.getByRole("button",{name:"Delete group",exact:true}).count(),agency==="cedar"?1:0);
+  assert.equal(await admin.getByRole("button",{name:"Delete group",exact:true}).count(),agency===order[0]?1:0);
   stage = agency + " leader downgrade with open search";
   const term = agencyTitle(agency);
   await search(leader, agency, term, expectedSearch(f, "leader", true), true);
@@ -486,9 +607,9 @@ async function accessChanges(pages: Record<Role, Page>, data: Input, agency: Age
   await login(leader,agency,"leader",f.users.leader);
   stage = agency + " demoted owner-only search after fresh login";
   await search(leader,agency,term,expectedSearch(f,"leader",true,true));
-  await report(leader,f,"demoted"); // Newly demoted Agent lacks Reports.
-  if (agency === "harbor") {
-    stage = "harbor removal from active views";
+  await report(leader,f,"demoted",agency); // Newly demoted Agent lacks Reports.
+  if (agency === order[1]) {
+    stage = agency + " removal from active views";
     await listing.waitFor({ state: "detached" });
     await admin.getByText("Create an Agency Group", { exact:true }).waitFor();
     await group.waitFor({ state: "detached" });
@@ -527,6 +648,10 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
       stage = agency + " " + role + " preview";
       await preview(page, marker(agency, role === "receiver" ? "control" : "latest")).waitFor();
       await absent(page, other, ["history", "latest", "control"]);
+      if (extended) {
+        stage = agency + " " + role + " typed history";
+        await typedHistory(page, agency, fixture, role);
+      }
       stage = agency + " " + role + " permitted thread";
       await navigate(page, fixture, role, role === "receiver" ? fixture.control : fixture.lead, true);
       await allowed(page, agency, role === "receiver" ? "control" : "history");
@@ -551,6 +676,7 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     stage = agency + " open draft";
     await composer(owner).waitFor();
     await owner.getByText("Texting unavailable.", { exact: true }).waitFor({ state: "detached" });
+    const settle = extended ? await holdIntent(owner, agency, fixture, problems) : null;
     await composer(owner).fill(marker(agency, "draft"));
     await verifiedRead(owner, fixture, "owner");
     assert.equal(await composer(owner).inputValue(), marker(agency, "draft"));
@@ -570,6 +696,10 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     ]);
     await denied(owner, agency);
     await denied(leader, agency);
+    if (settle) {
+      await settle();
+      console.log(agency + " typed intent held across transfer, no network handoff");
+    }
     console.log(agency + " alert read, transfer, open draft, owner, leader and alert removal passed");
     stage = agency + " reconnect";
     await Promise.all([
@@ -578,6 +708,7 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
       receiver.context().setOffline(false),
     ]);
     await allowed(receiver, agency);
+    await absent(receiver, agency, ["pending","draft","wrongtype","untyped"]);
     assert.equal(await composer(receiver).inputValue(), "");
     await verifiedRead(owner, fixture, "owner");
     await denied(owner, agency);
@@ -590,7 +721,7 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     // Check each identity before the receiver's browser changes accounts.
     for (const role of actors) {
       stage = agency + " " + role + " report access and exports";
-      await report(pages[role],fixture,role);
+      await report(pages[role],fixture,role,agency);
     }
     stage = agency + " sign-out and account change";
     await signOut(receiver, agency);
@@ -620,6 +751,70 @@ async function exercise(browser: Browser, data: Input, agency: Agency, problems:
     throw error;
   } finally {
     await Promise.all(Object.values(pages).map(p => p.context().close()));
+  }
+}
+
+// Only the isolated extension calls this with the dedicated ninth account,
+// after the original eight sessions and both demotions have been verified.
+async function platformExercise(browser: Browser, data: Platform, problems: Set<string>) {
+  stage = "owner-only View As login";
+  assert(extended && data.revision === revision);
+  const ids = [data.actor.id,data.org,data.target];
+  assert(new Set(ids).size === 3 && ids.every(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)));
+  assert(typeof data.actor.password === "string" && data.actor.password.length === 40);
+  const page = await open(browser, problems, null, "platform");
+  try {
+    const transition = async (target: string | null) => {
+      const res = await page.waitForResponse(r => isApi(r,"/rest/v1/rpc/automation_session_transition")
+        && r.request().postDataJSON().p_target_id === target);
+      const result = await res.json();
+      assert.equal(result.actor_id, data.actor.id);
+      assert.equal(result.target_id, target);
+      assert(result.revision > res.request().postDataJSON().p_expected_revision);
+      return result.revision;
+    };
+    await login(page, "cedar", "platform", data.actor);
+    stage = "owner-only View As selection";
+    const menu = page.getByRole("button", { name: /^Account menu,/ });
+    await menu.click();
+    await page.getByRole("button", {name:"View As",exact:true}).click();
+    const chooser = page.getByRole("dialog");
+    const receiver = chooser.getByText(label("cedar","receiver"), {exact:true});
+    await receiver.waitFor();
+    assert.equal(await chooser.getByText(/af09-harbor-/).count(), 0);
+    const [revision] = await Promise.all([transition(data.target), receiver.click()]);
+    const exit = page.getByRole("button", {name:"Exit View As",exact:true});
+    await exit.waitFor();
+    await page.waitForURL(u => u.origin === app && u.pathname === "/contacts");
+    stage = "owner actor and effective agent";
+    const [read] = await Promise.all([
+      page.waitForResponse(r => isApi(r,"/rest/v1/rpc/conversation_inbox_revision")),
+      page.locator('a[href="/conversations"]:visible').first().click(),
+    ]);
+    const args = read.request().postDataJSON();
+    assert.equal(args.p_actor, data.actor.id);
+    assert.equal(args.p_viewer, data.target);
+    assert.equal(args.p_org, data.org);
+    assert.equal(args.p_role, "Agent");
+    assert.match(await read.json(), /^[a-f0-9]{32}:[a-f0-9]{32}$/);
+    await preview(page,marker("cedar","latest")).click();
+    await page.getByTestId("thread-readonly-notice").waitFor();
+    assert.equal(await composer(page).count(),0);
+    assert.equal(await searchBox(page).count(),0);
+    assert.equal(await bell(page).count(),0);
+    assert.equal(await preview(page,marker("cedar","recruit")).count(),0);
+    await absent(page,"harbor",["history","latest","control","client","recruit"]);
+    stage = "View As exit and restored owner identity";
+    const [restored] = await Promise.all([transition(null), exit.click()]);
+    assert(restored > revision);
+    await page.waitForURL(u => u.origin === app && u.pathname === "/super-admin");
+    await menu.click();
+    await page.getByText(label("cedar","platform"), {exact:true}).first().waitFor();
+    await page.getByRole("button", {name:"View As",exact:true}).waitFor();
+    assert.equal(await exit.count(),0);
+    console.log("PASS isolated owner, effective viewer, read-only conversation and verified exit");
+  } finally {
+    await page.context().close();
   }
 }
 
@@ -667,11 +862,12 @@ async function main() {
     console.log("Offline guard checks passed. No browser sign-in was attempted.");
     return;
   }
-  assert(process.argv[2] === "--run" && process.env.AF09_DISPOSABLE_STACK === revision);
+  const platform = extended && process.argv[2] === "--platform";
+  assert((process.argv[2] === "--run" || platform) && process.env.AF09_DISPOSABLE_STACK === revision);
   assert(!process.env.DEBUG && !process.env.PWDEBUG && !process.stdin.isTTY);
   // The disposable Auth process may still be creating users at browser startup.
-  const data: Input = JSON.parse(await text(process.stdin));
-  validate(data);
+  const data = JSON.parse(await text(process.stdin));
+  if (!platform) validate(data);
   stage = "driver resolution";
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? "playwright") as typeof import("playwright-core");
   stage = "launch";
@@ -682,7 +878,8 @@ async function main() {
   });
   const problems = new Set<string>();
   try {
-    for (const agency of agencies) await exercise(browser, data, agency, problems);
+    if (platform) await platformExercise(browser,data,problems);
+    else for (const agency of order) await exercise(browser, data, agency, problems);
     assert.equal(problems.size, 0);
   } finally {
     await browser.close();

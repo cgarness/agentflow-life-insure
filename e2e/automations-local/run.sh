@@ -34,7 +34,7 @@ fi
 # Verify the inputs in a shallow Actions checkout without fetching another
 # revision. A directory object covers every file name, mode and blob below it.
 if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
-  [[ $SMS_TEST_HISTORY == 136 && ( $AF09_STAGE == recovery || $AF09_STAGE == browser ) ]]
+  [[ $SMS_TEST_HISTORY == 136 && ( $AF09_STAGE == recovery || $AF09_STAGE == browser || $AF09_STAGE == services || $AF09_STAGE == outage || $AF09_STAGE == extended ) ]]
   [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
   [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
   export AF09_DISPOSABLE_STACK=e9fc3d9a730e336b967ad70334e2de52eb412927
@@ -58,7 +58,7 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
-47abe1fa0a61414000741325862da0293b9ea53a supabase/migrations
+1f08c453b8a7aec02f203f07716fcda15cb0ec30 supabase/migrations
 0d2c97e27da6d443b11124b69143d6cd5c20c3ca supabase/functions
 c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sql
 08b40b75e95f0812a4146b9b909e17526270166f scripts/tests/automations/inbound-sms-retention.ts
@@ -66,12 +66,19 @@ c2bfcacdcfb18af7b7ce10058924e1d14971c339 supabase/tests/inbound_sms_retention.sq
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
-6b45d1a550cb853638bf1f18e2e9f028ffb3eeaa e2e/automations-local/agentflow-09-fixture.mjs
-a4b318990e385d9bc9c85595afd9130413a86138 e2e/automations-local/agentflow-09-acceptance.spec.ts
-fb53f23bf9bf1cc5ebce5c4bb0a0cc24dd7687c5 services/sms-intake
-e486904a084bc40471e3135e5361bebc31afb299 scripts/tests/automations/sms-intake-recovery.ts
+1e1a8461560ec0992361e674a18ee81393e97a25 e2e/automations-local/agentflow-09-fixture.mjs
+328333b68b7f200dc291c9ae10d5b0a6a39bcd04 e2e/automations-local/agentflow-09-acceptance.spec.ts
+f5175a64533d9bf930fcf7bcd442a2f558e0160b services/sms-intake
+deae4bba7fc388a27a2f597240c7a7acb7440a4b scripts/tests/automations/sms-intake-recovery.ts
 50a3e029672fc1dda1e31882e32dadeb1f58ba6a scripts/tests/automations/sms-number-protection.ts
-cf358a94913e7c7807ff7845aa3d4c1dea5899c4 scripts/tests/automations/sms-intake-service.ts
+0d12bba2d5c0ec2a29b4b7973df9069aad0bd892 scripts/tests/automations/sms-intake-service.ts
+4f8c314da5b804abbe399adee547cafb7e45ddd6 e2e/automations-local/agentflow-09-rollback.mjs
+9fb395cb76fbe158a4385bb52382fe15ecdbd8fa e2e/automations-local/agentflow-09-services.sh
+051bb98f12b7e21c1c9bfb717b88ee7270b46288 e2e/automations-local/agentflow-09-services.mjs
+f46d7818c033fd4e5e4adcffec05dd05abf72c5b scripts/tests/automations/sms-intake-archive.ts
+7cc5c8c71c2142d0e639de8088cf9b544100e6ba supabase/tests/recording_read_scope.sql
+d654d911232cafe874584d990ee652fb4f1ee3b9 supabase/tests/sms_writer_recovery.sql
+7e3ec0b1682e7ae51eaae3d1780afbc51265bfeb supabase/tests/manual_sms_handoff.sql
 PINNED09
   paths+=(e2e/automations-local/run.sh)
   git diff --quiet HEAD -- "${paths[@]}"
@@ -258,14 +265,14 @@ PYHISTORY
     done
   }
   run_item09() {
-    # Fresh 136 history and three approved drafts. Install changes 4–14
+    # Fresh 136 history and three approved drafts. Install changes 4–15
     # without reusing the committed records of either earlier regression run.
     local file pid anon browser_pkg
     local retention=supabase/migrations/20261230010000_inbound_sms_retention.sql
     for file in "$handoff" "$number_preview" "$inbound_receipt" "$session_guards" \
       "$agreement_subject" "$group_privacy" "$recovery" \
       supabase/migrations/{20261228185000_conversation_access_revision,20261228190000_scoped_global_search,20261229031500_conversation_inbox_revision}.sql \
-      "$retention"; do
+      "$retention" supabase/migrations/20261230210000_recording_read_scope.sql; do
       "${sql[@]}" -1 -f - < "$file"
     done
     [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
@@ -295,7 +302,19 @@ for (let i = 0; i < 50; i++) {
 }
 throw Error('Disposable API did not confirm the new queue');
 READY09
-    if [[ $AF09_STAGE == recovery ]]; then
+    if [[ $AF09_STAGE == services ]]; then
+      af09_run_services
+    elif [[ $AF09_STAGE == outage ]]; then
+      local exe
+      exe=$(abspath "$(command -v deno)")
+      "${sql[@]}" -f - < supabase/tests/sms_writer_recovery.sql
+      "${sql[@]}" -f - < supabase/tests/manual_sms_handoff.sql
+      "${clean[@]}" "$exe" run --node-modules-dir=manual --no-lock \
+        --import-map=e2e/automations-local/import-map.json --allow-env --allow-read --allow-write=/tmp \
+        --allow-net=127.0.0.1 --allow-sys --allow-run=docker,"$exe" \
+        e2e/automations-local/agentflow-09-rollback.mjs --outage
+    elif [[ $AF09_STAGE == recovery ]]; then
+      "${sql[@]}" -f - < supabase/tests/recording_read_scope.sql
       "${sql[@]}" -f - < supabase/tests/inbound_sms_retention.sql
       # Gate contract only. No files, sockets or hosted account credentials.
       # The full outage drill requires a separate disposable Postgres instance.
@@ -313,12 +332,15 @@ READY09
     else
       # No privileged key in the app, browser or fixture output. The only
       # browser links to the host are two Unix sockets to fixed loopback ports.
+      export AF09_EXTENDED=0
+      if [[ $AF09_STAGE == extended ]]; then export AF09_EXTENDED=1; fi
+      clean+=("AF09_EXTENDED=$AF09_EXTENDED")
       local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
       local image=mcr.microsoft.com/playwright:v1.56.1-noble
       browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
       [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
       [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
-      env -i PATH="$PATH" HOME="$dir" node --experimental-strip-types "$spec" --self-test
+      env -i PATH="$PATH" HOME="$dir" AF09_EXTENDED="$AF09_EXTENDED" node --experimental-strip-types "$spec" --self-test
       docker pull --quiet "$image" >/dev/null
       mkdir "$dir/links"
       # Strip types on the same Node version that ran the offline checks.
@@ -413,12 +435,15 @@ LOOPBACK09
       # carries sanitized driver output and two fixed membership transition markers.
       # The browser never receives a privileged key, SQL connection or Docker socket.
       # Preserve npm sibling package lookup inside the read-only dependency mount.
-      "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs |
+      run_isolated_browser() {
         timeout --kill-after=20s 12m docker run --rm -i --init --network none --user "$(id -u):$(id -g)" --shm-size 1g \
           --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,mode=1777 \
           -v "$dir/links:/test:ro" -v "$browser_pkg:/deps/node_modules:ro" \
-          -e HOME=/tmp -e PLAYWRIGHT_MODULE=/deps/node_modules/playwright-core -e AF09_DISPOSABLE_STACK \
-          "$image" node --import /test/local.mjs /test/check.mjs --run |
+          -e HOME=/tmp -e PLAYWRIGHT_MODULE=/deps/node_modules/playwright-core -e AF09_DISPOSABLE_STACK -e AF09_EXTENDED \
+          "$image" node --import /test/local.mjs /test/check.mjs "$1"
+      }
+      "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs |
+        run_isolated_browser --run |
         "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs --watch
       [[ $("${sql[@]}" -Atc "select count(*) from public.profiles where role='Agent' and not is_super_admin") == 6 ]]
       [[ $("${sql[@]}" -Atc "select count(*) from public.profiles where role='Admin' and not is_super_admin") == 2 ]]
@@ -428,11 +453,23 @@ LOOPBACK09
       [[ $("${sql[@]}" -Atc "select count(*) from public.agency_group_members where status='left'") == 1 ]]
       [[ $("${sql[@]}" -Atc "select count(*) from public.agency_group_members where status='active'") == 1 ]]
       [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 8 ]]
-      [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]
-      [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 6 ]]
-      echo 'PASS 8 signed-in users, 6 unchanged message records by count, zero calls'
-      echo 'PASS 2 leader demotions, 1 group departure, scoped search, reports and CSV checks'
-      echo 'Not exercised here: Storage delivery, Realtime delivery, owner View As, or live traffic'
+      if [[ $AF09_STAGE == extended ]]; then
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
+        "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs --platform |
+          run_isolated_browser --platform
+        [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 9 ]]
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.profiles where is_super_admin') == 1 ]]
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
+        echo 'PASS 8 ordinary users plus isolated owner, synthetic report records and reverse departure'
+      else
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]
+        [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 6 ]]
+        echo 'PASS 8 signed-in users, 6 unchanged message records by count, zero calls'
+        echo 'PASS 2 leader demotions, 1 group departure, scoped search, reports and CSV checks'
+        echo 'Not exercised here: Storage delivery, Realtime delivery, owner View As, or live traffic'
+      fi
     fi
     [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
     echo "PASS item 09 $AF09_STAGE on the isolated 136 migration history, zero sends"
@@ -441,6 +478,10 @@ LOOPBACK09
     [[ $(docker inspect -f '{{index .Config.Labels "agentflow-test"}}' "$db") == automations ]]
     [[ $(docker network inspect -f '{{.Internal}}' "$network") == true ]]
     [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    if [[ ${AF09_STAGE:-} == services ]]; then
+      source e2e/automations-local/agentflow-09-services.sh
+      af09_prepare_services
+    else
     # Same empty storage schema as upgrade.sh. Only the migration fixture uses it.
     docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE IF NOT EXISTS storage.buckets(id text PRIMARY KEY, name text NOT NULL, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -449,6 +490,7 @@ ALTER TABLE storage.objects OWNER TO postgres;
 ALTER TABLE storage.buckets OWNER TO postgres;
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 SQL
+    fi
     while read -r file; do
       if [[ $file == */20261019015242_* ]]; then
         # Reproduce only the inert scheduler metadata required by the next migration.

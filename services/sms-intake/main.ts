@@ -1,6 +1,7 @@
 // Disposable rehearsal only. No hosted destinations, real keys or customer data.
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { archiveClient, exchange } from "./archive.ts";
 import { IntakeJournal } from "./journal.ts";
 import { receiver } from "./receiver.ts";
 import { RouteInventory } from "./routeInventory.ts";
@@ -21,6 +22,9 @@ const configuration = z.object({
   secret: z.string(),
   controlSecret: z.string(),
   sourceSecret: z.string(),
+  archive: z.string(),
+  archiveSecret: z.string(),
+  supervisorSecret: z.string().optional(),
   tokens: z.record(z.string(), z.string().min(16)),
   intervalMs: z.number().int().min(100).max(10000),
 }).strict();
@@ -62,16 +66,25 @@ function load(path: string) {
   if (
     callback !== url.origin + "/v1/inbound" || url.protocol !== "http:" ||
     url.hostname !== "127.0.0.1" || Number(url.port) < 1024 ||
-    new Set([url.origin, primary, assignments, provider]).size !== 4 ||
-    !journal.startsWith(dir + "/") || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(journal.slice(dir.length + 1)) ||
+    new Set([url.origin, primary, assignments, provider, config.archive]).size !== 5 ||
+    !journal.startsWith(dir + "/") ||
+    !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(journal.slice(dir.length + 1)) ||
     [journal, journal + ".lock", journal + "-wal", journal + "-shm", journal + "-journal"].some(
       (file) => file === path || file === path + ".permit",
     )
   ) throw invalid();
-  const keys = [key, secret, controlSecret, sourceSecret].map(relaySecret);
+  const keys = [
+    key,
+    secret,
+    controlSecret,
+    sourceSecret,
+    config.archiveSecret,
+    ...(config.supervisorSecret !== undefined ? [config.supervisorSecret] : []),
+  ].map(relaySecret);
   if (
-    keys.some((v) => btoa(atob(v)) !== v) || new Set(keys).size !== 4 ||
-    !Object.keys(config.tokens).length || Object.values(config.tokens).some((token) => keys.includes(token))
+    keys.some((v) => btoa(atob(v)) !== v) || new Set(keys).size !== keys.length ||
+    !Object.keys(config.tokens).length ||
+    Object.values(config.tokens).some((token) => keys.includes(token))
   ) {
     throw invalid();
   }
@@ -92,11 +105,40 @@ async function listen(
   const captures = index.prepare(`SELECT fingerprint, stop FROM events WHERE organization_id = ?
     UNION ALL SELECT fingerprint, stop FROM conflicts WHERE organization_id = ?`);
   const inventory = new RouteInventory(store, callback, sources.source);
+  const archive = archiveClient(config.archive, config.archiveSecret);
+  let supervision: { boot: string; revision: number; expiresAt: number } | undefined;
   const worker = new RecoveryWorker(store, inventory, {
+    archive,
+    async authorize(boot, state) {
+      if (!config.supervisorSecret) return;
+      // A configured external supervisor must approve this exact boot AND
+      // complete inventory. An expired/missing decision never falls back to file mode.
+      const { revision, signature } = state;
+      const scope = { boot, revision, signature, callback };
+      const start = Date.now();
+      const grant = await exchange(config.assignments, "/v1/supervise", config.supervisorSecret, scope);
+      if (
+        grant.boot !== boot || grant.revision !== revision || grant.signature !== signature ||
+        grant.callback !== callback || !Number.isSafeInteger(grant.expiresAt) ||
+        grant.expiresAt <= Date.now() || grant.expiresAt > start + 30000 || Date.now() - start > 2000
+      ) throw invalid();
+      supervision = { boot, revision, expiresAt: grant.expiresAt };
+    },
     intervalMs,
     primary,
     secret,
-    permitted: (boot, rev) => permit(path + ".permit", boot, rev),
+    permitted(boot, revision) {
+      try {
+        Deno.lstatSync(path + ".pause");
+        return false;
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) return false;
+      }
+      return config.supervisorSecret
+        ? !!supervision && supervision.boot === boot && supervision.revision === revision &&
+          supervision.expiresAt > Date.now()
+        : permit(path + ".permit", boot, revision);
+    },
     eventOwners: () => owners.all().map((r) => String(r.organization_id)),
     readEvidence: sources.evidence,
     readCaptures: sources.captures,
@@ -112,6 +154,7 @@ async function listen(
     secret,
     controlSecret,
     evidence: (org) => worker.evidence(org),
+    archive: archive.capture,
     onCaptured: (org) => worker.captured(org),
   });
   const server = Deno.serve({
@@ -123,7 +166,13 @@ async function listen(
     if (request.method === "GET" && request.url === url.origin + "/health") {
       return Response.json(worker.health(), { headers: { "Cache-Control": "no-store" } });
     }
-    if (request.url === url.origin + controlPath) return worker.exclusive(() => handle(request));
+    if (request.url === url.origin + controlPath) {
+      return worker.exclusive(async () => {
+        const result = await handle(request);
+        if (result.ok) await archive.checkpoint(store.routes()!);
+        return result;
+      });
+    }
     return handle(request);
   });
   let stopping: Promise<void> | undefined;

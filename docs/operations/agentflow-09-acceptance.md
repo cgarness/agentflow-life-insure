@@ -1,3 +1,34 @@
+# December 30 · Two-agency verification matrix
+
+Read the exact draft check logs before marking any automated case verified. Keep both original histories and the recovery and browser runs. Three parallel stages use new 136-history databases. The extended browser reverses membership. The services job uses actual isolated Storage and Realtime containers. The outage job requires Deno 2.9.6. No real calls, SMS, invitations or attached customer files. Check both directions listed below. The additional synthetic owner exists only after the extended ordinary accounts have completed.
+
+| Cedar | Harbor | Required evidence |
+| --- | --- | --- |
+| C01 | H01 | Four separate logins each, successful authorized reads and empty cross-agency results. |
+| C02 | H02 | Exact scoped search for leads, clients and recruits before and after transfer. |
+| C03 | H03 | Admin reassignment persists both ownership fields. Original caller keeps credit. |
+| C04 | H04 | Legacy links and typed parents resolve only through current authorization. |
+| C05 | H05 | A matching number does not authorize an unrelated thread. |
+| C06 | H06 | Typed contact and stable request mandatory, no repeated provider action. |
+| C07 | H07 | Old writer denied, new writer records once. Live in-flight inventory remains separate. |
+| C08 | H08 | Conversation, preview, read status, alert audience and retained activity agree. |
+| C09 | H09 | Compare populated reports with scoped totals and CSV columns. Refuse other roles. |
+| C10 | H10 | Read actual test bytes, deny new links after departure, verify expiration, protect both recording formats. |
+| C11 | H11 | Count expected Realtime alerts with controls. Check permitted rereads with message events absent. |
+| C12 | H12 | A pre-transfer draft disappears after transfer. Pending handoffs must recheck authorization. |
+| C13 | H13 | Stale and refreshed leader sessions lose elevated access on demotion. |
+| C14 | H14 | Sign out and reconnect without retaining old history in a new session. |
+| C15 | H15 | One synthetic Cedar owner enters and exits View As with attribution. Harbor is an exclusion control. No second owner. |
+| C16 | H16 | Shared group rankings exclude private fields. Check role-scoped exports. |
+| C17 | H17 | Reverse leader and member in independent runs and revoke prior group access. |
+| C18 | H18 | Only authorized group controls are visible. Do not issue live invitations. |
+| C19 | H19 | Admission, automatic enrollment, stale inventory holds and interrupted handoffs. A real freeze needs operator evidence. |
+| C20 | H20 | Signed reply and STOP during outage including first use of a new line. No live provider switch. |
+| C21 | H21 | Reconcile lost acknowledgement, preserve conflict, prevent repeat writes. |
+| C22 | H22 | Restore independent encrypted copies, compare database evidence and keep unsafe rollback paused. |
+
+Record any failed or unrun cases as open. The dedicated hosted project is a synthetic subset and does not stand in for Storage or Realtime. The approved recording migration runs only in disposable tests. Keep the browser-upload path for a current caller and the matching provider MP3 path. An assignment change alone cannot authorize playback.
+
 # AgentFlow 09 signed-in and recovery checks
 
 ## Automatic coverage · Local candidate over 6420a850 · December 29, 2026 Pacific

@@ -5,8 +5,11 @@ import type { CaptureProof } from "./sources.ts";
 import { reconcileOne } from "./reconcile.ts";
 import type { InventoryState, RouteInventory } from "./routeInventory.ts";
 import { relayPath } from "../../supabase/functions/_shared/sms/inboundRetention.ts";
+import type { archiveClient } from "./archive.ts";
 
 type Options = {
+  archive: ReturnType<typeof archiveClient>;
+  authorize: (boot: string, state: InventoryState) => Promise<void>;
   intervalMs: number;
   primary: string;
   secret: string;
@@ -61,16 +64,22 @@ export class RecoveryWorker {
     const state = this.journal.routes();
     if (this.#enabled(state)) {
       try {
-        const [proof, witness] = await Promise.all([
+        const rows = this.options.localCaptures(org);
+        const [archived, proof, witness] = await Promise.all([
+          this.options.archive.verify(org, rows),
           this.options.readEvidence(org, state.revision),
           this.options.readCaptures(org, state.revision),
         ]);
         // Compare identities and STOP flags even if local and primary counts
         // agree. Keep the older timestamp as the deadline for the handoff.
-        const rows = this.options.localCaptures(org);
+
         const local = new Map(rows.map((row) => [row.fingerprint, row.stop]));
-        const combined = { ...proof, checked_at: Math.min(proof.checked_at, witness.checked_at) };
+        const combined = {
+          ...proof,
+          checked_at: Math.min(archived, proof.checked_at, witness.checked_at),
+        };
         if (
+          JSON.stringify(rows) === JSON.stringify(this.options.localCaptures(org)) &&
           proof.organization_id === org && witness.organization_id === org &&
           witness.revision === state.revision && witness.inventoryComplete &&
           rows.length === local.size && local.size === witness.captures.length &&
@@ -111,6 +120,7 @@ export class RecoveryWorker {
       target: this.options.primary + relayPath,
       callback: this.inventory.callback,
       secret: this.options.secret,
+      fence: this.options.archive.fence,
       transport: (request) => {
         if (!this.#valid(state.revision, proof)) throw Error("Paused before handoff");
         return fetch(request);
@@ -127,6 +137,10 @@ export class RecoveryWorker {
     this.#busy = true;
     try {
       await this.inventory.refresh();
+      const current = this.journal.routes()!;
+      await this.options.archive.checkpoint(current);
+      await this.journal.backfill(this.options.archive.capture);
+      await this.options.authorize(this.boot, current);
       this.#ready = true;
       if (!this.#enabled(this.journal.routes())) return;
       for (const org of this.options.eventOwners()) {

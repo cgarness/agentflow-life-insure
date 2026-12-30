@@ -1,3 +1,58 @@
+# AgentFlow 09 completion plan
+
+December 30, 2026 Pacific · Chris Garness · Codex is the implementation owner · Approved by Chris, pre-production only
+
+**The release decision stays with Chris.** Finish the remaining work in the existing [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566). Continue from `5e89a234fd8aa2de0438238293466290bbdc2b78` on `fix/09-ordinary-sms-visibility`, based on `afb67d58bf3d528e80b2e15ec09cc224ba0ec7b5`. Item 01 stays passive. Recheck before each publication. If the draft moves, preserve other work and redo the affected comparisons.
+
+## Why the existing green checks are insufficient
+
+The 17 passing workflows did not execute the standalone receiver, real Storage or real Realtime. The prior rehearsal compared fingerprints without recovering a missing message body. A short-lived local permission file had to change when a line was added. The 23 current numbers still direct inbound SMS to one handler. The file rule for call recordings checks agency membership and the communications agreement. A visible call and an authorized recording download need independent checks. No examination of customer file contents is needed.
+
+## Work to complete together
+
+1. Retain the eight ordinary synthetic accounts in two agencies. Add one isolated synthetic owner only in the separate owner exercise. Keep Chris as sole real Super Admin. Test transfers in both directions, demotions, sign-out, reconnect, historical and ambiguous links, typed contact and request identifiers, open screens and pending actions. Confirm the receiving agent gets conversation history, the former owner loses it and the call credit stays put. Verify populated report totals and CSV fields for each role, both departures, agency resources and expiry, recording reads, View As and exit, and event delivery with and without row notifications. Exercise real isolated services. Preserve existing tests and controls. A broken request never counts as evidence of the proper access decision.
+2. Only for recording files, require the exact agency and a linked call that the current viewer can read under the approved hierarchy. Preserve the communications agreement and narrower recording constraints. No new audience, storage writes, call changes, credit changes or broader Super Admin rights. Check supported historical path formats and stale identities before signoff. Draft and test only under #APPROVE_RLS_CHANGE. Keep tests for legitimate playback, including Admin and authorized leadership. Do not apply the recording rule to any hosted service.
+3. Retain encrypted authenticated events independently of the first journal, with a separate key and recovery process. Test a missing primary journal, stale backup, lost response, missing key, blocked archive and interrupted writes. Recover the actual reply and STOP, not just counts. Require fresh receipts and evidence, process STOP first, prevent duplicate dispatch and keep ambiguous outcomes on hold. Check all 23 simulated lines plus new numbers, first agency activation, reconnect, removal, reuse, missed confirmation and reactivation. Supervise enrollment without repeated operator files. Never infer authorization from time or health alone. Preserve explicit pause, missing-evidence holds and voice behavior.
+4. Measure pause, drain, restore and rollback with a working disposable database, including old and new request versions. Prove the independent encrypted copy still works when the original storage is unavailable. No resends, restored stale permissions, duplicate purchase or opt-out reset. Verify the independent host separately from local tests. Use the existing isolated AgentFlow-09-Rehearsal only for the exact approved retention migration, the rollback-only synthetic retention suite and a private test of archival recovery using synthetic encrypted records. Require no live data, no sending, no enabled writer, no additional hosted project, no change to production, no new paid service and no cleanup of the existing project. Run advisors and verify the isolated results.
+5. Run `npx tsc --noEmit`, targeted checks, SQL and process drills, existing isolated CI plus the new job on the exact draft. Review all failures and repeat affected checks after corrections. Keep a 44-case evidence table and record any genuine gaps. Recheck the deployment, migration and provider baselines before requesting a live decision. Do not mark a simulation as proof of live routing.
+
+## Approved draft file list
+
+Update only needed files in this list. Existing paths include the plan, work log, checks and documentation. New files stay in the same item.
+
+- `implementation_plan.md`
+- `WORK_LOG.md`
+- `AGENT_RULES.md`
+- `docs/operations/agentflow-09-acceptance.md`
+- `docs/operations/sms-writer-recovery.md`
+- `.github/workflows/automation-sms-eligibility.yml`
+- `e2e/automations-local/run.sh`
+- `e2e/automations-local/gateway.mjs`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-services.sh`
+- `e2e/automations-local/agentflow-09-services.mjs`
+- `e2e/automations-local/agentflow-09-rollback.mjs`
+- `supabase/migrations/20261230210000_recording_read_scope.sql`
+- `supabase/tests/recording_read_scope.sql`
+- `services/sms-intake/archive.ts`
+- `services/sms-intake/journal.ts`
+- `services/sms-intake/receiver.ts`
+- `services/sms-intake/main.ts`
+- `services/sms-intake/worker.ts`
+- `services/sms-intake/sources.ts`
+- `services/sms-intake/reconcile.ts`
+- `services/sms-intake/routeInventory.ts`
+- `scripts/tests/automations/sms-intake-recovery.ts`
+- `scripts/tests/automations/sms-intake-service.ts`
+- `scripts/tests/automations/sms-intake-archive.ts`
+
+## Approval limits
+
+Publish only to draft #566, run its isolated workflows and correct related test or implementation failures within this list. Use synthetic identities only. Keep service credentials out of the frontend and all evidence. No off-site delivery of customer data. The only proposed hosted database change is to `AgentFlow-09-Rehearsal` (`mcdbjhlggyflmyesgkmv`), using the existing `20261230010000_inbound_sms_retention.sql` and `supabase/tests/inbound_sms_retention.sql` plus transaction-scoped synthetic recovery checks. Verify its schema prerequisites and isolation first. Do not replay earlier migrations or repair production migration history. Do not merge, activate routing, deploy to production, change live settings or place a call or text. Production SMS ingress, independent production hosting and a live switch require a separate release decision. Leave cleanup separate.
+
+---
+
 # AgentFlow 09 · Independent SMS intake rehearsal
 
 **December 29, 2026 Pacific · Approved by Chris · Owner Codex.** Continue from `46a031c2` on the existing draft. The current four intake modules provide the queue, number inventory logic, request handler and a single-message recovery operation. There is no standalone process that starts these components, supplies trusted current evidence or supervises recovery. Starting those components locally is the next step toward an independently hosted receiver.

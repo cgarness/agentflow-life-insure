@@ -13,6 +13,7 @@ import { signedHeaders } from "../../../supabase/functions/_shared/sms/wire.ts";
 type Handler = (req: Request) => Promise<Response>;
 type Lab = {
   api: string;
+  history136?: true;
   anon: string;
   service: string;
   transport: Handler;
@@ -79,7 +80,21 @@ export async function checkIntakeRecovery(lab: Lab, includeFirstLine = false) {
   assert.match(lab.api, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(Deno.env.get("PGOPTIONS") ?? "", /agentflow\.synthetic_channels=on\b/);
   const q = lab.sql;
-  assert.equal(await q("SELECT count(*) FROM public.organizations"), "0");
+  if (lab.history136) {
+    // The pinned 136-history creates just two unrelated, inert UV fixtures.
+    assert.equal(await q(`SELECT count(*) FROM public.organizations`), "2");
+    assert.equal(
+      await q(`SELECT count(*) FROM public.organizations WHERE slug IN
+      ('uv-synthetic-pilot-20261019','uv-isolation-pilot-20261019')
+      AND twilio_subaccount_sid IS NULL AND twilio_subaccount_auth_token_vault_key IS NULL`),
+      "2",
+    );
+    for (const table of ["auth.users", "public.calls", "public.messages", "public.sms_dispatches"]) {
+      assert.equal(await q("SELECT count(*) FROM " + table), "0");
+    }
+  } else {
+    assert.equal(await q("SELECT count(*) FROM public.organizations"), "0");
+  }
   assert.equal(await q("SELECT count(*) FROM private.inbound_sms_retention"), "0");
   const saved = globalThis.fetch;
   const account = sid("AC"), token = uid(), secret = base64(), key = randomBytes(32);

@@ -3,7 +3,7 @@
 import type { RouteInventory } from "./routeInventory.ts";
 import { controlPath, routeResponse } from "../../supabase/functions/_shared/sms/numberProtection.ts";
 import { verifyRequest } from "../../supabase/functions/_shared/sms/wire.ts";
-import type { Evidence, IntakeJournal } from "./journal.ts";
+import type { Evidence, IntakeEvent, IntakeJournal } from "./journal.ts";
 import {
   checkEnvelope,
   fingerprintOf,
@@ -33,6 +33,7 @@ type Settings = {
   evidence?: (organization_id: string) => Promise<Evidence>;
   // Supply only after verifying the primary is ready. During maintenance
   // omit this hook. Any uncertain attempt is retained for reconciliation.
+  archive?: (event: IntakeEvent) => Promise<void>;
   onCaptured?: (organization_id: string) => Promise<void>;
 };
 const phone = /^\+[1-9]\d{6,14}$/;
@@ -53,7 +54,9 @@ export function receiver(store: IntakeJournal, options: Settings) {
       inventory.journal !== store || inventory.callback !== callback || options.routes ||
       !controlSecret || relaySecret(controlSecret) === secret
     ) throw Error("Invalid protection setup");
-  } else if (controlSecret !== undefined || store.routes() || new URL(callback).hostname !== "127.0.0.1") {
+  } else if (
+    controlSecret !== undefined || store.routes() || new URL(callback).hostname !== "127.0.0.1"
+  ) {
     throw Error("Independent inventory required");
   }
   const routes = new Map<string, Route>();
@@ -74,7 +77,9 @@ export function receiver(store: IntakeJournal, options: Settings) {
   const evidence = options.evidence;
   const onCaptured = options.onCaptured;
   async function change(req: Request) {
-    if (!healthy || !inventory || !controlSecret || req.headers.get("content-type") !== "application/json") {
+    if (
+      !healthy || !inventory || !controlSecret || req.headers.get("content-type") !== "application/json"
+    ) {
       return reject(403);
     }
     try {
@@ -131,7 +136,11 @@ export function receiver(store: IntakeJournal, options: Settings) {
     };
     checkEnvelope(delivery);
     const fields = parseFormBody(delivery.raw);
-    const selected = inventory?.capture(fields.To, fields.AccountSid, fields.MessagingServiceSid ?? null);
+    const selected = inventory?.capture(
+      fields.To,
+      fields.AccountSid,
+      fields.MessagingServiceSid ?? null,
+    );
     const route = selected
       ? {
         ...selected,
@@ -152,17 +161,28 @@ export function receiver(store: IntakeJournal, options: Settings) {
     const retained = selected
       ? { ...delivery, route: { period: selected.period, phoneSid: selected.phoneSid } }
       : delivery;
-    const result = store.capture({
+    const event = {
       organization_id: org,
       fingerprint,
       delivery: retained,
       from: fields.From,
       sid: fields.MessageSid,
       stop: isStop(fields),
-    });
+    };
+    // A verified arrival must be durable independently of a failed first
+    // disk. Keep local capture on a failed second write, without acknowledgement.
+    let copied = false;
+    try {
+      await options.archive?.(event);
+      copied = true;
+    } catch { /* independent evidence stays incomplete */ }
+    const result = store.capture(event, !copied);
+    if (!copied) return reject(503);
     // Capture and acknowledgment are different. Preserve the existing rule
     // that a successful provider response requires a known committed receipt.
-    if (inventory && !inventory.authorize(org, retained)) return reject(result === "conflict" ? 409 : 503);
+    if (inventory && !inventory.authorize(org, retained)) {
+      return reject(result === "conflict" ? 409 : 503);
+    }
     if (result === "new" && onCaptured) await onCaptured(org);
     if (
       (result === "confirmed" || (result === "new" && onCaptured)) &&

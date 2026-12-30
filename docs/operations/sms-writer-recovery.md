@@ -1,3 +1,17 @@
+# December 30 · Independent archive and recovery rehearsal
+
+Use the existing Deno 2.9.6 command below on a disposable host. The verified local process configuration now includes an archive URL and a separate request secret. The archive runs on loopback with its own private directory and key. Start it before intake. Only the offline recovery command may open the encrypted bodies for restoration. See the executable example in `scripts/tests/automations/sms-intake-archive.ts`. Reserve a new empty restore location and use a fresh journal key. Do not replace a surviving journal. Recover the archive key from a separately controlled source. Refuse a wrong key and retain both copies until reconciled.
+
+The signed supervisor option asks the assignments service to approve the boot ID, inventory revision, inventory signature and exact callback. A signed response must arrive in two seconds and may authorize up to 30 seconds. Changes require fresh verification. In this mode there is no fallback to a permission file. A missing or invalid decision pauses handoff. The explicit .pause file takes precedence in both modes. A verified addition, reactivation or reconnect does not require manually rewriting a grant. The decision service here is synthetic. An external line cannot be covered until routed.
+
+On loss of the archive, hold handoff and reconcile pending copies from the surviving journal. Confirm both stored events and attempted handoffs before opening admission. Restore STOP and ordinary bodies from independently encrypted records. Process opt-outs first. Never submit an uncertain attempted delivery to obtain a new receipt. Missing evidence, a stale copy, an unidentified owner, an unresolved attempt or a conflicting callback leaves the affected scope paused.
+
+The outage job uses a new isolated database, a copy of the receipt and STOP evidence, a real database shutdown, a fresh REST readiness check and restoration into a separate schema. It checks the older writer refusal and the active writer, then explicitly returns to paused on conflicting evidence. The snapshot contains four proof tables and a sentinel. This is not a complete production backup. Preserve the earlier full database restore exercise as separate evidence. Time each step and distinguish synthetic controls from actual provider confirmation.
+
+In the existing dedicated rehearsal project, the first 13 draft changes matched. Only the retention SQL was installed. The service-only SQL suite ended in rollback. A separate rollback-only test returned four authenticated encrypted deliveries for offline verification. Both STOPs and both replies were recovered. Wrong keys and wrong agency bindings failed. All queue, writer gate, receipt, dispatch and message counts returned to zero. No recording migration was applied there.
+
+The 23 current numbers still point to the original receiver without a backup destination. Startup, supervision, key custody, independent storage, confirmation of current provider routes and a measured production pause remain deployment decisions. Do not transfer test keys, test URLs or fixture claims to a live environment.
+
 # Recovering manual and inbound SMS across releases
 
 ## Standalone process rehearsal · December 29, 2026 Pacific

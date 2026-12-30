@@ -17,6 +17,7 @@ type Handoff = {
   target: string;
   callback: string;
   secret: string;
+  fence?: (org: string, fingerprint: string) => Promise<void>;
   transport?: (request: Request) => Promise<Response>;
 };
 
@@ -34,6 +35,7 @@ async function deliver(t: Ticket, link: Handoff): Promise<boolean> {
   if (await fingerprintOf(t.organization_id, t.delivery, fields) !== t.fingerprint) return false;
   const body = JSON.stringify({ organization_id: t.organization_id, delivery: t.delivery });
   const headers = await signedHeaders(secret, relayPath, body);
+  await link.fence?.(t.organization_id, t.fingerprint);
   // Revalidate after signing in case the number changed during the await.
   if (t.delivery.route && !link.inventory?.authorize(t.organization_id, t.delivery)) return false;
   const signal = AbortSignal.timeout(8000);
