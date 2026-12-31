@@ -1,3 +1,16 @@
+# AgentFlow V1 · Item 03 · Verify the release candidate
+
+December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · [Tracker and decisions](https://app.notion.com/p/43fc1202353481c088a2d94fddf67ba4)
+
+Chris approved one isolated test branch `test/v1-03-b367162c` and its verification runs. The four paths in scope are `.github/workflows/v1-03-candidate.yml`, `scripts/tests/verify-v1-03-results.mjs`, `implementation_plan.md` and `WORK_LOG.md`. The branch may generate an automatic preview. No merge, settings change, database change, application edit, real provider traffic or production deployment is included.
+
+1. Check the last handoff, main, open work and live assignments. Pin every clean checkout to `b367162cda4b273b5eb5dd155fb34896854519dc`, tree `6bac02a684d1194eab6e8ae84d46db6ce167f74f`. Preserve the secondary site hold. Keep the test branch separate from the candidate.
+2. Run the release commands including type checks, lint, Edge checks and build. Run default Vitest in UTC and Pacific with the normal timeouts. Compare relative paths, test names including multiplicities and skipped cases to the verified PR #568 inventory. Reject missing evidence, collection or test failures, runtime errors and unexpected skips. Preserve sanitized evidence.
+3. Exercise synthetic browser, provider and local database checks including calendar zones, mobile Send, calls, Sheets, reporting, commissions and hierarchy. Reconcile all 38 previous skips individually. Record unavailable private, separate or historical fixtures explicitly. Never change a fixture pin or silently pass missing coverage.
+4. Review the actual main rules separately for missing or failed checks, stale evidence and unreviewed release. Recheck live assignments, record the run links and remaining decisions in the tracker. Keep item 03 open until its requirements are proved. Hold further builds and paid rollout. Any repair, permanent control or release requires separate authorization.
+
+---
+
 # AgentFlow V1 · Item 02 · Release checks
 
 December 30, 2026 Pacific • Chris Garness, owner • Codex, implementation • Local implementation approved by Chris under §8
