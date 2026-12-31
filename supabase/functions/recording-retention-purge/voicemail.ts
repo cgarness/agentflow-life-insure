@@ -898,11 +898,11 @@ export function parseBlockedSummary(
   const r = row as Record<string, unknown>;
 
   const due = countOf(r, "blocked_due");
-  if (!due.ok) return { ok: false, reason: due.reason };
+  if (due.ok === false) return { ok: false, reason: due.reason };
   const total = countOf(r, "blocked_total");
-  if (!total.ok) return { ok: false, reason: total.reason };
+  if (total.ok === false) return { ok: false, reason: total.reason };
   const orgs = countOf(r, "blocked_orgs");
-  if (!orgs.ok) return { ok: false, reason: orgs.reason };
+  if (orgs.ok === false) return { ok: false, reason: orgs.reason };
 
   if (!("scan_capped" in r) || r.scan_capped === undefined) return { ok: false, reason: "scan_capped is missing" };
   if (typeof r.scan_capped !== "boolean") return { ok: false, reason: `scan_capped is ${typeof r.scan_capped}, not a boolean` };
@@ -937,7 +937,7 @@ export function parseBlockedSummary(
     return { ok: false, reason: "scan_capped is true but blocked_total is 0 (a capped scan retains at least one row)" };
   }
 
-  return { ok: true, value: { due: due.n, total: total.n, orgs: orgs.n, oldest: oldestRaw, capped: r.scan_capped } };
+  return { ok: true, value: { due: due.n, total: total.n, orgs: orgs.n, oldest: typeof oldestRaw === "string" ? oldestRaw : null, capped: r.scan_capped } };
 }
 
 // ── Phase 2: provider source cleanup ─────────────────────────────────────────────────────────────
@@ -995,7 +995,7 @@ export async function runVoicemailSourceCleanup(deps: VoicemailDeps): Promise<Cl
     const parsed: BlockedSummaryParse = summary.error
       ? { ok: false, reason: `read failed: ${summary.error.message}` }
       : parseBlockedSummary(summary.data);
-    if (!parsed.ok) {
+    if (parsed.ok === false) {
       // UNKNOWN, never zero. The counters stay at their initial 0 only because the type requires a
       // number; `blocked_summary_unavailable` is what the status logic and `queue_empty` actually read,
       // so an unreadable or malformed summary can never be mistaken for an empty backlog.

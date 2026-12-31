@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
+import { z } from "zod";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -119,7 +120,7 @@ describe("OnboardingPage — founder flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Complete setup" }));
 
     await waitFor(() => expect(authState.updateProfile).toHaveBeenCalledTimes(1));
-    const patch = authState.updateProfile.mock.calls[0][0] as Record<string, unknown>;
+    const [patch] = z.tuple([z.record(z.unknown())]).parse(authState.updateProfile.mock.calls[0]);
     await waitFor(() => expect(supabaseState.companySettingsUpserts).toHaveLength(1));
     const upsert = supabaseState.companySettingsUpserts[0].payload;
 
@@ -167,7 +168,7 @@ describe("OnboardingPage — founder flow", () => {
       website_url: "",
     });
 
-    const patch = authState.updateProfile.mock.calls[0][0] as Record<string, unknown>;
+    const [patch] = z.tuple([z.record(z.unknown())]).parse(authState.updateProfile.mock.calls[0]);
     expect(patch).toMatchObject({
       first_name: "Ada",
       last_name: "Byron",

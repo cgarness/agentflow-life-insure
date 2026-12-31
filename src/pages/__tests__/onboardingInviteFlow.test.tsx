@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
+import { z } from "zod";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -123,7 +124,7 @@ describe("OnboardingPage — invited agent flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enter AgentFlow" }));
 
     await waitFor(() => expect(authState.updateProfile).toHaveBeenCalledTimes(1));
-    const patch = authState.updateProfile.mock.calls[0][0] as Record<string, unknown>;
+    const [patch] = z.tuple([z.record(z.unknown())]).parse(authState.updateProfile.mock.calls[0]);
     expect(patch.timezone).toBe("Pacific Time (US & Canada)");
     expect(patch.onboarding_complete).toBe(true);
   });

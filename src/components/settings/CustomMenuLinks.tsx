@@ -139,7 +139,7 @@ const CustomMenuLinks: React.FC = () => {
       open_mode: formOpenMode,
     });
 
-    if (!parsed.success) {
+    if (parsed.success === false) {
       setFormErrors(parsed.fieldErrors);
       return;
     }

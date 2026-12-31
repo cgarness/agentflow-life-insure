@@ -34,12 +34,12 @@ const TwilioV2Panel: React.FC<{ d: Record<string, unknown> }> = ({ d }) => {
     <div className="space-y-4">
       {metrics && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[
+          {([
             ["Total calls", metrics.total_calls],
             ["Block rate %", metrics.block_rate_pct],
             ["Short calls %", metrics.short_call_pct],
             ["Answer rate %", metrics.asr_pct],
-          ].map(([label, val]) => (
+          ] as const).map(([label, val]) => (
             <div key={String(label)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center dark:border-border dark:bg-card">
               <p className="text-[10px] text-slate-600 dark:text-muted-foreground">{label}</p>
               <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-foreground">{val != null ? String(val) : "—"}</p>

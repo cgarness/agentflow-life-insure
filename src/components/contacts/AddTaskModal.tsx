@@ -83,7 +83,10 @@ export function AddTaskModal({ open, onOpenChange, contactId, contactType, agent
   const mutation = useMutation({
     mutationFn: (values: z.infer<typeof taskSchema>) => {
       return tasksApi.createTask({
-        ...values,
+        title: values.title,
+        assigned_to: values.assigned_to,
+        task_type: values.task_type,
+        notes: values.notes,
         // Persist local midnight of the picked date (timestamptz), not UTC midnight.
         due_date: localDateInputToIso(values.due_date) ?? values.due_date,
         organization_id: organizationId!,

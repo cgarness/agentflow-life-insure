@@ -61,7 +61,7 @@ vi.mock("@/lib/supabase-users", () => ({
 vi.mock("@/integrations/supabase/client", () => {
   const res = Promise.resolve({ data: [], error: null, count: 0 });
   const b: Record<string, unknown> = new Proxy({}, {
-    get: (_t, p) => (p === "then" ? (res as never as { then: never }).then.bind(res) : () => b),
+    get: (_t, p) => (p === "then" ? res.then.bind(res) : () => b),
   });
   return { supabase: { from: () => b, rpc: () => b, auth: {} } };
 });

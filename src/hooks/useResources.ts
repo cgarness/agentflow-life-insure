@@ -14,7 +14,7 @@ export function useResources() {
     enabled: !!organizationId,
     queryFn: async (): Promise<AgencyResourceCategory[]> => {
       const { data, error } = await supabase
-        .from("agency_resource_categories" as any)
+        .from("agency_resource_categories")
         .select("*")
         .eq("organization_id", organizationId as string)
         .order("name", { ascending: true });
@@ -57,7 +57,7 @@ export function useResources() {
     enabled: !!organizationId,
     queryFn: async (): Promise<AgencyResource[]> => {
       const { data, error } = await supabase
-        .from("agency_resources" as any)
+        .from("agency_resources")
         .select("*")
         .eq("organization_id", organizationId as string)
         .order("created_at", { ascending: false });

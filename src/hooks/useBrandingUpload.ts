@@ -35,7 +35,7 @@ export function useBrandingUpload() {
 
       setUploading(true);
       try {
-        const safeName = file.name.replace(/[^\w.\-]+/g, "_");
+        const safeName = file.name.replace(/[^\w.-]+/g, "_");
         const path = `${orgId}/logo/${Date.now()}_${safeName}`;
 
         const { error } = await supabase.storage

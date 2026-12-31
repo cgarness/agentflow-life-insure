@@ -22,21 +22,16 @@ export default function LockTimerArc({ active, campaignType }: LockTimerArcProps
   const [running, setRunning] = useState(false);
   const type = campaignType.toUpperCase();
 
-  // Personal campaigns: no arc
-  if (type === "PERSONAL") return null;
+  const showArc = active && type !== "PERSONAL";
 
-  // Reset animation on active toggle
   useEffect(() => {
-    if (active) {
-      // Force re-mount of animation by toggling off then on
-      setRunning(false);
-      requestAnimationFrame(() => setRunning(true));
-    } else {
-      setRunning(false);
-    }
-  }, [active]);
+    setRunning(false);
+    if (!showArc) return;
+    const frame = requestAnimationFrame(() => setRunning(true));
+    return () => cancelAnimationFrame(frame);
+  }, [showArc]);
 
-  if (!running) return null;
+  if (!showArc || !running) return null;
 
   const isTeam = type === "TEAM";
 

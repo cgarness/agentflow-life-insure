@@ -33,7 +33,7 @@ const NewFolderModal: React.FC<Props> = ({ open, initial, onOpenChange, onSubmit
     if (!r.success) { toast({ title: r.error.issues[0].message, variant: "destructive" }); return; }
     setSaving(true);
     try {
-      await onSubmit(r.data);
+      await onSubmit({ name: r.data.name, color: r.data.color });
       onOpenChange(false);
     } catch (e) {
       toast({ title: e instanceof Error ? e.message : "Failed to save folder", variant: "destructive" });

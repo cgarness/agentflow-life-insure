@@ -126,7 +126,7 @@ export const KanbanCardBody: React.FC<KanbanCardBodyProps> = ({
             renderLeadSourceBadge(contact.leadSource)
           ) : (
             <span className="text-[10px] text-muted-foreground truncate block italic">
-              {type === "recruit" ? "Recruit Pipeline" : contact.leadSource}
+              {type === "lead" && isLead(contact) ? contact.leadSource : "Recruit Pipeline"}
             </span>
           )}
         </div>

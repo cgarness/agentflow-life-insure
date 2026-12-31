@@ -38,11 +38,12 @@ export function escapeHtml(value: unknown): string {
 // Subjects and preheaders are header-adjacent text: strip control characters
 // and collapse whitespace so interpolated names cannot smuggle CRLF sequences.
 export function sanitizeHeaderText(value: unknown): string {
-  return String(value ?? "")
-    // deno-lint-ignore no-control-regex
-    .replace(/[\u0000-\u001F\u007F]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  let header = "";
+  for (const char of String(value ?? "")) {
+    const code = char.charCodeAt(0);
+    header += code < 32 || code === 127 ? " " : char;
+  }
+  return header.replace(/\s+/g, " ").trim();
 }
 
 // Guard for CTA/fallback/logo URLs. These are always server-constructed

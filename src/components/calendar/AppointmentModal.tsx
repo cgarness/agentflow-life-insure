@@ -236,7 +236,7 @@ const AppointmentModal: React.FC<Props> = ({ open, onClose, onSave, onDelete, ed
     const apptDate = new Date(date + "T00:00:00");
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    return apptDate < today && nonTerminalStatuses.includes(status);
+    return apptDate < today && nonTerminalStatuses.some(s => s === status);
   })();
 
   // Each open is a new session: a save still pending from an earlier session neither closes this one

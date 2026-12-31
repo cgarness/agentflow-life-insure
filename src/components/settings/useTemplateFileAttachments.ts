@@ -47,7 +47,7 @@ export function useTemplateFileAttachments(
         toast({ title: "File too large", description: "Maximum 5 MB per file.", variant: "destructive" });
         continue;
       }
-      const safeName = file.name.replace(/[^\w.\-]+/g, "_");
+      const safeName = file.name.replace(/[^\w.-]+/g, "_");
       const path = `${organizationId}/${Date.now()}_${safeName}`;
       const { error } = await supabase.storage.from(TEMPLATE_ATTACHMENTS_BUCKET).upload(path, file);
       if (error) {

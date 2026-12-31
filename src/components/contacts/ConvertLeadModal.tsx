@@ -46,11 +46,12 @@ interface ConvertLeadModalProps {
   sourceCallId?: string | null;
 }
 
-const POLICY_TYPES = ["Term", "Whole Life", "IUL", "Final Expense"];
+const POLICY_TYPES = ["Term", "Whole Life", "IUL", "Final Expense"] as const;
+const policyTypeSchema = z.enum(POLICY_TYPES);
 
 type PolicyRow = {
   key: string; // also an additional row's stored policy identity (its commission estimate binds to it)
-  policyType: string;
+  policyType: z.infer<typeof policyTypeSchema>;
   carrier: string;
   policyNumber: string;
   faceAmount: string;
@@ -318,7 +319,10 @@ const ConvertLeadModal: React.FC<ConvertLeadModalProps> = ({ open, onClose, lead
                   <label className={labelCls}>Policy Type</label>
                   <select
                     value={row.policyType}
-                    onChange={(e) => updatePolicy(row.key, { policyType: e.target.value })}
+                    onChange={(e) => {
+                      const result = policyTypeSchema.safeParse(e.target.value);
+                      if (result.success) updatePolicy(row.key, { policyType: result.data });
+                    }}
                     className={selectCls}
                   >
                     {POLICY_TYPES.map((t) => (

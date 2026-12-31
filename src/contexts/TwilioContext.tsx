@@ -372,7 +372,7 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastInboundNotificationRef = useRef<unknown>(undefined);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   /** Outbound ring-timeout watchdog interval — cleared on timeout, PSTN open, or call end. */
-  const outboundRingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const outboundRingTimerRef = useRef<number | null>(null);
   /** Epoch ms for the current outbound ring window (set with `outboundRingSessionId`). */
   const outboundRingStartedAtRef = useRef<number>(0);
   /** Ring watchdog calls this — never put `hangUp` in the watchdog effect deps (would reset the timer). */
@@ -391,7 +391,6 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const callIdsDbSyncedRef = useRef(false);
   /** Prevents duplicate browser-side recording starts per call. */
   const recordingStartedRef = useRef(false);
-  const pendingAbortCallIdRef = useRef<string | null>(null);
   /** Outbound: set only in Voice.js `accept` (remote answered). Never infer from DB/webhook or `call.status()`. */
   const outboundRemoteAnsweredRef = useRef(false);
   const activeLeadIdRef = useRef<string | null>(null);
@@ -1419,12 +1418,6 @@ export const TwilioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // 1. Instant UI update — triggers wrap-up phase in DialerPage
     setCallState("ended");
-    
-    // Check if we are in the middle of a dial initiation (Race Condition handling)
-    if (callStateRef.current === "dialing" && !controlId && callId) {
-      console.log("[TwilioContext] Hangup requested during dialing; latching pending abort for:", callId);
-      pendingAbortCallIdRef.current = callId;
-    }
 
     // Clear audio immediately
     if (remoteAudioRef.current) {

@@ -93,9 +93,9 @@ interface ResolvedContact {
  *   - `recruits` → `assigned_agent_id`  (`_contacts_filtered_recruits`)
  */
 const CONTACT_TABLES = [
-  { table: "leads" as const, ownerColumn: "user_id", type: "lead" as const },
-  { table: "clients" as const, ownerColumn: "assigned_agent_id", type: "client" as const },
-  { table: "recruits" as const, ownerColumn: "assigned_agent_id", type: "recruit" as const },
+  { table: "leads" as const, type: "lead" as const },
+  { table: "clients" as const, type: "client" as const },
+  { table: "recruits" as const, type: "recruit" as const },
 ];
 
 function normalizeDirection(value: unknown): 'inbound' | 'outbound' {
@@ -144,6 +144,22 @@ function optionalText(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+// Keep the owner predicate on the table it belongs to. A union of unrelated
+// owner columns makes PostgREST try to infer JSON paths for missing keys.
+function scopedContacts(table: typeof CONTACT_TABLES[number]["table"], scope: ConversationScope, batch?: string[]) {
+  const columns = "id, first_name, last_name, phone, email";
+  if (table === "leads") {
+    let query = supabase.from(table).select(columns);
+    if (batch) query = query.in("id", batch);
+    query = query.eq("organization_id", scope.organizationId);
+    return scope.kind === "agents" ? query.in("user_id", scope.agentIds) : query;
+  }
+  let query = supabase.from(table).select(columns);
+  if (batch) query = query.in("id", batch);
+  query = query.eq("organization_id", scope.organizationId);
+  return scope.kind === "agents" ? query.in("assigned_agent_id", scope.agentIds) : query;
+}
+
 /**
  * Resolve a page of candidate contact ids against `leads` / `clients` / `recruits`, applying the
  * viewer's scope EXPLICITLY.
@@ -175,20 +191,7 @@ async function resolveContactsInScope(
     const batch = contactIds.slice(start, start + CONTACT_ID_BATCH_SIZE);
 
     const results = await Promise.all(
-      tables.map(({ table, ownerColumn }) => {
-        // `phone` and `email` MUST be selected — the previous implementation read them off a
-        // projection that never included them, so every send from Conversations failed with
-        // "This contact has no phone number." for contacts that plainly had one.
-        let query = supabase
-          .from(table)
-          .select("id, first_name, last_name, phone, email")
-          .in("id", batch)
-          .eq("organization_id", scope.organizationId);
-        if (scope.kind === "agents") {
-          query = query.in(ownerColumn, scope.agentIds);
-        }
-        return query;
-      }),
+      tables.map(({ table }) => scopedContacts(table, scope, batch)),
     );
 
     results.forEach((result, index) => {
@@ -229,7 +232,7 @@ async function listAuthorizedContacts(scope: ConversationScope): Promise<Map<str
   const resolved = new Map<string, ResolvedContact>();
   if (scope.kind !== "agents") return resolved;
 
-  for (const { table, ownerColumn, type } of CONTACT_TABLES) {
+  for (const { table, type } of CONTACT_TABLES) {
     for (let page = 0; ; page += 1) {
       if (page >= CONTACT_ENUMERATION_MAX_PAGES) {
         throw new Error(
@@ -237,11 +240,7 @@ async function listAuthorizedContacts(scope: ConversationScope): Promise<Map<str
         );
       }
       const offset = page * CONTACT_ENUMERATION_PAGE_SIZE;
-      const { data, error } = await supabase
-        .from(table)
-        .select("id, first_name, last_name, phone, email")
-        .eq("organization_id", scope.organizationId)
-        .in(ownerColumn, scope.agentIds)
+      const { data, error } = await scopedContacts(table, scope)
         .order("id", { ascending: true })
         .range(offset, offset + CONTACT_ENUMERATION_PAGE_SIZE - 1);
 
@@ -279,7 +278,6 @@ async function listAuthorizedContacts(scope: ConversationScope): Promise<Map<str
 interface SourceSpec {
   label: string;
   table: "messages" | "contact_emails";
-  columns: string;
   /** The column that carries this source's event time. */
   orderColumn: string;
   /** The primary timestamp column this source is split on. */
@@ -366,11 +364,17 @@ const EMAIL_COLUMNS = "id, contact_id, subject, body_text, direction, received_a
  * `organization_id` is applied here, so no source can be built without it. Neither RLS nor the
  * global uniqueness of a UUID is the application's tenant boundary (AGENT_RULES §3).
  */
-function buildQuery(spec: SourceSpec, organizationId: string, offset: number, pageSize: number) {
-  let q = supabase
-    .from(spec.table)
-    .select(spec.columns)
-    .eq("organization_id", organizationId);
+function activityQuery(spec: SourceSpec, organizationId: string, ids?: string[]) {
+  if (spec.table === "messages") {
+    const sms = supabase.from("messages").select(SMS_COLUMNS).eq("organization_id", organizationId);
+    return ids ? sms.in(spec.linkColumn, ids) : sms;
+  }
+  const mail = supabase.from("contact_emails").select(EMAIL_COLUMNS).eq("organization_id", organizationId);
+  return ids ? mail.in("contact_id", ids) : mail;
+}
+
+function buildQuery(spec: SourceSpec, organizationId: string, offset: number, pageSize: number, ids?: string[]) {
+  let q = activityQuery(spec, organizationId, ids);
 
   if (spec.direction) q = q.eq("direction", spec.direction);
   if (spec.requireNullContactId) q = q.is("contact_id", null);
@@ -405,24 +409,25 @@ function excludeUnlinked(q: ReturnType<typeof buildQuery>, spec: SourceSpec) {
 
 function makeSource(spec: SourceSpec): ActivitySource {
   const read = async (
-    apply: (q: ReturnType<typeof buildQuery>) => ReturnType<typeof buildQuery>,
+    ids: string[] | undefined,
     organizationId: string,
     offset: number,
     pageSize: number,
   ) => {
-    const { data, error } = await apply(buildQuery(spec, organizationId, offset, pageSize));
+    const query = buildQuery(spec, organizationId, offset, pageSize, ids);
+    const { data, error } = await (ids ? query : excludeUnlinked(query, spec));
     if (error) throw new Error(`Failed to load ${spec.label} conversations: ${error.message}`);
-    const raw = (data ?? []) as Record<string, unknown>[];
+    const raw: Record<string, unknown>[] = data ?? [];
     return { rows: raw.flatMap(spec.toCandidate), rawCount: raw.length };
   };
 
   return {
     label: spec.label,
     page: (ids, organizationId, offset, pageSize = ACTIVITY_PAGE_SIZE) =>
-      read((q) => q.in(spec.linkColumn, ids), organizationId, offset, pageSize),
+      read(ids, organizationId, offset, pageSize),
     orgPage: spec.orgSweep
       ? (organizationId, offset) =>
-          read((q) => excludeUnlinked(q, spec), organizationId, offset, ACTIVITY_PAGE_SIZE)
+          read(undefined, organizationId, offset, ACTIVITY_PAGE_SIZE)
       : null,
   };
 }
@@ -435,32 +440,33 @@ function makeSource(spec: SourceSpec): ActivitySource {
  * sources already read every message in the tenant, and `smsRowToCandidate` resolves the
  * `contact_id ?? lead_id` link for them.
  */
-const ACTIVITY_SOURCES: ActivitySource[] = [
-  { label: "sms:contact_id", table: "messages", columns: SMS_COLUMNS, primaryColumn: "sent_at",
+const ACTIVITY_SPECS: SourceSpec[] = [
+  { label: "sms:contact_id", table: "messages", primaryColumn: "sent_at",
     orderColumn: "sent_at", fallback: false, linkColumn: "contact_id", orgSweep: true,
     toCandidate: smsRowToCandidate },
-  { label: "sms:contact_id:legacy-time", table: "messages", columns: SMS_COLUMNS, primaryColumn: "sent_at",
+  { label: "sms:contact_id:legacy-time", table: "messages", primaryColumn: "sent_at",
     orderColumn: "created_at", fallback: true, linkColumn: "contact_id", orgSweep: true,
     toCandidate: smsRowToCandidate },
-  { label: "sms:lead_id", table: "messages", columns: SMS_COLUMNS, primaryColumn: "sent_at",
+  { label: "sms:lead_id", table: "messages", primaryColumn: "sent_at",
     orderColumn: "sent_at", fallback: false, linkColumn: "lead_id", requireNullContactId: true,
     orgSweep: false, toCandidate: smsRowToCandidate },
-  { label: "sms:lead_id:legacy-time", table: "messages", columns: SMS_COLUMNS, primaryColumn: "sent_at",
+  { label: "sms:lead_id:legacy-time", table: "messages", primaryColumn: "sent_at",
     orderColumn: "created_at", fallback: true, linkColumn: "lead_id", requireNullContactId: true,
     orgSweep: false, toCandidate: smsRowToCandidate },
-  { label: "email:inbound", table: "contact_emails", columns: EMAIL_COLUMNS, primaryColumn: "received_at",
+  { label: "email:inbound", table: "contact_emails", primaryColumn: "received_at",
     orderColumn: "received_at", fallback: false, linkColumn: "contact_id", direction: "inbound",
     orgSweep: true, toCandidate: (r) => emailRowToCandidate(r, "inbound") },
-  { label: "email:inbound:legacy-time", table: "contact_emails", columns: EMAIL_COLUMNS, primaryColumn: "received_at",
+  { label: "email:inbound:legacy-time", table: "contact_emails", primaryColumn: "received_at",
     orderColumn: "created_at", fallback: true, linkColumn: "contact_id", direction: "inbound",
     orgSweep: true, toCandidate: (r) => emailRowToCandidate(r, "inbound") },
-  { label: "email:outbound", table: "contact_emails", columns: EMAIL_COLUMNS, primaryColumn: "sent_at",
+  { label: "email:outbound", table: "contact_emails", primaryColumn: "sent_at",
     orderColumn: "sent_at", fallback: false, linkColumn: "contact_id", direction: "outbound",
     orgSweep: true, toCandidate: (r) => emailRowToCandidate(r, "outbound") },
-  { label: "email:outbound:legacy-time", table: "contact_emails", columns: EMAIL_COLUMNS, primaryColumn: "sent_at",
+  { label: "email:outbound:legacy-time", table: "contact_emails", primaryColumn: "sent_at",
     orderColumn: "created_at", fallback: true, linkColumn: "contact_id", direction: "outbound",
     orgSweep: true, toCandidate: (r) => emailRowToCandidate(r, "outbound") },
-].map(makeSource);
+];
+const ACTIVITY_SOURCES = ACTIVITY_SPECS.map(makeSource);
 
 /**
  * Explicit fan-out budget for the sidebar's activity reads.

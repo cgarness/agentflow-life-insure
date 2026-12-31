@@ -49,7 +49,7 @@ vi.mock("react-router-dom", () => ({
 }));
 vi.mock("@/integrations/supabase/client", () => {
   const res = Promise.resolve({ data: [], error: null, count: 0 });
-  const b: Record<string, unknown> = new Proxy({}, { get: (_t, p) => (p === "then" ? (res as unknown as { then: unknown }).then.bind(res) : () => b) });
+  const b: Record<string, unknown> = new Proxy({}, { get: (_t, p) => (p === "then" ? res.then.bind(res) : () => b) });
   return { supabase: { from: () => b, rpc: () => b, auth: {} } };
 });
 vi.mock("@/components/contacts/FullScreenContactView", () => ({ default: () => null }));

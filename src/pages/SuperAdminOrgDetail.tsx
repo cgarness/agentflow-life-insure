@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { z } from "zod";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Building2, Users, PhoneCall, DollarSign, Plus, Search,
@@ -16,23 +17,25 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 
 // ---- Types ----
-interface Organization {
-  id: string;
-  name: string;
-  slug: string | null;
-  created_at: string;
-  status?: "active" | "suspended" | "archived";
-}
+const organizationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string().nullable(),
+  created_at: z.string().nullable(),
+  status: z.enum(["active", "suspended", "archived"]).nullable(),
+});
+type Organization = z.infer<typeof organizationSchema>;
 
-interface Profile {
-  id: string;
-  first_name: string | null;
-  last_name: string | null;
-  email: string;
-  role: string;
-  status: string;
-  created_at: string;
-}
+const profileSchema = z.object({
+  id: z.string(),
+  first_name: z.string().nullable(),
+  last_name: z.string().nullable(),
+  email: z.string(),
+  role: z.string(),
+  status: z.string(),
+  created_at: z.string(),
+});
+type Profile = z.infer<typeof profileSchema>;
 
 interface OrgStats {
   totalUsers: number;
@@ -43,19 +46,19 @@ interface OrgStats {
   totalAppointments: number;
 }
 
-interface SuperAdminOrganizationDetailRpc {
-  organization: Organization | null;
-  agency_display_name: string | null;
-  stats: {
-    total_users: number;
-    total_leads: number;
-    total_clients: number;
-    total_campaigns: number;
-    total_calls: number;
-    total_appointments: number;
-  };
-  profiles: Profile[];
-}
+const organizationDetail = z.object({
+  organization: organizationSchema.nullable(),
+  agency_display_name: z.string().nullable(),
+  stats: z.object({
+    total_users: z.number(),
+    total_leads: z.number(),
+    total_clients: z.number(),
+    total_campaigns: z.number(),
+    total_calls: z.number(),
+    total_appointments: z.number(),
+  }),
+  profiles: z.array(profileSchema),
+}).nullable();
 
 const StatCard: React.FC<{
   icon: React.ReactNode;
@@ -117,7 +120,7 @@ const SuperAdminOrgDetail: React.FC = () => {
       );
       if (detailErr) throw detailErr;
 
-      const detail = rawDetail as SuperAdminOrganizationDetailRpc | null;
+      const detail = organizationDetail.parse(rawDetail);
       const orgPayload = detail?.organization;
       if (!detail || !orgPayload) {
         toast({ title: "Agency not found", variant: "destructive" });

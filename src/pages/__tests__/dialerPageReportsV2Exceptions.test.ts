@@ -17,7 +17,7 @@ const ROOT = join(__dirname, "..", "..", "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-const TWILIO_CONTEXT_REVIEWED = "50619d86624cd138b55c946b8b9e633317bb7764a4af93fa32f3d5fa14d2d58a";
+const TWILIO_CONTEXT_REVIEWED = "4e1b4a41213ccf5a49e8b045f6c045c11740ea51b359c0fe05cc430bb7280ce5";
 
 describe("Reports V2 telephony boundary", () => {
   it("only exposes the confirmed active leg in addition to the reviewed local-presence provider", () => {

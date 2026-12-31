@@ -260,7 +260,13 @@ const CallScripts: React.FC = () => {
     try {
       const { data, error } = await supabase
         .from('call_scripts')
-        .insert(parsed.data)
+        .insert({
+          name: parsed.data.name,
+          product_type: parsed.data.product_type,
+          active: parsed.data.active,
+          content: parsed.data.content,
+          organization_id: parsed.data.organization_id,
+        })
         .select()
         .single();
 

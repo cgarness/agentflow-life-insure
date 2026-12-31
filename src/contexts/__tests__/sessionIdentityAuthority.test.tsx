@@ -1187,7 +1187,7 @@ describe("stored View As intent belongs to the operator who chose it", () => {
   });
 
   it("a REFUSED activation writes nothing at all", async () => {
-    dbState.profiles = [superRow(SUPER_A), targetRow({ status: "Inactive" })];
+    dbState.profiles = [superRow(SUPER_A), targetRow(TARGET, { status: "Inactive" })];
     await bootAs(SUPER_A);
 
     await act(async () => { await lastStart!(TARGET); });
