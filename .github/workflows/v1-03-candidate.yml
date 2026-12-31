@@ -1,263 +1,71 @@
-name: Item 03 focused recheck and offline sender guard
+name: Item 03 isolated access coverage
 on:
   push:
     branches: ['test/v1-03-b367162c']
-
 permissions:
   contents: read
-
 jobs:
-  # Incremental receipts only. Full run 53025311144 remains the required companion.
-  sender-guard:
-    name: Offline sender fallback guard F13 only
+  access:
+    name: Two-agency verification (${{ matrix.stage }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - run: npm ci --no-audit --no-fund
-      - name: Prepare Deno
-        run: npm install --prefix "$RUNNER_TEMP/edge" --no-package-lock --no-audit --no-fund deno@2.5.6
-      - name: Run the independent fake-RPC case without network access
-        env:
-          SUPABASE_URL: http://127.0.0.1:55475
-          SUPABASE_SERVICE_ROLE_KEY: synthetic-only
-          SUPABASE_ANON_KEY: synthetic-only
-          STICKY_ACTOR_TOKEN: synthetic-only
-          NO_COLOR: '1'
-        run: |
-          set -euo pipefail
-          # The other five require a separate legacy database or private packages.
-          "$RUNNER_TEMP/edge/node_modules/.bin/deno" test --deny-net --node-modules-dir=manual --no-lock \
-            --allow-env --import-map=e2e/automations-local/import-map.json --filter='F13 guard' \
-            supabase/functions/_shared/sms/affinity.test.ts | tee "$RUNNER_TEMP/guard.log"
-          grep -F '1 passed | 0 failed | 5 filtered out' "$RUNNER_TEMP/guard.log"
-
-  browser-checks:
-    name: Isolated browser recheck (${{ matrix.area }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        area: [messages, dashboard]
+        stage: [browser, extended, services, sender]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
+      - name: Confirm the checked-out revision
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
+          git diff --exit-code b367162cda4b273b5eb5dd155fb34896854519dc HEAD -- src supabase package.json package-lock.json tsconfig.node.json
+          echo "Checked $GITHUB_SHA | tree $(git rev-parse HEAD^{tree})"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
-      - run: npm ci --no-audit --no-fund
-      - name: Prepare pinned Chromium and local fixture tooling
-        if: matrix.area != 'calendars'
-        run: |
-          npm install --prefix "$RUNNER_TEMP/browser-tools" --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1 axe-core@4.10.2
-          node "$RUNNER_TEMP/browser-tools/node_modules/playwright/cli.js" install --with-deps chromium
-      - name: Run synthetic fixtures on loopback only
-        shell: bash
+      - name: Install test tools
         env:
-          TEST_AREA: ${{ matrix.area }}
+          STAGE: ${{ matrix.stage }}
         run: |
           set -euo pipefail
-          # Compare Chromium's own connectivity signal without replacing any browser API.
-          cat > "$RUNNER_TEMP/connectivity.mjs" <<'PROBE'
-          import { chromium } from './browser-tools/node_modules/playwright/index.mjs';
-          const browser = await chromium.launch({headless:true});
-          try {
-            const page = await browser.newPage();
-            const online = await page.evaluate(() => navigator.onLine);
-            console.log(process.argv[2], 'Chromium navigator.onLine =', online);
-            if (process.argv[2] === 'disconnected-pair' && !online) throw new Error('Browser still offline');
-          } finally { await browser.close(); }
-          PROBE
-          # Both ends of this pair stay in the new namespace. Only loopback serves fixtures.
-          sudo unshare --net -- /bin/bash -ec '
-            ip link set dev lo up
-            as_test_user() {
-              setpriv --reuid="$1" --regid="$2" --clear-groups env -i HOME="$3" PATH="$4" \
-                RUNNER_TEMP="$5" LANG=C.UTF-8 node "$5/connectivity.mjs" "$6" </dev/null
-            }
-            as_test_user "$1" "$2" "$3" "$4" "$5" loopback-only
-            ip link add fixture0 type veth peer name fixture1
-            ip addr add 192.0.2.1/32 dev fixture0
-            ip link set fixture1 up
-            ip link set fixture0 up
-            test -z "$(ip -4 route show default)"
-            test -z "$(ip -6 route show default)"
-            if ip -4 route get 198.51.100.1 >/dev/null 2>&1; then exit 1; fi
-            echo "No external route. Both ends isolated."
-            as_test_user "$1" "$2" "$3" "$4" "$5" disconnected-pair
-            exec setpriv --reuid="$1" --regid="$2" --clear-groups env -i \
-              HOME="$3" PATH="$4" RUNNER_TEMP="$5" TEST_AREA="$6" CI=true LANG=C.UTF-8 \
-              /bin/bash -seuo pipefail
-          ' -- "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$RUNNER_TEMP" "$TEST_AREA" <<'ISOLATED'
-          export NODE_PATH="$RUNNER_TEMP/browser-tools/node_modules"
-          export PLAYWRIGHT_MODULE="$NODE_PATH/playwright/index.mjs"
-          export VITE_SUPABASE_URL=http://127.0.0.1:9 VITE_SUPABASE_ANON_KEY=synthetic-test-only
-          out="$RUNNER_TEMP/$TEST_AREA"
-          mkdir -p "$out"
-          pid=""
-          stop_fixture() {
-            if [[ -n "$pid" ]]; then
-              kill "$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-              pid=""
-            fi
-          }
-          trap stop_fixture EXIT
-          start_fixture() {
-            local port="$1"
-            shift
-            "$@" >"$out/server-$port.log" 2>&1 &
-            pid=$!
-            for attempt in {1..60}; do
-              kill -0 "$pid" 2>/dev/null || break
-              if curl -fs "http://127.0.0.1:$port/" >/dev/null; then return 0; fi
-              sleep 1
-            done
-            echo "Fixture failed to start on $port" >&2
-            return 1
-          }
-          vite=node_modules/.bin/vite
-          case "$TEST_AREA" in
-            messages)
-              export SMS_PLAYWRIGHT_MODULE="$PLAYWRIGHT_MODULE" SMS_VISUAL_EVIDENCE="$out"
-              "$vite" build --config scripts/tests/sms-visual/vite.config.mts
-              start_fixture 4188 python3 -m http.server 4188 --bind 127.0.0.1 --directory /tmp/cg-sms-visual-dist
-              node scripts/tests/sms-visual/verify.mjs
-              stop_fixture
-              export SMS_RESPONSIVENESS_OUT="$out/responsiveness" SMS_BUILD_LABEL=candidate
-              export SMS_VIEWPORTS=1440x900,390x844,375x812 SMS_EXPECT_PENDING=1 SMS_SENDS=5
-              export SMS_DEFERRED_HISTORY_MS=4000 SMS_DEFERRED_SENDS=3
-              "$vite" build --config scripts/tests/sms-responsiveness/vite.config.mts
-              start_fixture 4189 python3 -m http.server 4189 --bind 127.0.0.1 --directory /tmp/cg-sms-responsiveness-dist
-              node scripts/tests/sms-responsiveness/verify-number-preview.mjs
-              node scripts/tests/sms-responsiveness/measure.mjs
-              node <<'ASSERT_SEND'
-          const assert = require('node:assert/strict');
-          const root = process.env.SMS_RESPONSIVENESS_OUT;
-          const preview = require(root + '/number-preview-checks.json');
-          const { runs } = require(root + '/candidate-x1.json');
-          assert.equal(preview.length, 9);
-          assert(preview.every(item => item.passed === true));
-          const counts = new Map();
-          for (const surface of ['conversations','contact']) {
-            for (const size of ['1440x900','390x844','375x812']) {
-              for (const mode of ['light','dark']) counts.set(surface+'@'+size+'-'+mode, 5);
-            }
-            counts.set(surface+'@1440x900+history4000ms', 3);
-          }
-          for (const run of runs) {
-            assert.equal(run.status, 'measured');
-            assert.equal(run.sends, counts.get(run.key));
-            assert(counts.delete(run.key));
-          }
-          assert.equal(counts.size, 0);
-          console.log('PASS all 12 Send layouts, 2 delayed-history cases and 9 preview controls');
-          ASSERT_SEND
+          npm ci --no-audit --no-fund
+          version=2.5.6
+          if [[ "$STAGE" == services || "$STAGE" == extended ]]; then version=2.9.6; fi
+          tools="$RUNNER_TEMP/automation-browser"
+          npm install --prefix "$tools" --no-package-lock --no-audit --no-fund playwright@1.56.1 "deno@$version"
+          echo "PLAYWRIGHT_MODULE=$tools/node_modules/playwright" >> "$GITHUB_ENV"
+          echo "DENO_BIN=$tools/node_modules/.bin/deno" >> "$GITHUB_ENV"
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Exercise disposable histories without live providers
+        env:
+          STAGE: ${{ matrix.stage }}
+        run: |
+          set -euo pipefail
+          check=e2e/automations-local/run.sh
+          proof="$RUNNER_TEMP/access.log"
+          case "$STAGE" in
+            browser)
+              AF09_RUN_ISOLATED=1 bash "$check" sms-eligibility | tee "$proof"
+              for history in 128 136; do grep -F "PASS access on $history with the original SMS observer" "$proof"; done
               ;;
-            dialer)
-              node scripts/tests/dialer-reliability/check.mjs
+            extended|services)
+              SMS_TEST_HISTORY=136 AF09_STAGE="$STAGE" bash "$check" sms-eligibility | tee "$proof"
               ;;
-            dashboard)
-              export VITE_SUPABASE_URL=https://mock.supabase.co VITE_SUPABASE_ANON_KEY=synthetic-anon-key
-              export VITE_DASHBOARD_ATTENTION_CLEARANCES=true VITE_DASHBOARD_MILESTONE_REVIEWS=true
-              export VITE_FIRST_PAYMENT_REMINDERS_START=2026-10-01
-              git worktree add --detach "$out/previous" 9b041b60d748d2758789cd1b56530d4028a0085d
-              ln -s "$PWD/node_modules" "$out/previous/node_modules"
-              start_fixture 5181 "$vite" --port 5181 --strictPort --host 127.0.0.1
-              DASH_BASE_URL=http://127.0.0.1:5181 node scripts/tests/dashboard-ui/verify.mjs "$out/current"
-              test "$(grep -c '^PASS ' "$out/current/results.txt")" -eq 80
-              stop_fixture
-              pushd "$out/previous" >/dev/null
-              start_fixture 5182 "$vite" --port 5182 --strictPort --host 127.0.0.1
-              popd >/dev/null
-              DASH_KPI_ONLY=1 DASH_BASE_URL=http://127.0.0.1:5182 node scripts/tests/dashboard-ui/verify.mjs "$out/base"
-              stop_fixture
-              git worktree remove --force "$out/previous"
-              for viewport in desktop mobile; do
-                for theme in light dark; do
-                  file="kpi-$viewport-$theme.png"
-                  python3 scripts/tests/dashboard-ui/compare-kpi.py "$out/current/$file" "$out/base/$file"
-                done
-              done
-              echo 'PASS 80 Dashboard checks and 4 KPI comparisons'
-              ;;
-            sheets)
-              export VITE_SUPABASE_URL=https://mock.supabase.co VITE_SUPABASE_ANON_KEY=anon-test
-              export VITE_GOOGLE_SHEETS_ENABLED=true VITE_GOOGLE_PICKER_API_KEY=test-picker-key
-              export VITE_GOOGLE_CLOUD_PROJECT_NUMBER=87346168200
-              mkdir -p "$out/legacy" "$out/v2"
-              start_fixture 5179 "$vite" --port 5179 --strictPort --host 127.0.0.1
-              node scripts/tests/google-sheets-ui/verify.mjs "$out/legacy"
-              stop_fixture
-              export VITE_GOOGLE_SHEETS_MAPPING_V2=true
-              start_fixture 5180 "$vite" --port 5180 --strictPort --host 127.0.0.1
-              GS_MAPPING_V2=1 GS_BASE_URL=http://127.0.0.1:5180 node scripts/tests/google-sheets-ui/verify.mjs "$out/v2"
-              ;;
-            commissions)
-              export VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_ANON_KEY=inert-test-key
-              export PLAYWRIGHT_MODULE="$NODE_PATH/playwright" AXE_CORE_PATH="$NODE_PATH/axe-core/axe.min.js"
-              export COMMISSION_BROWSER_OUTPUT="$out"
-              start_fixture 4186 "$vite" --config scripts/tests/policy_commission/browser/vite.config.ts --host 127.0.0.1
-              node scripts/tests/policy_commission/commission_scoped_browser.mjs
-              ;;
-            calendars)
-              check_zone() {
-                local zone="$1" target="$2"
-                shift 2
-                echo "Calendar cases in $zone, expected $target"
-                TZ="$zone" VITEST_RUNTIME_ERROR_FILE="$out/runtime.json" node_modules/.bin/vitest run "$@" \
-                  --reporter=json --outputFile="$out/result.json" \
-                  --reporter="$PWD/scripts/vitest-runtime-error-reporter.mjs"
-                node - "$out" "$target" <<'ASSERT_CALENDAR'
-          const assert = require('node:assert/strict');
-          const [dir, expected] = process.argv.slice(2);
-          const data = require(dir+'/result.json');
-          const state = require(dir+'/runtime.json');
-          assert.equal(data.numPassedTests, Number(expected));
-          assert.equal(data.numFailedTests, 0);
-          assert.equal(data.numFailedTestSuites, 0);
-          assert.equal(data.numPendingTests, 0);
-          assert.deepEqual(state, {finished:true, reason:'passed', errors:[]});
-          console.log(data.numPassedTests, "calendar cases passed, zero skips or unhandled errors");
-          ASSERT_CALENDAR
-                rm "$out/result.json" "$out/runtime.json"
-              }
-              for zone in America/Los_Angeles America/New_York UTC; do
-                check_zone "$zone" 100 src/lib/__tests__/performanceContract.test.ts src/lib/__tests__/performanceSummarySoldDate.test.ts \
-                  src/components/leaderboard/__tests__/recentWinsSoldDate.test.tsx src/components/dashboard/__tests__/dashboardPremiumLabels.test.tsx \
-                  src/lib/__tests__/userLocalDayBounds.test.ts src/lib/__tests__/trustedDialerStatsV2.test.ts
-              done
-              for zone in America/Los_Angeles Pacific/Auckland UTC; do
-                check_zone "$zone" 29 src/lib/__tests__/dashboardMilestones.test.ts
-              done
+            sender)
+              export DENO_DIR="$RUNNER_TEMP/af03-deno"
+              "$DENO_BIN" cache --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+                supabase/functions/_shared/sms/affinity.test.ts supabase/functions/twilio-sms/index.ts
+              AF03_SENDER_CASES=1 SMS_TEST_HISTORY=136 bash "$check" sms-eligibility | tee "$proof"
+              grep -F "PASS 3 sender cases." "$proof"
               ;;
             *) exit 2 ;;
           esac
-          ISOLATED
+          if [[ "$STAGE" != sender ]]; then
+            grep -F "PASS item 09 $STAGE on the isolated 136 migration history, zero sends" "$proof"
+          fi
+          git diff --exit-code HEAD --stat

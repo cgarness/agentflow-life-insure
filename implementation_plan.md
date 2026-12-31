@@ -1,3 +1,16 @@
+# Item 03 · Complete candidate verification and require a release decision
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex implementation · Current base b367162c · Branch test/v1-03-b367162c
+
+Chris approved the remaining coverage, permanent release checks, and a dedicated owner approval step. No merge, production deployment, database changes, provider calls or new collaborators are authorized.
+
+1. Refresh four reviewed test inputs after comparing #567 and #568. Keep all 31 exact checks, clean-tree assertions, communications agreement enforcement and network isolation. Verify each signed-in journey plus the services stage with synthetic data. Run independently available sender tests against a separate disposable history. Do not publish private archives or rate data.
+2. Convert the prior isolated checks to a PR workflow testing the actual merge revision, with an aggregate result that requires all expected jobs, matrices and tests. Preserve the existing build check. Verify missing, skipped, stale and failing inputs close the gate. Keep baseline review explicit for changed test inventories.
+3. Configure a dedicated owner environment with no credentials. Only the owner may approve, including for owner-authored PRs. Require the PR to be current, successful checks and an owner decision after the workflow is proved. Verify pending approval without authorizing it on the owner's behalf.
+4. Report exact repository and live state, identify missing private evidence, update the tracker and keep the paid release on hold.
+
+Files for this work: .github/workflows/v1-03-candidate.yml, scripts/tests/verify-v1-03-results.mjs, e2e/automations-local/run.sh, e2e/automations-local/sender-local.mjs, implementation_plan.md and WORK_LOG.md. The application, schema, test assertions and provider behavior remain unchanged.
+
 # Item 03 · Focused follow-up on the same approved candidate
 
 December 31, 2026 Pacific · Owner Chris Garness · Codex verification · `test/v1-03-b367162c` · Same four-file scope
