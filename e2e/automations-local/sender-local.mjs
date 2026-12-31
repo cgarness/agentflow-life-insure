@@ -1,7 +1,6 @@
-// Disposable history 136 only. Keeps the current PostgREST agreement hook and
-// runs the unchanged candidate tests without loading old deployed packages.
+// Supplemental comparison on disposable history 136 using public Git revisions only.
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
@@ -73,9 +72,30 @@ async function prepare() {
     if (id === actor) login = { email, password };
   }
   stage = 'synthetic sender and enrollment';
-  runSQL(seed.slice(9).join('\n') + "\nINSERT INTO public.sms_enrollments" +
-    "(organization_id,phone_e164,informational_confirmed) VALUES " +
-    "('10000000-0000-4000-8000-000000000001','+12025550101',true);");
+  // Reproduce the pinned sticky-number fixtures in the same disposable history.
+  verify('scripts/sticky-numbers/edge-tests.mjs', '1fcc0260275a6ef5545ce0d2316dafa98d56929f');
+  runSQL(seed.slice(9).join('\n'));
+  stage = 'synthetic historical workflow';
+  const oldHash=createHash('sha256').update(JSON.stringify(['+12025550101','+12025551111','Old accepted receipt','informational',actor,'30000000-0000-4000-8000-000000000001','lead',null])).digest('hex');
+  runSQL(`
+insert into public.workflows(id,organization_id,name,trigger_type) values('90000000-0000-4000-8000-000000000001','${org}','Synthetic legacy test','manual');
+insert into public.workflow_executions(id,organization_id,workflow_id,contact_id,contact_type) values('90000000-0000-4000-8000-000000000002','${org}','90000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','lead');
+insert into private.contact_number_internal_alerts(organization_id,key_prefix,actor_id,sender,recipient) values('${org}','clearpath:lead:','${actor}','+12025551111','+12025557777');
+insert into public.sms_enrollments(organization_id,phone_e164,informational_confirmed) values('${org}','+12025550101',true),('${org}','+12025557777',true);
+insert into public.sms_dispatches(organization_id,request_key,payload_hash,phone_e164,from_number,body,purpose,evidence_ids,state,provider_sid,provider_status,message_id,actor_id,contact_id,contact_type) values('${org}','old-accepted','${oldHash}','+12025550101','+12025551111','Old accepted receipt','informational',array[]::uuid[],'accepted','SM00000000000000000000000000000099','delivered','90000000-0000-4000-8000-000000000003','${actor}','30000000-0000-4000-8000-000000000001','lead');
+`);
+  stage = 'synthetic campaign and sender readiness';
+  // The migration snapshots existing campaigns only. These synthetic accounts
+  // were created afterwards, so supply their matching website campaign fixture.
+  runSQL(`
+    UPDATE public.a2p_registrations SET campaign_sid='QE'||repeat('0',32)
+      WHERE organization_id='${org}' AND campaign_sid IS NULL;
+    INSERT INTO private.automation_sms_campaign_sources(organization_id,campaign_sid,source)
+      VALUES ('${org}','QE'||repeat('0',32),'website');
+  `);
+  check(sql(`SELECT count(*) FROM public.phone_numbers
+    WHERE organization_id='${org}' AND public.automation_legacy_sms_website_route(organization_id,phone_number)`) === '2');
+  console.log('PASS disposable website fixture and both sender routes');
   stage = 'agent sign-in';
   check(login);
   const session = await api('/auth/v1/token?grant_type=password', settings.ANON_KEY, settings.ANON_KEY, login);
@@ -108,9 +128,12 @@ async function run(token) {
     const child = spawn(process.env.DENO_BIN, [
       'test', '--cached-only', '--node-modules-dir=manual', '--no-lock',
       '--import-map=e2e/automations-local/import-map.json', '--allow-env', '--allow-read',
-      '--allow-net=127.0.0.1:55475', '--filter=/^(native Edge:|F13 guard )/', tests,
+      '--allow-net=127.0.0.1:55475', tests,
     ], { stdio: ['ignore', 'pipe', 'pipe'], env: {
       PATH: process.env.PATH, HOME: process.env.HOME, DENO_DIR: process.env.DENO_DIR, NO_COLOR: '1',
+      STICKY_LEGACY_ROOT: '/workspace/v1-03-packages',
+      SMS_BRIDGE_SECRET: 'synthetic-consent-secret-that-is-not-a-real-credential',
+      SMS_CONSENT_WORKER_TOKEN: 'synthetic-local-worker-token-never-production',
       SUPABASE_URL: 'http://127.0.0.1:55475', SUPABASE_SERVICE_ROLE_KEY: settings.SERVICE_ROLE_KEY,
       SUPABASE_ANON_KEY: settings.ANON_KEY, STICKY_ACTOR_TOKEN: token,
       TWILIO_MASTER_ACCOUNT_SID: 'AC00000000000000000000000000000001',
@@ -125,6 +148,9 @@ async function run(token) {
     const names = [
       'native Edge: pure description, authoritative serialized From, replay and no retry',
       'native Edge: preview action returns before send even with body; View As and legacy bypass refused',
+      'full contact first selected SMS: actual endpoint, immutable sender, receipt, rejection and uncertainty',
+      'native legacy packages: all four deployed outbound dispatchers, old hashes, stale candidates and internal exemption',
+      'E09 E10 actual new and deployed confirmation workers share server binding with customer workflows',
       'F13 guard read errors, missing data and invalid modes never grant legacy fallback',
     ];
     if (status !== 0) {
@@ -132,18 +158,25 @@ async function run(token) {
       const tags = ['AssertionError', 'TypeError', 'NotCapable', 'PermissionDenied', 'Unknown argument',
         'unexpected argument', 'not found', 'not cached', 'Module not found', 'Type checking failed',
         'No matching', 'npm package', 'error sending request', 'Connection refused', 'scope',
-        'not enrolled', 'already has an attempt', 'invalid', 'unauthorized', 'not allowed'];
-      const marks = [...new Set(output.match(/(?:TS\d{4}|affinity\.test\.ts:\d+:\d+|\d+ passed|\d+ failed|\d+ filtered out|HTTP [45]\d\d)/g) ?? [])];
+        'campaign', 'supabase', 'endpoint', 'No such file', 'invalid input', 'not enrolled', 'already has an attempt', 'invalid', 'unauthorized', 'not allowed'];
+      const marks = [...new Set(output.match(/(?:TS\d{4}|(?:affinity\.test|dispatch|index|readiness|consent)\.ts:\d+:\d+|\d+ passed|\d+ failed|\d+ filtered out|HTTP [45]\d\d)/g) ?? [])];
       console.log('Sender diagnostics', status, tags.filter(t => output.includes(t)), marks);
     }
     for (const name of names) {
       console.log(output.includes(name) ? 'Collected' : 'Missing', name);
       check(output.includes(name));
     }
-    check(status === 0 && /3 passed \| 0 failed \| 3 filtered out/.test(output));
+    const counts = sql(`SELECT count(*), count(*) FILTER (WHERE state='accepted'),
+      count(*) FILTER (WHERE state='failed'), count(*) FILTER (WHERE state='uncertain'),
+      count(*) FILTER (WHERE request_key LIKE 'workflow:%'), count(*) FILTER (WHERE request_key LIKE 'confirmation:%')
+      FROM public.sms_dispatches WHERE organization_id='${org}'`);
+    console.log('Ledger total | accepted | failed | uncertain | workflow | confirmation', counts);
+    check(status === 0 && /\b6 passed \| 0 failed\b/.test(output) && !/\b[1-9]\d* (?:ignored|filtered out)/.test(output));
     stage = 'synthetic receipt reconciliation';
-    check(sql("SELECT string_agg(state::text,',' ORDER BY state::text) FROM public.sms_dispatches") === 'accepted,failed,uncertain');
-    console.log('PASS 3 sender cases. Synthetic accepted, failed and uncertain receipts only. 3 historical comparisons excluded.');
+    check(counts === '17|11|2|4|5|2');
+    check(sql('SELECT count(*) FROM public.sms_dispatches') === '17');
+    check(sql("SELECT count(*) FROM private.contact_number_affinities WHERE phone_e164='+12025557777'") === '0');
+    console.log('PASS 6 sender cases. Internal alert created no customer binding. Loopback only.');
   } finally { forward.close(); }
 }
 

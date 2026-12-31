@@ -1,3 +1,7 @@
+## December 31, 2026 Pacific · Item 03 · Isolated SMS comparison pending
+
+Chris approved a supplemental run and test-only corrections on test/v1-03-sms-8615fa86. [The owner decision](https://github.com/cgarness/agentflow-life-insure/actions/runs/53031616581/job/164217946442) passed after 26 jobs on 8615fa86. The [draft](https://github.com/cgarness/agentflow-life-insure/pull/569) stays on 44ca2557. Codex prepared .github/workflows/v1-03-sender-replay.yml, e2e/automations-local/sender-local.mjs, implementation_plan.md and WORK_LOG.md to test the original six cases, including comparisons to public historical Git objects. No changes to assertions, product code, schema or live configuration. No secrets, live provider calls, merge or deployment. Results pending in the supplemental workflow. Do not merge this branch.
+
 ## December 31, 2026 Pacific · Item 03 · Dialer test page startup
 
 [Run 53029599892](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029599892) passed 25 of 26 test jobs. The calendar correction worked. Both dialer attempts timed out waiting for the initial Load synthetic queue button, before the queue was exercised. The preceding revision passed the same dialer script. The aggregate and owner decision correctly refused incomplete evidence. The browser and extended stages passed both signed-in agency journeys with zero sends.

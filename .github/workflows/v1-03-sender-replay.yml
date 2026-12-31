@@ -1,0 +1,148 @@
+name: Item 03 isolated sender comparison
+on:
+  push:
+    branches: [test/v1-03-sms-8615fa86]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Six SMS sender cases on the approved merge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: harness
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: reviewed
+          ref: refs/pull/569/merge
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate and test-only branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/test/v1-03-sms-8615fa86
+          test "$(git -C harness rev-parse HEAD)" = "$GITHUB_SHA"
+          head=44ca2557eb3b4a86a41526220200165275b91005
+          git -C harness merge-base --is-ancestor "$head" HEAD
+          git -C harness diff --exit-code "$head" HEAD -- . ':(exclude).github/workflows/v1-03-sender-replay.yml' ':(exclude)e2e/automations-local/sender-local.mjs' ':(exclude)implementation_plan.md' ':(exclude)WORK_LOG.md'
+          cd reviewed
+          test "$(git rev-parse HEAD)" = 8615fa86186d5d539743680859d62aa45867c17c
+          test "$(git rev-parse HEAD^1)" = b367162cda4b273b5eb5dd155fb34896854519dc
+          test "$(git rev-parse HEAD^2)" = "$head"
+          test "$(git rev-parse HEAD^{tree})" = 55b888141c7175c496b9eab0686474f52b3aac3d
+          test -z "$(git status --porcelain)"
+          echo "Candidate $(git rev-parse HEAD) on $GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Prepare pinned toolchain and public source packages
+        working-directory: reviewed
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit
+          npm run typecheck
+          tools="$RUNNER_TEMP/sender-tools"
+          npm install --prefix "$tools" --no-package-lock --no-audit --no-fund playwright@1.56.1 deno@2.5.6
+          echo "DENO_BIN=$tools/node_modules/.bin/deno" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_MODULE=$tools/node_modules/playwright" >> "$GITHUB_ENV"
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /workspace/v1-03-packages
+          python3 - <<'PY'
+          import hashlib
+          import subprocess
+          from pathlib import Path
+
+          root = Path("/workspace/v1-03-packages")
+          modules = Path("node_modules").resolve(strict=True)
+          if not modules.is_dir() or root.resolve(strict=True) != root or any(root.iterdir()):
+              raise SystemExit("Expected installed modules and an empty isolated package directory")
+
+          base = "2129fa8b195cee77ad75f614abe655facfad2725"
+          earlier = "ef188a1acb7ca52c1b707ce0ed5c66a2162f3502"
+          clearpath = "4b4025ba63153b39650b72752785eb4da9326a56"
+          for ref in (base, earlier, clearpath):
+              subprocess.run(["git", "merge-base", "--is-ancestor", ref, "HEAD"], check=True)
+
+          common = [
+              "_shared/a2p/" + name + ".ts" for name in ("auth", "provider", "sending", "store", "types")
+          ] + [
+              "_shared/sms/consent.ts", "_shared/sms/dispatch.ts", "_shared/sms/wire.ts",
+              "_shared/twilioOutboundCreds.ts", "_shared/twilioSubaccountCreds.ts",
+          ]
+          # SHA-256 of sorted lines containing Git blob ID, two spaces, package path and LF.
+          packages = {
+              "twilio-sms": (
+                  ["_shared/sms/manual.ts", "_shared/sms/scope.ts"],
+                  "f35b3d27c53e783c6b97d610106680eddb0cf5cd772865f0690e6fe14f699954"),
+              "workflow-executor": (
+                  ["_shared/sms/scope.ts", "_shared/workflowAuth.ts", "_shared/workflowMergeFields.ts"],
+                  "c1658dca0ecdf61268ce82d954fa9f03c4326879a8a5dd7dc84bc74117ed8a9f"),
+              "sms-consent-worker": (
+                  ["_shared/sms/confirmations.ts", "_shared/sms/scope.ts"],
+                  "d71b6d1965f3c22d642399bbbffa30daaab649d1a50dca41be4db9d58eda8b43"),
+              "clearpath-lead-alert": (
+                  ["clearpath-lead-alert/handler.ts", "clearpath-lead-alert/message.ts"],
+                  "ac803a5721c92b12ec7f0f0e72ae097d946744c05d693b4dc1edb4bbf5aa3c1f"),
+          }
+          cache = {}
+          outputs = {}
+          for slug, (extra, expected) in packages.items():
+              digest = hashlib.sha256()
+              for path in sorted(common + [slug + "/index.ts"] + extra):
+                  ref = base
+                  if slug in ("workflow-executor", "sms-consent-worker") and path in (
+                      "_shared/sms/dispatch.ts", "_shared/sms/wire.ts"
+                  ):
+                      ref = earlier
+                  if path.startswith("clearpath-lead-alert/"):
+                      ref = clearpath
+                  spec = f"{ref}:supabase/functions/{path}"
+                  if spec not in cache:
+                      data = subprocess.check_output(["git", "cat-file", "blob", spec])
+                      oid = subprocess.check_output(["git", "hash-object", "--stdin"], input=data).decode().strip()
+                      cache[spec] = (data, oid)
+                  data, oid = cache[spec]
+                  digest.update(f"{oid}  {path}\n".encode())
+                  outputs[root / slug / path] = data
+              if digest.hexdigest() != expected:
+                  raise SystemExit(f"Public package digest mismatch for {slug}")
+
+          if len(outputs) != 53 or len(cache) != 23:
+              raise SystemExit("Public package inventory mismatch")
+          for target, data in outputs.items():
+              target.parent.mkdir(parents=True, exist_ok=True)
+              with target.open("xb") as stream:
+                  stream.write(data)
+              if target.read_bytes() != data:
+                  raise SystemExit("Public source readback mismatch")
+          (root / "node_modules").symlink_to(modules, target_is_directory=True)
+          print("PASS 53 public source files across four packages")
+          PY
+      - name: Verify all six unchanged cases on synthetic history 136
+        working-directory: reviewed
+        run: |
+          set -euo pipefail
+          runner=e2e/automations-local/sender-local.mjs
+          cp "../harness/$runner" "$runner"
+          node --check "$runner"
+          git diff --exit-code HEAD -- . ':(exclude)e2e/automations-local/sender-local.mjs'
+          export DENO_DIR="$RUNNER_TEMP/sender-cache"
+          opts=(--node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json)
+          test_file=supabase/functions/_shared/sms/affinity.test.ts
+          packages=/workspace/v1-03-packages
+          "$DENO_BIN" cache "${opts[@]}" "$test_file" supabase/functions/{twilio-sms,sms-consent-worker}/index.ts \
+            "$packages"/{twilio-sms,workflow-executor,sms-consent-worker,clearpath-lead-alert}/_shared/sms/dispatch.ts \
+            "$packages"/twilio-sms/twilio-sms/index.ts "$packages"/sms-consent-worker/sms-consent-worker/index.ts
+          "$DENO_BIN" test --no-run "${opts[@]}" "$test_file"
+          AF03_SENDER_CASES=1 SMS_TEST_HISTORY=136 bash e2e/automations-local/run.sh sms-eligibility | tee "$RUNNER_TEMP/result.log"
+          grep -Fx "PASS 6 sender cases. Internal alert created no customer binding. Loopback only." "$RUNNER_TEMP/result.log"
+          cmp "../harness/$runner" "$runner"
+          git diff --exit-code HEAD -- . ':(exclude)e2e/automations-local/sender-local.mjs'
+          echo "Verified six sender cases on $(git rev-parse HEAD). No deployment."

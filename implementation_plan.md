@@ -1,3 +1,13 @@
+# Item 03 · Supplemental SMS comparison on the reviewed merge
+
+December 31, 2026 Pacific · Chris Garness, owner · Codex, verification only · test/v1-03-sms-8615fa86
+
+The [owner decision](https://github.com/cgarness/agentflow-life-insure/actions/runs/53031616581/job/164217946442) and all 26 test jobs passed on proposed merge 8615fa86186d5d539743680859d62aa45867c17c of b367162c and 44ca2557. Chris approved this separate test branch and test-only corrections within these four files. Keep draft #569 untouched. Do not merge either branch, deploy, publish private inputs or contact a provider.
+
+- Verify the reviewed merge, both parents, and its tree before execution. Load identical historical sender source from public Git history and validate all 53 files for four independent packages. Never upload a private archive.
+- Use disposable migration history 136, an isolated API, synthetic accounts, the original agreement hook, the old receipt, test campaign and enrollment fixtures. Preserve every check in the original six cases. Allow Deno network access only to the loopback test gateway. Check sender persistence, replay, ambiguous sends, historical compatibility, confirmation workers and the internal alert boundary.
+- This supplement uses only .github/workflows/v1-03-sender-replay.yml, e2e/automations-local/sender-local.mjs, implementation_plan.md and WORK_LOG.md. It does not replace the earlier three-case run or change the release requirements. Keep evidence in the item 03 tracker. This branch is test-only and must never be merged.
+
 # Item 03 · Pull request verification and owner sign-off
 
 December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · Branch test/v1-03-b367162c
