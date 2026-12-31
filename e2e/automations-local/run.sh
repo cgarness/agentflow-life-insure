@@ -54,7 +54,7 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
-596a525a34fbb409aac4cd2f9d04936e3a912447 supabase/migrations
+7d1860574386eb64a5571d3f757fe8ef5d5135fa supabase/migrations
 f0e2b6d8666f6994875c8bf93401586b6628ca0e supabase/functions
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
@@ -70,7 +70,7 @@ ac8530f8ab11f180b12bf94c62e4b32244294f7e supabase/tests/recording_read_scope.sql
 d5e90c8a31d9c0c861217718c5260b86aa115570 supabase/tests/agency_group_privacy.sql
 3fa56387297ef2c64c210538663fc4b2aa170fef supabase/tests/communications_agreement.sql
 861b4e0b49cf437cbf5ad952d96cca5695ebfe5a supabase/tests/conversation_access_revision.sql
-dbc104eac36f9879e49860868cb5d6f0c47a8021 supabase/tests/scoped_global_search.sql
+7e1a84c80d1019d9ccbda397c4f15176afcd25c2 supabase/tests/scoped_global_search.sql
 04a71d7fb1283f477392f958628b9d3d3d2e721f supabase/tests/conversation_inbox_revision.sql
 PINNED09
   paths+=(e2e/automations-local/run.sh)
@@ -229,6 +229,7 @@ PYHISTORY
     if [[ $SMS_TEST_HISTORY == 136 ]]; then
       "${sql[@]}" -1 -f - < supabase/migrations/20261230210000_recording_read_scope.sql
     fi
+    "${sql[@]}" -1 -f - < supabase/migrations/20261230231500_guard_scoped_global_search.sql
     [[ $("${sql[@]}" -Atc "select to_regprocedure('public.observe_contact_inbound_sms(uuid,text,text,text,text,text)') is not null and to_regclass('private.inbound_sms_receipts') is null and to_regclass('private.inbound_sms_retention') is null") == t ]]
   }
   run_access_checks() {

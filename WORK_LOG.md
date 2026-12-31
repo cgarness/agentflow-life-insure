@@ -1,3 +1,13 @@
+## December 30, 2026 Pacific · V1 09 · Search with incomplete sessions · Local checks passed
+
+Codex for Chris Garness. The primary site is live on [#566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `7a07503a62db4e28249686abca1c917a3820965b`. All 11 released versions were verified. The secondary site remains held at `d47ecc8e`. This search correction is local only, based on the merged tree.
+
+- **Change.** The existing identity check runs before the private search query starts. Invalid sessions return no matches. Valid sessions run the original query with the caller’s permissions. The public signature, function ID and grants are unchanged. No shared agency lookup, RLS policy, Storage, app or SMS change.
+- **Files.** Added `supabase/migrations/20261230231500_guard_scoped_global_search.sql`. Extended `supabase/tests/scoped_global_search.sql` and updated `e2e/automations-local/run.sh` to install the correction on both histories and refresh its two affected pins. Updated `implementation_plan.md`, `AGENT_RULES.md` and this log.
+- **Isolated proof.** Local PostgreSQL 17.6 reproduced the prior failure on both histories before the fix. All eight SQL suites on history 128 and nine on history 136 passed. Verified rollback, refusal on replay, unchanged policies and original search results. Thirty-two repeated searches exercised both prepared plan modes. All 36 local PostgREST checks passed across the two histories with synthetic sessions, including missing or malformed agency IDs, a shared phone number, transfer and signed-out denial. Zero dispatches.
+- **App checks.** Root TypeScript, all 18 search and 185 workflow tests, shell syntax, both migration manifests and all 31 runner inputs passed. Local checks used embedded PostgreSQL and loopback PostgREST. The hosted workflow and Docker browser suite were not run for this correction.
+- **Next.** Keep 09 in verification. Chris’s approval covers local preparation and tests. Obtain explicit permission for a new draft and GitHub checks, then a separate release decision. Recheck main, the function and its grants before release. Do not reapply the earlier migrations. The pre-existing file lookup issue on incomplete sessions remains separate.
+
 ## December 30, 2026 Pacific · V1 09 · Access and permissions only · Isolated verification
 
 Codex for Chris Garness. Continue on `fix/09-ordinary-sms-visibility` with [draft #566](https://github.com/cgarness/agentflow-life-insure/pull/566). This scope supersedes the earlier writer, outage, receiver and number provisioning proposals at `0fa50e50`. The listed prior results remain historical. Production approval is outstanding. Keep 09 as the only active implementation.
