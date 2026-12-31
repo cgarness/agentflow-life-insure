@@ -10,7 +10,10 @@ export function parseAttachments(raw: unknown): TemplateAttachment[] {
   const out: TemplateAttachment[] = [];
   for (const item of raw) {
     const r = templateAttachmentSchema.safeParse(item);
-    if (r.success) out.push(r.data);
+    if (r.success) {
+      const { name, url, size } = r.data;
+      out.push({ name, url, size });
+    }
   }
   return out;
 }

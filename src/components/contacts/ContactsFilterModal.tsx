@@ -29,7 +29,7 @@ import { CalendarIcon } from "lucide-react";
 import { format as formatBtnDate } from "date-fns";
 import { cn } from "@/lib/utils";
 
-export type ContactsTab = "Leads" | "Clients" | "Recruits" | "Agents";
+export type ContactsTab = "Leads" | "Clients" | "Recruits" | "Agents" | "Import History";
 
 export interface DownlineAgent {
   id: string;

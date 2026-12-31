@@ -16,7 +16,7 @@ export function useTraining() {
     enabled: !!organizationId,
     queryFn: async (): Promise<TrainingCategory[]> => {
       const { data, error } = await supabase
-        .from("training_categories" as any)
+        .from("training_categories")
         .select("*")
         .eq("organization_id", organizationId as string)
         .order("name", { ascending: true });
@@ -43,7 +43,7 @@ export function useTraining() {
       if (resError) throw resError;
 
       const { data: progress, error: progError } = await supabase
-        .from("training_progress" as any)
+        .from("training_progress")
         .select("resource_id, completed")
         .eq("user_id", user?.id as string);
 

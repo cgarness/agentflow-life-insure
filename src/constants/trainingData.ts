@@ -1,6 +1,16 @@
-import { TrainingResource } from "@/types/training";
+import type { TrainingResource } from "@/types/training";
 
-export const MOCK_RESOURCES: TrainingResource[] = [
+// Standalone examples use the original card fields, separate from tenant rows.
+type TrainingExample = Pick<TrainingResource, "id" | "title" | "description" | "type" | "content" | "duration"> & {
+  category: string;
+  thumbnailUrl?: string;
+  contentUrl?: string;
+  fileSize?: string;
+  isCompleted: boolean;
+  createdAt: string;
+};
+
+export const MOCK_RESOURCES: TrainingExample[] = [
   {
     id: "1",
     title: "Mastering the Opening Call",

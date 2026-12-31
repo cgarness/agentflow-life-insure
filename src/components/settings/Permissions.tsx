@@ -22,6 +22,7 @@ import { SETTINGS_CONFIG } from "@/config/settingsConfig";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { Switch } from "@/components/ui/switch";
 /*
@@ -234,7 +235,7 @@ function buildPermissionsSnapshot(
 // Diff + activity log helpers
 // ---------------------------------------------------------------------------
 
-type DiffEntry = { name: string; from: unknown; to: unknown };
+type DiffEntry = { name: string; from: boolean | DataScope; to: boolean | DataScope };
 
 function buildPermissionDiff(
   savedSnap: string,
@@ -303,7 +304,7 @@ async function writeActivityLog(
   userName: string,
   action: string,
   entityId: string | null,
-  metadata: Record<string, unknown>
+  metadata: Record<string, Json>
 ) {
   try {
     await supabase.from("activity_logs").insert({
@@ -626,8 +627,7 @@ const Permissions: React.FC = () => {
         const c = deepClone(defaultCommission);
         const s = DEFAULT_SETTINGS_SECTIONS.map((row) => ({ ...row }));
         const cp = getDefaultContactsPermissions(ROLE_MAP[activeRole]);
-        const defaultPayload = { p, f, d, c, s, contacts: cp };
-        const defaultSnap = JSON.stringify(defaultPayload);
+        const defaultSnap = buildPermissionsSnapshot(p, f, d, c, s, cp);
 
         if (activeRole === "agent") {
           setAgentPages(p); setAgentFeatures(f); setAgentData(d); setAgentCommission(c); setAgentSettings(s); setAgentContacts(cp);
@@ -643,7 +643,7 @@ const Permissions: React.FC = () => {
               .upsert({
                 organization_id: profile.organization_id,
                 role: dbRole,
-                permissions: defaultPayload,
+                permissions: JSON.parse(defaultSnap),
                 updated_at: new Date().toISOString(),
                 updated_by: user.id,
               }, { onConflict: "organization_id,role" })

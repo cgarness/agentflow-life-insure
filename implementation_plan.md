@@ -1,3 +1,111 @@
+# AgentFlow V1 · Item 02 · Release checks
+
+December 30, 2026 Pacific • Chris Garness, owner • Codex, implementation • Local implementation approved by Chris under §8
+
+[Notion checklist item](https://app.notion.com/p/43fc1202353481439731f0258c723d3c) · [Reviewed main](https://github.com/cgarness/agentflow-life-insure/commit/9b041b60d748d2758789cd1b56530d4028a0085d) · Local branch `fix/v1-02-release-checks`
+
+## Approved scope
+
+One isolated local build and synthetic tests within the file list below. No publication, account changes, branch protection edits, merge, deployment, live database commands, calls, messages, provider requests or cleanup. Any release or additional scope needs its own decision. Item 01 remains under the approved passive monitoring exception. No forced Sheets replay. Paid rollout stays on hold.
+
+## Baseline
+
+- GitHub has no open PRs. #567 merged, all five head workflows passed. No runs on the merge SHA. The two retained 09 branches are historical. The final release record and Notion close out the earlier local-only work log.
+- The three primary domains serve agentflow deployment `dpl_6HDzrTzerUQHezXHDh8amY4LbCa4` at `7a07503a`. The next commit added a database fix, tests and documentation only. The secondary site remains held at `d47ecc8e` on `dpl_AZJBP5RyxqPhDo28ua7u4hLvP2JF`.
+- AGENTFLOW CRM has 173 migrations through `20261230231500`. The retrieved files for recording-retention-purge v55, send-invite-email v255 and google-sheets-push-maintenance v6 match the source tree. Verify every impacted live consumer again before a release decision.
+- Matched available source bytes to merge tree `f766647d60d256e49fe87f7f5bc7837ae702e407`. The partial checkout omits 65 assets, evidence and documentation files. No TypeScript or lint input is missing. Restore required assets before full build and release proof.
+- TypeScript 5.8.3 root command exited 0 with zero inputs. App check covered 1,840 files under src and reported 71 errors in 43 paths including imported Edge code. Node project passed for Vite. ESLint 9.32.0 checked 2,314 files and found 10 errors across six more paths and 138 warnings. Two individual Edge modules passed offline Deno checking. Full handlers remain to be checked.
+
+## Implementation order
+
+1. Recheck §8.1, preserve the prior handoff, and work on an isolated copy of the reviewed tree. Include the approved plan in the repo. Keep root TypeScript as a compatibility check. Add a single command that also checks the app including tests and Node tooling including Vite, Vitest and Tailwind. Reject a missing or empty project and omitted source inputs.
+2. Run the same checks on every PR and on pushes to main. Use read-only checkout, no deployment credentials, pinned tools, lockfile install, whole-repository lint and production build with inert settings. Replace the commission workflow's exact-error comparison with the zero-error gate. Keep unrelated jobs and domain tests. Confirm any branch rule separately before claiming merges are blocked.
+3. Correct actual types at the boundaries. Preserve intentional negative tests, role and tenant scoping, query order and selected fields. Use existing Zod schemas and narrow unknown data. Preserve optional-row handling with `.maybeSingle()`. No weakened compiler rules, file exclusions, new blanket casts, diagnostic suppressions or changes to generated database types.
+4. Test the training resource and optional file handoff. Fix the conditional hook in the lock timer while preserving its appearance. Keep existing Twilio Voice.js browser `device.connect()`, registration, re-entry protection, call lifecycle, dispositions, queue locks and telemetry. Preserve voicemail retention decisions and email header control-character filtering. No changes to auth, RLS, SMS delivery, provider routing or database schema.
+5. Check the two affected Edge modules with Deno, their handlers and transitive consumers using the appropriate import maps. For future diffs include changed functions and shared consumers. An unresolved dependency or unknown scope must not silently pass. Run relevant offline tests. Distinguish absent dependency access from compiler failures.
+6. Prove the gate rejects a deliberate application error, an omitted source, a tooling error, lint failure and relevant Edge failure in disposable copies. Then run clean root, app and tooling commands, whole-repository lint, full Vitest suite, focused dialer and Edge tests, build and diff checks. Include call creation, status updates, logs and disposition with synthetic clients only. Report warnings separately. Update the work log newest first and record exact outstanding checks.
+7. Stop at local review. Before GitHub publication, review the final diff and release triggers. Obtain separate approval for a draft and checks, then for any required settings, merge or release. Verify required status enforcement and production before marking Done. Update the Notion row and summary with evidence, date, blockers and remaining steps. A local pass is not completion.
+
+## Planned file list
+
+### Release checks, tests and project records
+
+- `src/pages/__tests__/dialerPageReportsV2Exceptions.test.ts` (Chris approved this additional path on December 30 for the expected TwilioContext fingerprint only. Verify the exact prior and current source, preserve every assertion and rerun the tests.)
+
+- `package.json`
+- `tsconfig.node.json`
+- `.github/workflows/release-checks.yml` (new)
+- `.github/workflows/policy-commission-tracking.yml`
+- `scripts/verify-release-checks.mjs` (new)
+- `scripts/tests/verify-release-checks.test.mjs` (new)
+- `src/components/dialer/__tests__/LockTimerArc.test.tsx` (new)
+- `src/pages/__tests__/trainingResourceSubmission.test.tsx` (new)
+- `supabase/functions/_shared/systemEmail.test.ts` (only if coverage needs extending)
+- `src/lib/types.ts`, `src/types/training.ts`, `src/types/resources.ts` (only for supported data contracts)
+- `implementation_plan.md`, `AGENT_RULES.md` (§8 and obsolete baseline note), `WORK_LOG.md`
+
+### Diagnostic paths
+
+Only edit a listed path if the underlying fix requires it. Counts reflect the unmodified source.
+
+| File | TypeScript errors | Lint errors |
+| --- | ---: | ---: |
+| `src/components/calendar/AppointmentModal.tsx` | 1 | 0 |
+| `src/components/contacts/AddTaskModal.tsx` | 1 | 0 |
+| `src/components/contacts/AgentModal.tsx` | 1 | 0 |
+| `src/components/contacts/ContactsFilterModal.tsx` | 1 | 0 |
+| `src/components/contacts/ConvertLeadModal.tsx` | 1 | 0 |
+| `src/components/contacts/KanbanCard.tsx` | 1 | 0 |
+| `src/components/dashboard/__tests__/dashboardDateBounds.test.ts` | 1 | 0 |
+| `src/components/dialer/LockTimerArc.tsx` | 0 | 1 |
+| `src/components/settings/CallScripts.tsx` | 1 | 0 |
+| `src/components/settings/ContactManagement.tsx` | 1 | 0 |
+| `src/components/settings/CustomMenuLinks.tsx` | 1 | 0 |
+| `src/components/settings/Permissions.tsx` | 2 | 0 |
+| `src/components/settings/phone/CarrierReputationPanel.tsx` | 1 | 0 |
+| `src/components/settings/templateAttachmentUtils.ts` | 1 | 0 |
+| `src/components/settings/useTemplateFileAttachments.ts` | 0 | 1 |
+| `src/components/settings/useTemplateModalForm.ts` | 1 | 0 |
+| `src/components/workflows/NewFolderModal.tsx` | 1 | 0 |
+| `src/constants/trainingData.ts` | 5 | 0 |
+| `src/contexts/TwilioContext.tsx` | 6 | 0 |
+| `src/contexts/__tests__/impersonationAuthority.test.tsx` | 2 | 0 |
+| `src/contexts/__tests__/sessionIdentityAuthority.test.tsx` | 1 | 0 |
+| `src/hooks/useBrandingUpload.ts` | 0 | 1 |
+| `src/hooks/useLeadLock.ts` | 2 | 0 |
+| `src/hooks/useResources.ts` | 2 | 0 |
+| `src/hooks/useTraining.ts` | 3 | 0 |
+| `src/lib/__tests__/contactsAgentsScope.test.tsx` | 1 | 0 |
+| `src/lib/__tests__/contactsGatingRender.test.tsx` | 1 | 0 |
+| `src/lib/__tests__/contactsRender.test.tsx` | 1 | 0 |
+| `src/lib/__tests__/impersonationProfile.test.ts` | 1 | 0 |
+| `src/lib/__tests__/voicemailCleanupStarvation.test.ts` | 1 | 0 |
+| `src/lib/control-center/runtimeEventLogger.ts` | 0 | 5 |
+| `src/lib/supabase-messages.ts` | 4 | 0 |
+| `src/lib/supabase-recruits.ts` | 1 | 0 |
+| `src/lib/twilio-voice.ts` | 1 | 0 |
+| `src/pages/LandingPageTest1.tsx` | 5 | 0 |
+| `src/pages/SuperAdminDashboard.tsx` | 2 | 0 |
+| `src/pages/SuperAdminOrgDetail.tsx` | 1 | 0 |
+| `src/pages/Training.tsx` | 1 | 0 |
+| `src/pages/__tests__/contactsAgentsRenderIsolation.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/contactsImportHistoryTab.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/contactsViewAsFailClosed.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/contactsViewAsPreferences.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/conversationsViewAs.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/onboardingFounderFlow.test.tsx` | 2 | 0 |
+| `src/pages/__tests__/onboardingInviteFlow.test.tsx` | 1 | 0 |
+| `src/pages/__tests__/onboardingLicensedStates.test.tsx` | 1 | 0 |
+| `src/utils/dobUtils.ts` | 0 | 1 |
+| `supabase/functions/_shared/systemEmail.ts` | 0 | 1 |
+| `supabase/functions/recording-retention-purge/voicemail.ts` | 5 | 0 |
+
+## Recovery and stop conditions
+
+Discard only the isolated candidate if abandoned. Preserve all earlier work. Stop for an unexplained live difference, a material behavior change, a required edit outside this list or unavailable release proof. Recheck the reviewed head and live baseline at each handoff. Do not replay migrations, deploy shared functions or modify settings to make versions agree.
+
+---
+
 # AgentFlow 09 · Global search · Local correction
 
 December 30, 2026 Pacific · Codex for Chris Garness · Chris approved local preparation and isolated testing only. This follows primary release [#566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `7a07503a62db4e28249686abca1c917a3820965b`. The release below is historical. Keep item 09 active.

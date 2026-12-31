@@ -175,7 +175,7 @@ export function useTemplateModalForm(
         createdBy: currentUserId,
       });
 
-      if (!result.ok) {
+      if (result.ok === false) {
         toast({ title: "Failed to save template", description: result.message, variant: "destructive" });
         return;
       }

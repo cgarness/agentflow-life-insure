@@ -145,6 +145,8 @@ describe("displayed totals must not be a truncated page length", () => {
   });
 
   it("reports 0 rather than a stale total when the result set is empty", () => {
-    expect((0 as number | null) ?? 0).toBe(0);
+    const exactCount: number | null = 0;
+    const staleTotal = 42;
+    expect(exactCount ?? staleTotal).toBe(0);
   });
 });

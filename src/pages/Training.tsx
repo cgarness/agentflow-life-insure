@@ -144,7 +144,7 @@ const Training: React.FC = () => {
             <PermissionGate feature="Add Resources">
               <AddResourceModal 
                 categories={categories} 
-                onAdd={(data) => addResource.mutate(data)} 
+                onAdd={(resource, file) => addResource.mutate({ resource, file })}
               />
             </PermissionGate>
           </div>

@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
+import { z } from "zod";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -98,7 +99,8 @@ const completeWizard = async () => {
   await screen.findByRole("heading", { name: /You're joining/ });
   fireEvent.click(screen.getByRole("button", { name: "Enter AgentFlow" }));
   await waitFor(() => expect(authState.updateProfile).toHaveBeenCalledTimes(1));
-  return authState.updateProfile.mock.calls[0][0] as Record<string, unknown>;
+  const [patch] = z.tuple([z.record(z.unknown())]).parse(authState.updateProfile.mock.calls[0]);
+  return patch;
 };
 
 /** The Check icon inside an option reports selection via opacity classes. */

@@ -225,7 +225,7 @@ vi.mock("@/integrations/supabase/client", () => {
     {},
     {
       get: (_t, p) =>
-        p === "then" ? (res as unknown as { then: unknown }).then.bind(res) : () => b,
+        p === "then" ? res.then.bind(res) : () => b,
     },
   );
   return { supabase: { from: () => b, rpc: () => b, auth: {} } };

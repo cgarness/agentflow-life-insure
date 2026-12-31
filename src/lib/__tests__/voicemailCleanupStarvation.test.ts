@@ -542,7 +542,7 @@ describe("the blocked summary is observability, never a gate on the work", () =>
     for (const [label, input, reason] of cases) {
       const r = parseBlockedSummary(input as never);
       expect(r.ok, `${label} must be UNKNOWN`).toBe(false);
-      if (!r.ok) expect(r.reason, label).toMatch(reason);
+      if (r.ok === false) expect(r.reason, label).toMatch(reason);
     }
   });
 });

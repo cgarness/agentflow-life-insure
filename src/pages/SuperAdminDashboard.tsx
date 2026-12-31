@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { z } from "zod";
 import { useNavigate } from "react-router-dom";
 import {
   Building2, Users, PhoneCall, DollarSign, Plus, Search,
@@ -42,38 +43,39 @@ interface Organization {
 }
 
 /** From RPC `super_admin_dashboard_snapshot`. */
-interface SuperAdminDashboardSnapshot {
-  organizations: Array<{
-    id: string;
-    name: string;
-    slug: string | null;
-    logo_url: string | null;
-    created_at: string | null;
-    status: string;
-    display_name: string;
-    user_count: number;
-    lead_count: number;
-    twilio_subaccount_sid: string | null;
-    twilio_subaccount_status: string | null;
-    twilio_provisioned_at: string | null;
-  }>;
-  total_users: number;
-  total_leads: number;
-  active_calls: number;
-}
+const dashboardSnapshot = z.object({
+  organizations: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    slug: z.string().nullable(),
+    logo_url: z.string().nullable(),
+    created_at: z.string().nullable(),
+    status: z.enum(["active", "suspended", "archived"]),
+    display_name: z.string(),
+    user_count: z.number(),
+    lead_count: z.number(),
+    twilio_subaccount_sid: z.string().nullable(),
+    twilio_subaccount_status: z.string().nullable(),
+    twilio_provisioned_at: z.string().nullable(),
+  })),
+  total_users: z.number(),
+  total_leads: z.number(),
+  active_calls: z.number(),
+});
 
-interface SuperAdminUser {
-  id: string;
-  first_name: string | null;
-  last_name: string | null;
-  email: string;
-  role: string;
-  status: string;
-  organization_id: string;
-  organization_name: string;
-  agency_display_name: string;
-  created_at: string;
-}
+const superAdminUser = z.object({
+  id: z.string(),
+  first_name: z.string().nullable(),
+  last_name: z.string().nullable(),
+  email: z.string(),
+  role: z.string(),
+  status: z.string(),
+  organization_id: z.string().nullable(),
+  organization_name: z.string().nullable(),
+  agency_display_name: z.string(),
+  created_at: z.string(),
+});
+type SuperAdminUser = z.infer<typeof superAdminUser>;
 
 const ORG_STATUS_OPTIONS = ["All", "Active", "Suspended", "Archived"] as const;
 type OrgStatusFilter = typeof ORG_STATUS_OPTIONS[number];
@@ -130,8 +132,8 @@ const SuperAdminDashboard: React.FC = () => {
       const { data: rawSnap, error: snapErr } = await supabase.rpc("super_admin_dashboard_snapshot");
       if (snapErr) throw snapErr;
 
-      const snap = rawSnap as SuperAdminDashboardSnapshot | null;
-      if (!snap || !Array.isArray(snap.organizations)) {
+      const result = dashboardSnapshot.safeParse(rawSnap);
+      if (!result.success) {
         setOrgs([]);
         setTotalUsers(0);
         setTotalLeads(0);
@@ -139,13 +141,14 @@ const SuperAdminDashboard: React.FC = () => {
         return;
       }
 
-      const enriched = snap.organizations.map((row) => ({
+      const snap = result.data;
+      const enriched = snap.organizations.map((row): Organization => ({
         id: row.id,
         name: row.name,
         slug: row.slug,
         logo_url: row.logo_url,
         created_at: row.created_at ?? "",
-        status: (row.status || "active") as Organization["status"],
+        status: row.status,
         displayName: row.display_name?.trim() || row.name || "Agency",
         userCount: row.user_count ?? 0,
         leadCount: row.lead_count ?? 0,
@@ -170,7 +173,7 @@ const SuperAdminDashboard: React.FC = () => {
     try {
       const { data, error } = await supabase.rpc("super_admin_all_users");
       if (error) throw error;
-      setAllUsers((data as SuperAdminUser[]) || []);
+      setAllUsers(superAdminUser.array().parse(data ?? []));
     } catch (e: any) {
       toast({ title: "Failed to load users", description: e.message, variant: "destructive" });
     } finally {
@@ -276,7 +279,7 @@ const SuperAdminDashboard: React.FC = () => {
     (u.first_name || "").toLowerCase().includes(userSearch.toLowerCase()) ||
     (u.last_name || "").toLowerCase().includes(userSearch.toLowerCase()) ||
     u.email.toLowerCase().includes(userSearch.toLowerCase()) ||
-    u.organization_name.toLowerCase().includes(userSearch.toLowerCase()) ||
+    u.organization_name?.toLowerCase().includes(userSearch.toLowerCase()) ||
     u.agency_display_name.toLowerCase().includes(userSearch.toLowerCase())
   );
   

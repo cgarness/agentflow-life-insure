@@ -123,9 +123,9 @@ describe("toImpersonationProfile — produces a REAL Profile, not an undefined-r
   });
 
   it("carries the VIEWED user's super-admin flag, not a hardcoded one", () => {
-    const p = toImpersonationProfile(source({ isSuperAdmin: true, role: "Super Admin" }))!;
+    const p = toImpersonationProfile(source({ isSuperAdmin: true, role: "Admin" }))!;
     expect(p.is_super_admin).toBe(true);
-    expect(p.role).toBe("Super Admin");
+    expect(p.role).toBe("Admin");
   });
 });
 
@@ -331,7 +331,9 @@ describe("profileRowToImpersonationProfile — the ONLY path that can activate a
   });
 
   it("carries the VIEWED account's super-admin flag, not a hardcoded one", () => {
-    expect(profileRowToImpersonationProfile(row({ is_super_admin: true, role: "Super Admin" }))!.is_super_admin).toBe(true);
+    const viewed = profileRowToImpersonationProfile(row({ is_super_admin: true, role: "Super Admin" }))!;
+    expect(viewed.is_super_admin).toBe(true);
+    expect(viewed.role).toBe("Super Admin");
     expect(profileRowToImpersonationProfile(row())!.is_super_admin).toBe(false);
   });
 });

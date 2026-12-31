@@ -117,7 +117,7 @@ vi.mock("@/integrations/supabase/client", () => {
 
   const session = () => {
     if (!dbState.sessionUserId) return null;
-    const row = dbState.profiles.find((r) => r.id === dbState.sessionUserId) as ProfileRow | undefined;
+    const row = dbState.profiles.find((r) => r.id === dbState.sessionUserId);
     return {
       // Claims are kept consistent with the profile row so the token-refresh loop stays idle.
       access_token: `fixture.${btoa(JSON.stringify({ sub: dbState.sessionUserId, session_id: SESSION_ID }))}.fixture`,
@@ -145,7 +145,7 @@ vi.mock("@/integrations/supabase/client", () => {
   };
 });
 
-import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { AuthProvider, useAuth, type Profile } from "@/contexts/AuthContext";
 import { useEffectiveViewer } from "@/hooks/useEffectiveViewer";
 import { isOrganizationWideViewer } from "@/lib/effectiveViewer";
 import { IMPERSONATION_STORAGE_KEY } from "@/lib/impersonationProfile";
@@ -156,7 +156,7 @@ let lastStop: (() => unknown) | null = null;
 let lastLogout: (() => Promise<void>) | null = null;
 let lastStartResult: unknown = undefined;
 /** The whole effective profile, so field-level loss through re-validation is observable. */
-let lastEffectiveProfile: Record<string, unknown> | null = null;
+let lastEffectiveProfile: Profile | null = null;
 
 const Probe: React.FC = () => {
   const { profile, realProfile, isImpersonating, startImpersonation, stopImpersonation, automationSessionRevision, automationSignInRequired, logout } = useAuth();
@@ -164,7 +164,7 @@ const Probe: React.FC = () => {
   lastStart = startImpersonation as unknown as (p: unknown) => unknown;
   lastStop = stopImpersonation;
   lastLogout = logout;
-  lastEffectiveProfile = (profile ?? null) as Record<string, unknown> | null;
+  lastEffectiveProfile = profile;
   return (
     <div>
       <span data-testid="effective-role">{profile?.role ?? "none"}</span>

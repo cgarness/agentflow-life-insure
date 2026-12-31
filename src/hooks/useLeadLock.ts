@@ -1,4 +1,5 @@
 import { useRef, useCallback } from "react";
+import type { Database } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -19,22 +20,9 @@ export type QueueFilters = {
   max_score?: number;
 };
 
-/** Represents a campaign_leads row as returned by the dialer queue. */
-export type QueuedLead = {
-  id: string;
-  campaign_id: string;
-  lead_id: string;
-  status: string;
-  state: string | null;
-  call_attempts: number;
-  last_called_at: string | null;
-  assigned_agent_id: string | null;
-  organization_id: string;
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-  [key: string]: unknown; // allow extra columns added by future migrations
-};
+/** Queue entries may include enrichment fields. Only the campaign row ID is shared by both RPCs. */
+type QueueRow = Database["public"]["Functions"]["get_next_queue_lead"]["Returns"][number];
+export type QueuedLead = Pick<QueueRow, "id"> & Record<string, unknown>;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -75,11 +63,16 @@ export function useLeadLock() {
 
       // ── Personal campaign: server eligibility, no lock needed ───────────────────
       if (type === "PERSONAL") {
-        const { data, error } = await (supabase as any).rpc("get_personal_queue_leads", {
+        const { data, error } = await supabase.rpc("get_personal_queue_leads", {
           p_campaign_id: campaignId, p_limit: 1, p_offset: 0,
         });
         if (error) throw new Error(error.message);
-        return data?.[0] ?? null;
+        const row = data?.[0];
+        if (row == null) return null;
+        if (typeof row !== "object" || Array.isArray(row) || typeof row.id !== "string") {
+          throw new Error("Personal queue returned a lead without a campaign row ID.");
+        }
+        return { ...row, id: row.id };
       }
 
       // ── Team / Open Pool: atomic RPC fetch + lock ─────────────────────────
@@ -98,11 +91,7 @@ export function useLeadLock() {
       }
 
       // RPC returns an array (SETOF). Empty array = queue exhausted.
-      if (!data || (data as QueuedLead[]).length === 0) {
-        return null;
-      }
-
-      return (data as QueuedLead[])[0];
+      return data?.[0] ?? null;
     },
     []
   );

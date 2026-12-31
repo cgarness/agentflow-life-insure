@@ -123,21 +123,8 @@ jobs:
           node-version: '22.16.0'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Required TypeScript and exact-base application diagnostics
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: |
-          npx tsc --noEmit
-          git worktree add --detach "$RUNNER_TEMP/fidelity-type-base" "$BASE_SHA"
-          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/fidelity-type-base/node_modules"
-          set +e
-          (cd "$RUNNER_TEMP/fidelity-type-base" && npx tsc -p tsconfig.app.json --noEmit) > "$RUNNER_TEMP/base-types" 2>&1
-          base_status=$?
-          npx tsc -p tsconfig.app.json --noEmit > "$RUNNER_TEMP/head-types" 2>&1
-          head_status=$?
-          set -e
-          node --test scripts/tests/compare-typescript-logs.test.mjs
-          node scripts/compare-typescript-logs.mjs "$RUNNER_TEMP/base-types" "$RUNNER_TEMP/head-types" "$base_status" "$head_status"
+      - name: Require clean root, application and tooling checks
+        run: npm run typecheck
       - name: Commission, commissions center, sale submission, contact and dialer handoff tests (synthetic data)
         env:
           VITE_SUPABASE_URL: http://127.0.0.1:54321

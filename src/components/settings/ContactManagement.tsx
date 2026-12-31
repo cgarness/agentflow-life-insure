@@ -538,7 +538,7 @@ const CustomFieldsTab: React.FC = () => {
     const nameChanged = !original || normalizeFieldName(original.name) !== normalizeFieldName(parsed.data.name);
     const verdict = classifyRequestedFieldName(parsed.data.name, fields, {
       excludeId: editingId ?? undefined,
-      isEligible: (f) => f.active !== false,
+      isEligible: (f) => !("active" in f) || f.active !== false,
       // Standard fields are agency-wide: never minted as a personal copy (only when the name is new here).
       ...(standardOn && nameChanged ? { standardNames: STANDARD_LEAD_FIELD_NAMES } : {}),
     });

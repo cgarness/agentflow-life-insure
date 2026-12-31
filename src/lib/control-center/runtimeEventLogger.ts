@@ -60,7 +60,7 @@ export function sanitizeText(text: string): string {
   let sanitized = text;
 
   // 1. Redact JWTs (eyJ...)
-  sanitized = sanitized.replace(/eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+/g, "[REDACTED_JWT]");
+  sanitized = sanitized.replace(/eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/g, "[REDACTED_JWT]");
 
   // 2. Redact Twilio Account SIDs and API Key SIDs (AC/SK + 32 chars)
   sanitized = sanitized.replace(/\b(AC|SK)[a-fA-F0-9]{32}\b/g, "[REDACTED_TWILIO_SID]");
@@ -86,12 +86,12 @@ export function sanitizeText(text: string): string {
       return url.toString() + suffix;
     } catch {
       // Fallback: regex redact query parameter values inside the URL match
-      return cleanUrlPart.replace(/([\?&][^=]+)=([^&\s]+)/g, "$1=[REDACTED]") + suffix;
+      return cleanUrlPart.replace(/([?&][^=]+)=([^&\s]+)/g, "$1=[REDACTED]") + suffix;
     }
   });
 
   // 4. Redact Bearer headers (Bearer eyJ... or Bearer token...)
-  sanitized = sanitized.replace(/Bearer\s+[a-zA-Z0-9_\-\.]+/ig, "Bearer [REDACTED]");
+  sanitized = sanitized.replace(/Bearer\s+[a-zA-Z0-9_.-]+/ig, "Bearer [REDACTED]");
 
   // 5. Redact key=value or key:value format for credentials (e.g. password=abc or password: abc)
   // Negative lookahead prevents matching values that are already redacted (starts with [REDACTED or %5BREDACTED)

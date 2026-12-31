@@ -84,7 +84,7 @@ const AgentModal: React.FC<AgentModalProps> = ({ agent, onClose }) => {
                 monthlyPoliciesGoal: data.monthly_policies_goal || 0,
                 monthlyAppointmentGoal: data.monthly_appointment_goal || 0,
                 monthlyPremiumGoal: data.monthly_premium_goal || 0,
-                monthlyTalkTimeGoalHours: data.monthly_talk_time_goal_hours || 0,
+                weeklyAppointmentGoal: data.weekly_appointment_goal || 0,
                 npn: data.npn || "",
                 timezone: data.timezone || "Eastern Time (US & Canada)",
                 winSoundEnabled: data.win_sound_enabled ?? true,
@@ -94,6 +94,7 @@ const AgentModal: React.FC<AgentModalProps> = ({ agent, onClose }) => {
                 onboardingItems: data.onboarding_items || [],
                 organizationId: data.organization_id || null,
                 teamId: data.team_id || null,
+                isSuperAdmin: data.is_super_admin === true,
             });
         });
     }, [agent]);

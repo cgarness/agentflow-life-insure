@@ -177,8 +177,8 @@ export interface Recruit {
   state: string;
   status: string;
   notes?: string;
+  // Recruits have just one owner column, assigned_agent_id.
   assignedAgentId: string;
-  userId: string;
   customFields?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;

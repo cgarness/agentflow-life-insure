@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence, useScroll, useTransform } from "framer-motion";
+import { motion, AnimatePresence, useScroll, useTransform, type Variants } from "framer-motion";
 import {
   Phone, TrendingUp, Calendar, Users, Megaphone, Bot, Trophy,
   MessageSquare, GraduationCap, Shield, Upload, Palette, Clock, Zap,
@@ -13,7 +13,7 @@ import MarketingFooter from "@/components/marketing/MarketingFooter";
 /* ──────────────────────────────────────────────
    ANIMATION VARIANTS
    ────────────────────────────────────────────── */
-const fadeInUp = {
+const fadeInUp: Variants = {
   hidden: { opacity: 0, y: 40 },
   visible: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] } },
 };

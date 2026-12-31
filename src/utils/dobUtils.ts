@@ -63,7 +63,7 @@ function parseDelimitedDate(input: string): string | null {
 
   const a = parseInt(parts[0], 10);
   const b = parseInt(parts[1], 10);
-  let c = parseInt(parts[2], 10);
+  const c = parseInt(parts[2], 10);
   if ([a, b, c].some((n) => Number.isNaN(n))) return null;
 
   let year: number;
