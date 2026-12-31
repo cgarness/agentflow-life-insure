@@ -1,4 +1,4 @@
-name: Item 03 candidate verification
+name: Item 03 focused recheck and offline sender guard
 on:
   push:
     branches: ['test/v1-03-b367162c']
@@ -7,418 +7,9 @@ permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: All frontend tests (${{ matrix.zone }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - zone: UTC
-            label: utc
-          - zone: America/Los_Angeles
-            label: pacific
-    env:
-      TZ: ${{ matrix.zone }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - name: Verify historical fixtures and install the locked candidate
-        run: |
-          set -euo pipefail
-          git rev-parse --verify '0707038^{commit}'
-          git rev-parse --verify '411faf4^{commit}'
-          git show "$GITHUB_SHA:scripts/tests/verify-v1-03-results.mjs" > "$RUNNER_TEMP/check.mjs"
-          node --check "$RUNNER_TEMP/check.mjs"
-          npm ci --no-audit --no-fund
-      - name: Run every test with default timeouts
-        run: |
-          set -euo pipefail
-          export VITEST_RUNTIME_ERROR_FILE="$RUNNER_TEMP/runtime.json"
-          npx --no-install vitest run --maxWorkers=2 --minWorkers=1 \
-            --reporter=json --reporter="$PWD/scripts/vitest-runtime-error-reporter.mjs" \
-            --outputFile="$RUNNER_TEMP/vitest.json"
-      - name: Record results and reject missing suites, failures or unexpected skips
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          mkdir -p "$RUNNER_TEMP/proof"
-          node --input-type=module <<'JAVASCRIPT'
-          import {readFileSync,writeFileSync} from 'node:fs';
-          import {relative} from 'node:path';
-          const {RUNNER_TEMP, GITHUB_SHA, TZ} = process.env;
-          const input = name => JSON.parse(readFileSync(RUNNER_TEMP + '/' + name + '.json','utf8'));
-          const raw = input('vitest'), status = input('runtime');
-          const cases = raw.testResults.flatMap(f => f.assertionResults.map(t => [relative(process.cwd(), f.name),t.fullName,t.status]));
-          const summary = {runner:GITHUB_SHA,candidate:'b367162cda4b273b5eb5dd155fb34896854519dc',zone:TZ,finished:status.finished,reason:status.reason,
-            runtimeErrors:status.errors.length,files:raw.testResults.length,failedFiles:raw.numFailedTestSuites,
-            failedTests:raw.numFailedTests,passed:raw.numPassedTests,skipped:raw.numPendingTests};
-          writeFileSync(RUNNER_TEMP+'/proof/tests.json',JSON.stringify({...summary,cases}));
-          console.log(JSON.stringify(summary));
-          for (const c of cases) if(c[2]!=='passed') console.log(JSON.stringify(c));
-          JAVASCRIPT
-          node "$RUNNER_TEMP/check.mjs" "$RUNNER_TEMP/vitest.json" "$RUNNER_TEMP/runtime.json" "$TZ"
-          git diff --exit-code --stat HEAD
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() }}
-        with:
-          name: item03-${{ matrix.label }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/proof/tests.json
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    name: Candidate release command and checker tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      RELEASE_BASE: '9b041b60d748d2758789cd1b56530d4028a0085d'
-      VITE_SUPABASE_URL: https://agentflow-test.invalid
-      VITE_SUPABASE_ANON_KEY: synthetic-test-only
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - run: npm ci --no-audit --no-fund
-      - name: Install pinned Deno
-        run: |
-          npm install --prefix "$RUNNER_TEMP/edge-tools" --no-package-lock --no-audit --no-fund deno@2.5.6
-          echo "$RUNNER_TEMP/edge-tools/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: npx tsc --noEmit
-      - run: npm run typecheck
-      - run: node --test scripts/tests/verify-release-checks.test.mjs scripts/tests/compare-typescript-logs.test.mjs
-      - run: npm run check:release
-
-  sheets-native:
-    name: Local Sheets SQL, PostgREST and scheduler
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - name: Prepare local tools and isolated database
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/verify-deno-ci-dependency.mjs
-          npm install --prefix "$RUNNER_TEMP/gs-tools" --no-package-lock deno@2.5.6
-          docker pull postgrest/postgrest:v12.2.3
-          docker run --detach --name gs-pg -p 127.0.0.1:55434:5432 -e POSTGRES_PASSWORD=isolated-test-only postgres:17.6
-          for i in {1..40}; do
-            if pg_isready -h 127.0.0.1 -p 55434 -U postgres; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-      - name: Synthetic Sheets regression suite
-        env:
-          PGURL: postgresql://postgres:isolated-test-only@127.0.0.1:55434
-          DENO_BIN: ${{ runner.temp }}/gs-tools/node_modules/.bin/deno
-          DENO_IMPORT_MAP: ${{ github.workspace }}/scripts/deno-ci-import-map.json
-        run: bash scripts/run_google_sheets_tests.sh
-      - name: Disposable offline cron and network extension check
-        run: |
-          docker pull supabase/postgres:17.6.1.063
-          bash scripts/run_google_sheets_cron_check.sh
-      - if: always()
-        run: docker rm -f gs-pg
-
-  sms-sql:
-    name: Native SMS consent and concurrent synthetic dispatch
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: cgarness/underwriter-verified
-          ref: fe5c9a6beff1027349cea422f8b5b20b68a733c5
-          path: paired-uv
-          persist-credentials: false
-      - name: Prepare native loopback fixtures
-        run: |
-          set -euo pipefail
-          npm ci --no-audit --no-fund
-          npm install --prefix "$RUNNER_TEMP/sms-tools" --no-package-lock deno@2.5.2 @electric-sql/pglite@0.3.14
-          docker run --detach --name sms-pg --network host -e POSTGRES_PASSWORD=synthetic-test-password postgres:17.6 \
-            -c listen_addresses=127.0.0.1 -c port=55440
-          for i in {1..40}; do
-            if pg_isready -h 127.0.0.1 -p 55440 -U postgres; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-      - name: Consent and simulated delivery
-        env:
-          SMS_NATIVE_PG: postgres://postgres:synthetic-test-password@127.0.0.1:55440/postgres
-          UV_SOURCE_ROOT: ${{ github.workspace }}/paired-uv
-        run: |
-          cmp supabase/functions/_shared/sms/wire.ts paired-uv/supabase/functions/_shared/sms/wire.ts
-          node scripts/test-sms-consent.mjs
-      - if: always()
-        run: docker rm -f sms-pg
-
-  phone-database:
-    name: Synthetic purchase records in PostgreSQL
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17.6
-        env:
-          POSTGRES_PASSWORD: synthetic_local_password
-          POSTGRES_DB: phone_number_purchases_ci
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the synthetic fixture inside its disposable PostgreSQL service
-        env:
-          PHONE_TEST_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          # Forwarded Docker ports report a bridge address to inet_server_addr().
-          # Execute inside the service so the unchanged loopback guard stays strict.
-          docker exec "$PHONE_TEST_CONTAINER" mkdir -p /verification/scripts/tests /verification/node_modules
-          docker cp "$(command -v node)" "$PHONE_TEST_CONTAINER:/usr/local/bin/node"
-          docker cp node_modules/postgres "$PHONE_TEST_CONTAINER:/verification/node_modules/postgres"
-          docker cp supabase "$PHONE_TEST_CONTAINER:/verification/supabase"
-          docker cp scripts/tests/phone-number-purchases "$PHONE_TEST_CONTAINER:/verification/scripts/tests/phone-number-purchases"
-          docker exec "$PHONE_TEST_CONTAINER" node --version
-          docker exec -w /verification \
-            -e PGURL=postgresql://postgres:synthetic_local_password@127.0.0.1:5432/phone_number_purchases_ci \
-            "$PHONE_TEST_CONTAINER" node scripts/tests/phone-number-purchases/run.mjs
-
-  native-sql:
-    name: Native PostgreSQL · ${{ matrix.suite }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [reports, grids, hierarchy, reporting, dnc, inbounds]
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - run: npm ci --no-audit --no-fund
-      - name: Disposable PostgreSQL 17.6 on runner loopback only
-        run: |
-          set -euo pipefail
-          if ! command -v psql >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq postgresql-client
-          fi
-          docker run --detach --name candidate-db --network host \
-            -e POSTGRES_PASSWORD=isolated-test-only \
-            postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929 \
-            -c listen_addresses=127.0.0.1 -c port=55449
-          for attempt in $(seq 1 40); do
-            if pg_isready -h 127.0.0.1 -p 55449 -U postgres; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-      - name: PostgREST 12.2.3 (pinned digest)
-        if: matrix.suite == 'hierarchy'
-        run: |
-          curl -sSLf -o "$RUNNER_TEMP/postgrest.tar.xz" \
-            https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz
-          echo "9f71269e61ac3a940281e93ff415760f5957e430e475ba4c3889f3ede7d5527c  $RUNNER_TEMP/postgrest.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/postgrest.tar.xz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/postgrest" --version
-      - name: Run synthetic database checks
-        env:
-          PGURL: postgresql://postgres:isolated-test-only@127.0.0.1:55449
-          SUITE: ${{ matrix.suite }}
-        run: |
-          set -euo pipefail
-          case "$SUITE" in
-            reports)
-              bash scripts/run_reports_integrity_tests.sh
-              REPORTS_V3_CORRECTION_PAYLOADS="$RUNNER_TEMP/reports-v3-correction-payloads.json" \
-                REPORTS_V3_PAYLOADS="$RUNNER_TEMP/reports-v3-payloads.json" \
-                REPORTS_V3_PERF=0 bash scripts/run_reports_v3_tests.sh
-              ;;
-            grids)
-              bash scripts/run_commission_grids_tests.sh
-              echo 'PASS grid contract, including both server cases'
-              ;;
-            hierarchy)
-              CI=true PGPASSWORD=isolated-test-only POSTGREST_BIN="$RUNNER_TEMP/postgrest" \
-                bash scripts/run_hierarchy_stabilization_tests.sh
-              ;;
-            reporting) bash scripts/run_reporting_integrity_tests.sh ;;
-            dnc)
-              bash scripts/run_dialer_dnc_tests.sh
-              node scripts/tests/dialer-reliability/database.mjs
-              node scripts/tests/dialer-reliability/counts.mjs
-              ;;
-            inbounds) PGURL="$PGURL/postgres" node scripts/tests/inbounds/run.mjs ;;
-            *) exit 1 ;;
-          esac
-      - name: Verify all four SQL-dependent Reports cases with distinct payloads
-        if: matrix.suite == 'reports'
-        run: |
-          set -euo pipefail
-          verify_report_file() {
-            local key="$1" payload="$2" suite="$3" total="$4" evidence
-            test -s "$payload"
-            evidence="$(mktemp -d)"
-            env "$key=$payload" VITEST_RUNTIME_ERROR_FILE="$evidence/runtime.json" \
-              npx --no-install vitest run "$suite" --reporter=json \
-              --reporter="$PWD/scripts/vitest-runtime-error-reporter.mjs" --outputFile="$evidence/results.json"
-            python3 - "$evidence" "$total" <<'PY'
-          import json, pathlib, sys
-          root, count = pathlib.Path(sys.argv[1]), int(sys.argv[2])
-          data = json.loads((root / 'results.json').read_text())
-          rt = json.loads((root / 'runtime.json').read_text())
-          assert rt['finished'] is True and rt['reason'] == 'passed' and rt['errors'] == []
-          assert data['success'] is True and data['numFailedTestSuites'] == 0
-          assert data['numPassedTests'] == data['numTotalTests'] == count
-          assert data['numPendingTests'] == data['numTodoTests'] == data['numFailedTests'] == 0
-          assert len(data['testResults']) == 1
-          cases = data['testResults'][0]['assertionResults']
-          assert len(cases) == count and all(c['status'] == 'passed' for c in cases)
-          for case in cases:
-              print('PASS', case['fullName'])
-          print(f'All {count} Reports assertions passed with native fixtures. No skips or runtime errors.')
-          PY
-          }
-          verify_report_file REPORTS_SQL_PAYLOADS "$PWD/reports-integrity-payloads.json" src/lib/__tests__/reportsIntegrity.test.ts 13
-          verify_report_file REPORTS_V3_PAYLOADS "$RUNNER_TEMP/reports-v3-payloads.json" src/lib/__tests__/reportsV3Schemas.test.ts 28
-          verify_report_file REPORTS_SQL_PAYLOADS "$RUNNER_TEMP/reports-v3-correction-payloads.json" src/components/leaderboard/__tests__/correctedPremiumSurfaces.test.tsx 2
-      - name: Install pinned isolated browser tooling
-        if: matrix.suite == 'reports'
-        run: |
-          npm install --prefix "$RUNNER_TEMP/reports-browser" --no-save playwright@1.56.1 agent-browser@0.38.2 axe-core@4.10.2
-          "$RUNNER_TEMP/reports-browser/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Real Reports page against native synthetic SQL payloads
-        if: matrix.suite == 'reports'
-        env:
-          PLAYWRIGHT_MODULE: ${{ runner.temp }}/reports-browser/node_modules/playwright
-          REPORTS_SQL_PAYLOADS: ${{ runner.temp }}/reports-v3-payloads.json
-          AXE_CORE_PATH: ${{ runner.temp }}/reports-browser/node_modules/axe-core/axe.min.js
-          REPORTS_VISUAL_OUTPUT: ${{ runner.temp }}/reports-visual-evidence
-        run: |
-          set -euo pipefail
-          mkdir -p "$REPORTS_VISUAL_OUTPUT"
-          export AGENT_BROWSER_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath())')"
-          export AGENT_BROWSER_ALLOWED_DOMAINS=127.0.0.1
-          REPORTS_BROWSER="$RUNNER_TEMP/reports-browser/node_modules/.bin/agent-browser"
-          npx vite --config scripts/tests/reports-visual/vite.config.ts > "$RUNNER_TEMP/reports-vite.log" 2>&1 &
-          REPORTS_VITE_PID=$!
-          trap '"$REPORTS_BROWSER" --session reports-check close || true; kill "$REPORTS_VITE_PID" || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:4180/ > /dev/null; then break; fi
-            sleep 1
-          done
-          "$REPORTS_BROWSER" --session reports-check open http://127.0.0.1:4180
-          "$REPORTS_BROWSER" --session reports-check wait --load networkidle
-          "$REPORTS_BROWSER" --session reports-check screenshot "$REPORTS_VISUAL_OUTPUT/initial-page.png"
-          "$REPORTS_BROWSER" --session reports-check snapshot -i > "$REPORTS_VISUAL_OUTPUT/initial-snapshot.txt"
-          "$REPORTS_BROWSER" --session reports-check eval 'if (document.querySelector("h1")?.textContent !== "Reports" || document.querySelector("vite-error-overlay")) throw new Error("Reports page did not render")'
-          "$REPORTS_BROWSER" --session reports-check errors > "$REPORTS_VISUAL_OUTPUT/initial-errors.txt"
-          "$REPORTS_BROWSER" --session reports-check close
-          node scripts/tests/reports-visual/verify.mjs 2>&1 | tee reports-browser-results.txt
-      - name: Reports RPC and profile regressions
-        if: matrix.suite == 'reports'
-        env:
-          PGURL: postgresql://postgres:isolated-test-only@127.0.0.1:55449
-        run: |
-          set -euo pipefail
-          bash scripts/run_reports_rpc_tests.sh
-          bash scripts/run_profile_rpc_tests.sh
-      - name: Stop the disposable database
-        if: always()
-        run: docker rm --force candidate-db
-
-  native-quick-call:
-    name: Quick Call visibility on synthetic PostgREST
+  # Incremental receipts only. Full run 53025311144 remains the required companion.
+  sender-guard:
+    name: Offline sender fallback guard F13 only
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -438,226 +29,32 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Prepare disposable PostgreSQL and pinned PostgREST
-        run: |
-          docker run -d --name quick-call-pg -p 127.0.0.1:55439:5432 \
-            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929
-          for attempt in $(seq 1 30); do
-            if pg_isready -h 127.0.0.1 -p 55439 -U postgres; then break; fi
-            sleep 1
-          done
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --output postgrest.tar.xz \
-            https://github.com/PostgREST/postgrest/releases/download/v13.0.7/postgrest-v13.0.7-linux-static-x86-64.tar.xz
-          echo '4153f81ccc40e7b735edc89cd84b49da25ba27eb37d57c7f6a82c9005a0b762b  postgrest.tar.xz' | sha256sum -c -
-          tar -xJf postgrest.tar.xz
-      - name: Compare visible contacts and grants under agent JWTs
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare Deno
+        run: npm install --prefix "$RUNNER_TEMP/edge" --no-package-lock --no-audit --no-fund deno@2.5.6
+      - name: Run the independent fake-RPC case without network access
         env:
-          QUICK_CALL_TEST_ADMIN_URL: postgresql://postgres@127.0.0.1:55439/postgres
-          STICKY_TEST_URL: postgresql://postgres@127.0.0.1:55439/quick_call_candidate
-          STICKY_POSTGREST: ${{ runner.temp }}/postgrest
-        run: |
-          node scripts/sticky-numbers/prepare-quick-call-test-db.mjs
-          node scripts/sticky-numbers/quick-call-visible-phone-tests.mjs
-      - name: Remove disposable PostgreSQL
-        if: always()
-        run: docker rm -f quick-call-pg
-
-  provider-mocks:
-    name: Offline Twilio, SMS, email, phone purchases and Sheets
-    runs-on: ubuntu-24.04
-    timeout-minutes: 18
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
+          SUPABASE_URL: http://127.0.0.1:55475
+          SUPABASE_SERVICE_ROLE_KEY: synthetic-only
+          SUPABASE_ANON_KEY: synthetic-only
+          STICKY_ACTOR_TOKEN: synthetic-only
+          NO_COLOR: '1'
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - name: Stage dependencies and pinned Deno runtimes
-        id: tools
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/verify-deno-ci-dependency.mjs
-          npm install --prefix "$RUNNER_TEMP/edge" --no-package-lock --no-audit --no-fund deno@2.5.6
-          npm install --prefix "$RUNNER_TEMP/mail" --no-package-lock --no-audit --no-fund deno@2.5.2
-          echo "$RUNNER_TEMP/edge/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Exercise synthetic Twilio handlers offline
-        run: |
-          deno test --no-config --no-lock --no-npm --cached-only --deny-net --deny-env --allow-read=supabase/functions scripts/tests/twilio-provisioning/handlers.test.ts
-      - name: Simulate SMS consent, number search, purchase, recovery and setup
-        if: "always() && !cancelled() && steps.tools.outcome == 'success'"
-        run: |
-          deno test --deny-net --lock deno.lock --frozen --import-map scripts/deno-ci-import-map.json --allow-env --allow-read \
-            supabase/functions/_shared/phoneNumbers/{purchase,setupWorker,setupSms}_test.ts \
-            supabase/functions/twilio-search-numbers/search_test.ts \
-            supabase/functions/twilio-buy-number/purchase_test.ts \
-            supabase/functions/_shared/a2p/{tollFreeSending,workflow}_test.ts \
-            supabase/functions/_shared/sms/{sms,manual_sender,wire}_test.ts \
-            supabase/functions/clearpath-lead-alert/handler.test.ts
-      - name: Simulate automation eligibility, retries and provider responses
-        if: "always() && !cancelled() && steps.tools.outcome == 'success'"
-        run: |
-          deno test --deny-net --node-modules-dir=manual --no-lock --allow-env --import-map=e2e/automations-local/import-map.json \
-            supabase/functions/_shared/automations/{graph,channel,gmail,runtime,fields,receiptHandler}_test.ts \
-            supabase/functions/workflow-executor/communications_test.ts
-      - name: Simulate onboarding email templates, delivery and unsubscribe
-        if: "always() && !cancelled() && steps.tools.outcome == 'success'"
-        run: |
-          "$RUNNER_TEMP/mail/node_modules/.bin/deno" test --deny-net --allow-read --allow-env \
-            supabase/functions/_shared/onboardingEmail/ supabase/functions/onboarding-email-worker/ supabase/functions/email-unsubscribe/
-      - name: Verify system emails, number ownership and balance fixtures
-        if: "always() && !cancelled() && steps.tools.outcome == 'success'"
-        run: |
-          deno test --deny-net --allow-read --allow-env --import-map scripts/deno-ci-import-map.json \
-            supabase/functions/_shared/{communicationsAgreement,platformAdminNotifications,systemEmail,systemEmailAuth,systemEmailTemplates}.test.ts \
-            supabase/functions/{email-send-contact-message,clearpath-lead-alert}/message.test.ts \
-            supabase/functions/platform-admin-notify/index.test.ts \
-            supabase/functions/repair-twilio-number-ownership/{ownership,repair}.test.ts \
-            supabase/functions/twilio-account-balance/logic.test.ts
-      - name: Simulate Sheets imports, callbacks, recovery and push processing
-        if: "always() && !cancelled() && steps.tools.outcome == 'success'"
-        working-directory: supabase/functions
-        run: |
-          deno test --deny-net --allow-env --import-map=../../scripts/deno-ci-import-map.json \
-            _shared/googleSheets/ google-sheets-api/ google-sheets-oauth-start/ google-sheets-oauth-callback/ \
-            google-sheets-sync-worker/ google-sheets-push/ google-sheets-push-maintenance/
-
-  provider-automations:
-    name: Native synthetic SMS eligibility on histories 128 and 136
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - name: Prepare isolated automations runner
-        run: |
-          npm ci --no-audit --no-fund
-          npm install --prefix "$RUNNER_TEMP/automation-browser" --no-package-lock --no-audit --no-fund playwright@1.56.1 deno@2.5.6
-          "$RUNNER_TEMP/automation-browser/node_modules/.bin/playwright" install --with-deps chromium
-          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/automation-browser/node_modules/playwright" >> "$GITHUB_ENV"
-          echo "DENO_BIN=$RUNNER_TEMP/automation-browser/node_modules/.bin/deno" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/automation-browser/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Run both ordinary histories with the local provider
-        run: |
-          test -z "${AF09_STAGE:-}${AF09_RUN_ISOLATED:-}${SMS_TEST_HISTORY:-}"
-          bash e2e/automations-local/run.sh sms-eligibility
-
-  provider-provisioning:
-    name: Disposable Twilio provisioning transaction and retry simulator
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 'b367162cda4b273b5eb5dd155fb34896854519dc'
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify clean candidate independently of the workflow revision
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/test/v1-03-b367162c
-          test "$(git rev-parse HEAD)" = b367162cda4b273b5eb5dd155fb34896854519dc
-          test "$(git rev-parse 'HEAD^{tree}')" = 6bac02a684d1194eab6e8ae84d46db6ce167f74f
-          test -z "$(git status --porcelain)"
-          echo "Runner $GITHUB_SHA | candidate $(git rev-parse HEAD) | tree $(git rev-parse 'HEAD^{tree}')"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22.16.0'
-      - name: Prepare Node 24 and the locked dependencies
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24.24.0'
-      - name: Stage only synthetic fixture dependencies
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund
-          curl -fsSL https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
-          echo "b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  $RUNNER_TEMP/postgrest.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/postgrest.tar.xz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/postgrest" --version
-          docker pull supabase/postgres:17.6.1.085
-          docker pull node:24-bookworm-slim
-      - name: Exercise the existing provider harness with real pg_net and Vault on loopback only
-        run: |
-          set -euo pipefail
-          db=provisioning-local
-          trap 'docker rm -f "$db" >/dev/null 2>&1 || true' EXIT
-          docker run --detach --name "$db" --network none --user postgres --entrypoint /bin/sh \
-            supabase/postgres:17.6.1.085 -ec 'exec sleep 850'
-          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
-          pid=$(docker inspect -f '{{.State.Pid}}' "$db")
-          test "$pid" -gt 1
-          test "$(sudo nsenter -t "$pid" -n ip -o link show | wc -l)" -eq 1
-          pguser=$(docker exec "$db" id -u)
-          test "$pguser" -ne "$(id -u)"
-          # The rules apply only inside the disposable, loopback-only namespace.
-          sudo nsenter -t "$pid" -n iptables -A OUTPUT -m owner --uid-owner "$pguser" -m conntrack --ctstate NEW -p tcp -d 127.0.0.1 --dport 55438 -j ACCEPT
-          sudo nsenter -t "$pid" -n iptables -A OUTPUT -m owner --uid-owner "$pguser" -m conntrack --ctstate NEW -j REJECT
-          docker exec -i "$db" /bin/sh -es <<'BOOT'
-          export PGDATA=/tmp/provisioning-pg
-          initdb --username=postgres --auth=trust --encoding=UTF8 --locale=C --no-sync -D "$PGDATA" >/dev/null
-          printf '%s\n' '#!/bin/sh' 'od -An -v -N32 -tx1 /dev/urandom | tr -d " \n"' >/tmp/test-vault-key
-          chmod 700 /tmp/test-vault-key
-          cat >>"$PGDATA/postgresql.conf" <<'SETTINGS'
-          port=55437
-          listen_addresses='127.0.0.1'
-          unix_socket_directories='/tmp'
-          shared_preload_libraries='pg_net,supabase_vault'
-          vault.getkey_script='/tmp/test-vault-key'
-          pg_net.database_name='postgres'
-          pg_net.username='postgres'
-          SETTINGS
-          pg_ctl -w -l /tmp/test-db.log start || { tail -30 /tmp/test-db.log; exit 1; }
-          psql -X -v ON_ERROR_STOP=1 -U postgres -h /tmp -p 55437 -d postgres <<'SQL'
-          CREATE SCHEMA extensions;
-          CREATE EXTENSION pgcrypto SCHEMA extensions;
-          CREATE EXTENSION supabase_vault;
-          CREATE EXTENSION pg_net;
-          SELECT extname, extversion FROM pg_extension;
-          SQL
-          BOOT
-          docker run --rm --network "container:$db" --user "$(id -u):$(id -g)" --workdir /verify \
-            -v "$(command -v node):/usr/local/bin/node:ro" -v "$RUNNER_TEMP/postgrest:/usr/local/bin/postgrest:ro" \
-            -v "$PWD/node_modules:/verify/node_modules:ro" -v "$PWD/package.json:/verify/package.json:ro" \
-            -v "$PWD/supabase:/verify/supabase:ro" -v "$PWD/scripts/tests/twilio-provisioning:/verify/scripts/tests/twilio-provisioning:ro" \
-            node:24-bookworm-slim node scripts/tests/twilio-provisioning/run.mjs | tee "$RUNNER_TEMP/provider-results.log"
-          test "$(grep -c '^PASS ' "$RUNNER_TEMP/provider-results.log")" -eq 21
-
+          # The other five require a separate legacy database or private packages.
+          "$RUNNER_TEMP/edge/node_modules/.bin/deno" test --deny-net --node-modules-dir=manual --no-lock \
+            --allow-env --import-map=e2e/automations-local/import-map.json --filter='F13 guard' \
+            supabase/functions/_shared/sms/affinity.test.ts | tee "$RUNNER_TEMP/guard.log"
+          grep -F '1 passed | 0 failed | 5 filtered out' "$RUNNER_TEMP/guard.log"
 
   browser-checks:
-    name: Isolated browser and calendar tests (${{ matrix.area }})
+    name: Isolated browser recheck (${{ matrix.area }})
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     strategy:
       fail-fast: false
       matrix:
-        area: [messages, dialer, dashboard, sheets, commissions, calendars]
+        area: [messages, dashboard]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -687,9 +84,34 @@ jobs:
           TEST_AREA: ${{ matrix.area }}
         run: |
           set -euo pipefail
-          # Only set up the namespace as root. All fixtures run as the runner user.
+          # Compare Chromium's own connectivity signal without replacing any browser API.
+          cat > "$RUNNER_TEMP/connectivity.mjs" <<'PROBE'
+          import { chromium } from './browser-tools/node_modules/playwright/index.mjs';
+          const browser = await chromium.launch({headless:true});
+          try {
+            const page = await browser.newPage();
+            const online = await page.evaluate(() => navigator.onLine);
+            console.log(process.argv[2], 'Chromium navigator.onLine =', online);
+            if (process.argv[2] === 'disconnected-pair' && !online) throw new Error('Browser still offline');
+          } finally { await browser.close(); }
+          PROBE
+          # Both ends of this pair stay in the new namespace. Only loopback serves fixtures.
           sudo unshare --net -- /bin/bash -ec '
             ip link set dev lo up
+            as_test_user() {
+              setpriv --reuid="$1" --regid="$2" --clear-groups env -i HOME="$3" PATH="$4" \
+                RUNNER_TEMP="$5" LANG=C.UTF-8 node "$5/connectivity.mjs" "$6" </dev/null
+            }
+            as_test_user "$1" "$2" "$3" "$4" "$5" loopback-only
+            ip link add fixture0 type veth peer name fixture1
+            ip addr add 192.0.2.1/32 dev fixture0
+            ip link set fixture1 up
+            ip link set fixture0 up
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            if ip -4 route get 198.51.100.1 >/dev/null 2>&1; then exit 1; fi
+            echo "No external route. Both ends isolated."
+            as_test_user "$1" "$2" "$3" "$4" "$5" disconnected-pair
             exec setpriv --reuid="$1" --regid="$2" --clear-groups env -i \
               HOME="$3" PATH="$4" RUNNER_TEMP="$5" TEST_AREA="$6" CI=true LANG=C.UTF-8 \
               /bin/bash -seuo pipefail

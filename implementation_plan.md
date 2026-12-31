@@ -1,3 +1,9 @@
+# Item 03 · Focused follow-up on the same approved candidate
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex verification · `test/v1-03-b367162c` · Same four-file scope
+
+The [full run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025311144) and its [original 22-job workflow](https://github.com/cgarness/agentflow-life-insure/blob/dc5b62f2de5f298b692f8345ebd8982649e2c12e/.github/workflows/v1-03-candidate.yml) remain required evidence. This follow-up is supplemental. Run only the two browser reproductions plus the independent, offline F13 sender guard. Use the same candidate, test code, pinned dependencies, synthetic records, timeouts and assertions. Measure Chromium's online signal with loopback alone and a disconnected pair in an isolated namespace with no default route. No application edits, external contact or release activity. Preserve each first failure and both run links. Do not count the five filtered legacy cases as passes.
+
 # AgentFlow V1 · Item 03 · Verify the release candidate
 
 December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · [Tracker and decisions](https://app.notion.com/p/43fc1202353481c088a2d94fddf67ba4)
