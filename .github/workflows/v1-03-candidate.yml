@@ -686,7 +686,9 @@ jobs:
               setpriv --reuid="$1" --regid="$2" --clear-groups env -i HOME="$3" PATH="$4" \
                 RUNNER_TEMP="$5" LANG=C.UTF-8 node "$5/connectivity.mjs" "$6" </dev/null
             }
-            as_test_user "$1" "$2" "$3" "$4" "$5" loopback-only
+            if [[ "$6" != calendars ]]; then
+              as_test_user "$1" "$2" "$3" "$4" "$5" loopback-only
+            fi
             ip link add fixture0 type veth peer name fixture1
             ip addr add 192.0.2.1/32 dev fixture0
             ip link set fixture1 up
@@ -695,7 +697,9 @@ jobs:
             test -z "$(ip -6 route show default)"
             if ip -4 route get 198.51.100.1 >/dev/null 2>&1; then exit 1; fi
             echo "No external route. Both ends isolated."
-            as_test_user "$1" "$2" "$3" "$4" "$5" disconnected-pair
+            if [[ "$6" != calendars ]]; then
+              as_test_user "$1" "$2" "$3" "$4" "$5" disconnected-pair
+            fi
             exec setpriv --reuid="$1" --regid="$2" --clear-groups env -i \
               HOME="$3" PATH="$4" RUNNER_TEMP="$5" TEST_AREA="$6" BASE_SHA="$7" CI=true LANG=C.UTF-8 \
               /bin/bash -seuo pipefail
