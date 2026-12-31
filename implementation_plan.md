@@ -1,3 +1,14 @@
+# Item 03 · Pull request verification and owner sign-off
+
+December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · Branch test/v1-03-b367162c
+
+The test-only push workflow is superseded by a pull request workflow. The job checks both parents of the proposed merge into main. Test runs have read-only access to source. Each expected matrix member must report the same Git revision. Missing, failed, skipped, cancelled or stale evidence fails the result. Owner confirmation uses an empty protected environment with deployment disabled. Only the owner may make this decision. The final check verifies both receipts even when the approval job is skipped. No release action is attached.
+
+- Keep the existing build check. After verifying the real PR, require the two stable results “AgentFlow complete test suite” and “AgentFlow owner decision” from GitHub Actions, a pull request and an up-to-date branch. Do not add a second reviewer to a one-person repository. Do not merge this draft.
+- Test additions or approved changes to the product tree require review of the named-test inventory and the 31 inputs in the two-agency fixture. Review the entire diff, preserve timeouts and compare skip identities before updating any expected digest. Never regenerate the expected values from an unexplained failure.
+- The combined signed-in browser stage uses a disposable history. Both ordinary histories run separately as a mandatory job, with host Chromium installed. The private rate checks and historical sender packages must stay outside public CI. Do not infer a current private pass from historical results.
+- The workflow deliberately leaves the owner decision pending after successful tests. A human decision and any eventual production work remain separate. Record outcomes in the item 03 handoff.
+
 # Item 03 · Complete candidate verification and require a release decision
 
 December 31, 2026 Pacific · Owner Chris Garness · Codex implementation · Current base b367162c · Branch test/v1-03-b367162c
