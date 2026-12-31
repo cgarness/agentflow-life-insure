@@ -98,6 +98,37 @@ FROM (VALUES
 ) f(k,n,c,kind,l,name);
 
 SET LOCAL ROLE authenticated;
+-- A missing agency must return no rows even on the first call in a session.
+-- Use populated tables and a matching term so an empty fixture cannot pass.
+SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claims','{}',true);
+SELECT pg_temp.hits('ScopeCheck','{}','empty claims');
+DO $incomplete$
+DECLARE
+  claims jsonb;
+  actor integer;
+BEGIN
+  FOREACH actor IN ARRAY ARRAY[13,23] LOOP
+    PERFORM pg_temp.search_as(actor,'Agent');
+    claims := auth.jwt();
+    PERFORM set_config('request.jwt.claims',(claims - 'app_metadata')::text,true);
+    PERFORM pg_temp.hits('ScopeCheck','{}','no app metadata');
+    PERFORM set_config('request.jwt.claims',(claims #- '{app_metadata,organization_id}')::text,true);
+    PERFORM pg_temp.hits('ScopeCheck','{}','missing agency');
+    PERFORM set_config('request.jwt.claims',
+      jsonb_set(claims,'{app_metadata,organization_id}','null')::text,true);
+    PERFORM pg_temp.hits('ScopeCheck','{}','null agency');
+    PERFORM set_config('request.jwt.claims',
+      jsonb_set(claims,'{app_metadata,organization_id}','""')::text,true);
+    PERFORM pg_temp.hits('ScopeCheck','{}','blank agency');
+    PERFORM set_config('request.jwt.claims',
+      jsonb_set(claims,'{app_metadata,organization_id}','"invalid"')::text,true);
+    PERFORM pg_temp.hits('ScopeCheck','{}','malformed agency');
+    PERFORM set_config('request.jwt.claims',claims::text,true);
+    PERFORM pg_temp.hits('ScopeCheck',
+      CASE actor WHEN 13 THEN ARRAY[101,111,121,131,141,145] ELSE ARRAY[103,113,123,133,143] END,
+      'valid session after incomplete claims');
+  END LOOP;
+END $incomplete$;
 SELECT pg_temp.search_as(13,'Agent');
 SELECT pg_temp.hits('  scopeCHECK  ','{101,111,121,131,141,145}','own results only');
 SELECT pg_temp.hits('LinkCheck','{151,153}','typed, legacy, unresolved and foreign links');
@@ -162,4 +193,14 @@ SELECT pg_temp.search_as(12,'Team Leader');
 SELECT pg_temp.hits('ScopeCheck','{}','demoted Team Leader with stale token');
 SELECT pg_temp.search_as(14,'Agent');
 SELECT pg_temp.hits('ScopeCheck','{}','inactive owner');
+RESET ROLE;
+
+SELECT pg_temp.expect_search((
+  SELECT p.proisstrict AND NOT p.prosecdef AND p.provolatile='s' AND p.proconfig=ARRAY['search_path=""']
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')
+    AND NOT has_function_privilege('anon',p.oid,'EXECUTE')
+    AND NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+  FROM pg_catalog.pg_proc p WHERE p.oid='private.search_visible_records(text)'::regprocedure
+),'protected query skips null input and retains caller permissions');
+
 ROLLBACK;

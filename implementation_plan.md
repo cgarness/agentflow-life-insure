@@ -1,3 +1,16 @@
+# AgentFlow 09 · Global search · Local correction
+
+December 30, 2026 Pacific · Codex for Chris Garness · Chris approved local preparation and isolated testing only. This follows primary release [#566](https://github.com/cgarness/agentflow-life-insure/pull/566) at `7a07503a62db4e28249686abca1c917a3820965b`. The release below is historical. Keep item 09 active.
+
+- Reproduce the missing agency error on local PostgreSQL with the 128 and 136 migration histories. Confirm the same queries still work for authorized agents in both agencies.
+- Add one forward migration, `supabase/migrations/20261230231500_guard_scoped_global_search.sql`. Reject incomplete identity before protected tables are read. Reuse the current identity check and preserve the caller’s row policies, existing search result shape and role checks. Keep the public function identity, signature, privileges and safe search path. Stop on definition drift or repeat application.
+- Extend `supabase/tests/scoped_global_search.sql` for missing and malformed claims and valid sessions on either side of them. Repeat role, transfer, ranking and agency isolation checks. The automated test runner `e2e/automations-local/run.sh` must install this file after the existing changes on both histories and refresh the two affected input hashes.
+- Record the local rule in `AGENT_RULES.md`, the plan here in `implementation_plan.md` and observed results in `WORK_LOG.md`. Verify transaction rollback, unchanged policies, root TypeScript, runner inputs and the final diff before handoff.
+- Keep the shared agency lookup, recording access, SMS, dialer, client and provider configuration unchanged. No remote writes to GitHub, database or websites. A future release needs a fresh review and Chris’s separate authorization.
+
+---
+
+
 # AgentFlow 09 · Access and permissions on the existing SMS system
 
 December 30, 2026 Pacific · Owner Codex for Chris Garness · Chris approved local work, isolated checks and updating draft #566 with related test fixes. Live release requires a separate decision.
