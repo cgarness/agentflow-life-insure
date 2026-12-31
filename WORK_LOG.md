@@ -1,3 +1,9 @@
+## December 31, 2026 Pacific · Item 03 · Dialer test page startup
+
+[Run 53029599892](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029599892) passed 25 of 26 test jobs. The calendar correction worked. Both dialer attempts timed out waiting for the initial Load synthetic queue button, before the queue was exercised. The preceding revision passed the same dialer script. The aggregate and owner decision correctly refused incomplete evidence. The browser and extended stages passed both signed-in agency journeys with zero sends.
+
+Codex updated only .github/workflows/v1-03-candidate.yml and WORK_LOG.md. Prepare the Vite dependency cache with the dialer fixture configuration before running the original script twice. Capture dependency timings. Both runs must pass, with no retries or timeout change. This tests a startup hypothesis. No product logic, assertion, live service, database, deployment or rule changes in this commit. Fresh full proof pending.
+
 ## December 31, 2026 Pacific · Item 03 · Calendar runner correction on draft #569
 
 The calendar row intentionally omits Chromium. Its browser connectivity probe nevertheless imported Playwright in [the first PR run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029404300/job/164201861383). Codex guarded the two browser-only probes in .github/workflows/v1-03-candidate.yml and updated this log. The isolated namespace, route checks, all six calendar passes across zones, timeouts and required receipt remain mandatory. The extended and service stages of [the access rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53028775768) passed. The owner decision is reserved for Chris. Full merge-revision rerun pending. No runtime, migration, release or provider action.

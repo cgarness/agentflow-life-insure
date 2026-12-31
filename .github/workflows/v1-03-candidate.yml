@@ -770,7 +770,31 @@ jobs:
           ASSERT_SEND
               ;;
             dialer)
-              node scripts/tests/dialer-reliability/check.mjs
+              # Complete dependency discovery before the fixture starts its own Vite server.
+              # Use the same root, React plugin, alias and stylesheet configuration as check.mjs.
+              node --input-type=module <<'DIALER_DEPS'
+          import { resolveConfig, optimizeDeps } from 'vite';
+          import react from '@vitejs/plugin-react-swc';
+          import path from 'node:path';
+          import assert from 'node:assert/strict';
+          const root = process.cwd();
+          const config = await resolveConfig({
+            configFile:false, root:path.join(root,'scripts/tests/dialer-reliability/browser'),
+            plugins:[react()], resolve:{alias:{'@':path.join(root,'src')}},
+            css:{postcss:path.join(root,'postcss.config.js')},
+            server:{host:'127.0.0.1',port:0,fs:{allow:[root]}}
+          }, 'serve');
+          const metadata = await optimizeDeps(config);
+          for (const dependency of ['react','react-dom/client','react-router-dom','lucide-react']) {
+            assert.ok(metadata.optimized[dependency], 'Missing fixture dependency ' + dependency);
+          }
+          console.log('Dialer fixture dependencies ready');
+          DIALER_DEPS
+              # Two independent Chromium sessions. Any failure fails this job immediately.
+              for pass in 1 2; do
+                echo "Dialer fixture check $pass"
+                DEBUG=vite:deps,vite:time node scripts/tests/dialer-reliability/check.mjs
+              done
               ;;
             dashboard)
               export VITE_SUPABASE_URL=https://mock.supabase.co VITE_SUPABASE_ANON_KEY=synthetic-anon-key
