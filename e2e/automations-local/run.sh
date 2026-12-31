@@ -41,13 +41,13 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-7d08a20a4726f54e275fd07f569f35b44f25074c src
+3a8ad22038edf58afeceeb18bda7538fddb0d918 src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
-f42a9d5bdfe7183b95f3f996ba0bd83f1536dc06 package.json
+cccba36e59908cb742b40a06156a58cb80d8e419 package.json
 6ca66765b58c0c4ed6eb1698f8fff15a00d3bd54 package-lock.json
 6b68d80b7d92d0c4a5d774897f2bedfa95b42669 tsconfig.json
-3133162c20350e1741b94b8d2ff77b811bec8363 tsconfig.node.json
+932622ebd16c6e969172bfe52eb033c91b2db213 tsconfig.node.json
 51f581dd91641b4c1f1219f646788e73cf6bf00c tsconfig.app.json
 bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 2aa7205d4b402a1bdfbe07110c61df920b370066 postcss.config.js
@@ -55,7 +55,7 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
 7d1860574386eb64a5571d3f757fe8ef5d5135fa supabase/migrations
-f0e2b6d8666f6994875c8bf93401586b6628ca0e supabase/functions
+957515d33bf0be068cf057e8ef89d0ad747de7ba supabase/functions
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
@@ -456,6 +456,18 @@ PYJOB
       run_item09
     else
       run_access_checks
+      if [[ ${AF03_SENDER_CASES:-} == 1 ]]; then
+        [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
+        [[ $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
+        [[ ${DENO_BIN:?} == /* && ${DENO_DIR:?} == /* && -x $DENO_BIN ]]
+        docker restart "$rest" >/dev/null
+        kill -0 "${processes[0]}"
+        env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGPASSWORD="$PGPASSWORD" \
+          AF03_SENDER_CASES=1 SMS_TEST_HISTORY="$SMS_TEST_HISTORY" \
+          DENO_BIN="$DENO_BIN" DENO_DIR="$DENO_DIR" AUTOMATIONS_DB_CONTAINER="$db" \
+          AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" \
+          node e2e/automations-local/sender-local.mjs
+      fi
     fi
     exit
   fi

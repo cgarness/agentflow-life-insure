@@ -1,3 +1,37 @@
+## December 31, 2026 Pacific · Item 03 · Dialer test page startup
+
+[Run 53029599892](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029599892) passed 25 of 26 test jobs. The calendar correction worked. Both dialer attempts timed out waiting for the initial Load synthetic queue button, before the queue was exercised. The preceding revision passed the same dialer script. The aggregate and owner decision correctly refused incomplete evidence. The browser and extended stages passed both signed-in agency journeys with zero sends.
+
+Codex updated only .github/workflows/v1-03-candidate.yml and WORK_LOG.md. Prepare the Vite dependency cache with the dialer fixture configuration before running the original script twice. Capture dependency timings. Both runs must pass, with no retries or timeout change. This tests a startup hypothesis. No product logic, assertion, live service, database, deployment or rule changes in this commit. Fresh full proof pending.
+
+## December 31, 2026 Pacific · Item 03 · Calendar runner correction on draft #569
+
+The calendar row intentionally omits Chromium. Its browser connectivity probe nevertheless imported Playwright in [the first PR run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029404300/job/164201861383). Codex guarded the two browser-only probes in .github/workflows/v1-03-candidate.yml and updated this log. The isolated namespace, route checks, all six calendar passes across zones, timeouts and required receipt remain mandatory. The extended and service stages of [the access rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53028775768) passed. The owner decision is reserved for Chris. Full merge-revision rerun pending. No runtime, migration, release or provider action.
+
+## December 31, 2026 Pacific · Item 03 · PR verification and owner gate prepared
+
+Chris approved a protected owner step and main safeguards, with no release. Codex converted .github/workflows/v1-03-candidate.yml to a PR workflow, maintained implementation_plan.md and this log. The coverage files on this branch are e2e/automations-local/run.sh, e2e/automations-local/sender-local.mjs and scripts/tests/verify-v1-03-results.mjs. The browser reproductions passed in [53025953235](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025953235). The services stage passed in [53028775768](https://github.com/cgarness/agentflow-life-insure/actions/runs/53028775768). The original host browser stage lacked Chromium. Both ordinary histories now use the existing browser-equipped job. Three independent sender cases passed [on recheck](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029053824). Original negative results remain in the run history.
+
+The owner environment is configured with no secrets or variables and no administrative bypass. Local syntax, matrix and failure-path checks passed. Hosted PR checks, proof of the owner wait and main rule readback are pending. No migration, production configuration or runtime changes. No deployment or merge.
+
+## December 31, 2026 Pacific · Item 03 · Isolated sender startup recheck
+
+Run 53028775768 did not collect the expected first Edge case on the disposable sender stack. Codex updated sender-local.mjs and the branch workflow to prepare the Deno type-check cache before offline execution, preserve the tool path and emit only fixed diagnostic categories on errors. This recheck covers the sender job alone. The other three stages continue independently. The scope, fixtures, assertions and timeouts remain unchanged. No application or production changes. Results pending.
+
+## December 31, 2026 Pacific · Item 03 · Isolated access verification pending
+
+Chris authorized coverage and release controls. Codex updated the implementation plan, this log, the branch workflow and the isolated run.sh fixture pins for src, package.json, tsconfig.node.json and supabase/functions. All 31 inputs remain checked. Added sender-local.mjs for three isolated cases. Original dashboard and SMS reruns passed. No new runtime code, migration, deployment, messages or settings changes in this commit. Hosted access results and permanent release gating remain outstanding.
+
+## December 31, 2026 Pacific · Item 03 · Browser reproduction and sender guard pending
+
+On the authorized verification branch, Codex updated only `.github/workflows/v1-03-candidate.yml`, `implementation_plan.md` and `WORK_LOG.md`. [Full run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025311144) on b367162c passed the release checks, 17 checker tests, both SQL histories, hierarchy, commissions and offline provider checks. Two initial browser fixtures timed out before the expected data appeared. [Dashboard](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025311144/job/164188245378) and [messages](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025311144/job/164188245242) will repeat with the browser connection signal measured on a fully isolated network. The independent F13 sender guard uses a mock with network access denied. Keep the original run as required evidence, including outstanding checks. Local workflow syntax and isolation checks passed. No database changes, live actions, deployments or rule changes. Item 03 remains open.
+
+## December 31, 2026 Pacific · Item 03 · Isolated verification approved · Hosted results pending
+
+Chris Garness approved the test branch `test/v1-03-b367162c` and isolated checks of [b367162c](https://github.com/cgarness/agentflow-life-insure/commit/b367162cda4b273b5eb5dd155fb34896854519dc). Codex prepared `.github/workflows/v1-03-candidate.yml`, `scripts/tests/verify-v1-03-results.mjs`, `implementation_plan.md` and this log. No application edits, migrations, production deployments, provider operations or release setting changes. No merge planned.
+
+Local checks passed for the workflow structure, shell syntax, candidate pin and the results checker. The archived #568 UTC report contained 549 files, 8,100 passes and 38 skips. The checker rejected six synthetic evidence errors. Those are prior results and local controls. Candidate job receipts, skip reconciliation and release enforcement review remain pending. Record final evidence and blockers in [Notion item 03](https://app.notion.com/p/43fc1202353481c088a2d94fddf67ba4) under §8.1. Item 01 remains passive. No next build or paid launch.
+
 ## December 30, 2026 Pacific · Work item 02 · Reports V2 fingerprint verified locally · Hosted checks pending
 
 Chris Garness approved the one expected fingerprint change. Codex updated `src/pages/__tests__/dialerPageReportsV2Exceptions.test.ts`, `implementation_plan.md` and this log on the local branch `fix/v1-02-release-checks` based on [main 9b041b60](https://github.com/cgarness/agentflow-life-insure/commit/9b041b60d748d2758789cd1b56530d4028a0085d). This follow-up changed no runtime code, assertions or saved timeouts.

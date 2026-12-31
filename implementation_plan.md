@@ -1,3 +1,46 @@
+# Item 03 · Pull request verification and owner sign-off
+
+December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · Branch test/v1-03-b367162c
+
+The test-only push workflow is superseded by a pull request workflow. The job checks both parents of the proposed merge into main. Test runs have read-only access to source. Each expected matrix member must report the same Git revision. Missing, failed, skipped, cancelled or stale evidence fails the result. Owner confirmation uses an empty protected environment with deployment disabled. Only the owner may make this decision. The final check verifies both receipts even when the approval job is skipped. No release action is attached.
+
+- Keep the existing build check. After verifying the real PR, require the two stable results “AgentFlow complete test suite” and “AgentFlow owner decision” from GitHub Actions, a pull request and an up-to-date branch. Do not add a second reviewer to a one-person repository. Do not merge this draft.
+- Test additions or approved changes to the product tree require review of the named-test inventory and the 31 inputs in the two-agency fixture. Review the entire diff, preserve timeouts and compare skip identities before updating any expected digest. Never regenerate the expected values from an unexplained failure.
+- The combined signed-in browser stage uses a disposable history. Both ordinary histories run separately as a mandatory job, with host Chromium installed. The private rate checks and historical sender packages must stay outside public CI. Do not infer a current private pass from historical results.
+- The workflow deliberately leaves the owner decision pending after successful tests. A human decision and any eventual production work remain separate. Record outcomes in the item 03 handoff.
+
+# Item 03 · Complete candidate verification and require a release decision
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex implementation · Current base b367162c · Branch test/v1-03-b367162c
+
+Chris approved the remaining coverage, permanent release checks, and a dedicated owner approval step. No merge, production deployment, database changes, provider calls or new collaborators are authorized.
+
+1. Refresh four reviewed test inputs after comparing #567 and #568. Keep all 31 exact checks, clean-tree assertions, communications agreement enforcement and network isolation. Verify each signed-in journey plus the services stage with synthetic data. Run independently available sender tests against a separate disposable history. Do not publish private archives or rate data.
+2. Convert the prior isolated checks to a PR workflow testing the actual merge revision, with an aggregate result that requires all expected jobs, matrices and tests. Preserve the existing build check. Verify missing, skipped, stale and failing inputs close the gate. Keep baseline review explicit for changed test inventories.
+3. Configure a dedicated owner environment with no credentials. Only the owner may approve, including for owner-authored PRs. Require the PR to be current, successful checks and an owner decision after the workflow is proved. Verify pending approval without authorizing it on the owner's behalf.
+4. Report exact repository and live state, identify missing private evidence, update the tracker and keep the paid release on hold.
+
+Files for this work: .github/workflows/v1-03-candidate.yml, scripts/tests/verify-v1-03-results.mjs, e2e/automations-local/run.sh, e2e/automations-local/sender-local.mjs, implementation_plan.md and WORK_LOG.md. The application, schema, test assertions and provider behavior remain unchanged.
+
+# Item 03 · Focused follow-up on the same approved candidate
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex verification · `test/v1-03-b367162c` · Same four-file scope
+
+The [full run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53025311144) and its [original 22-job workflow](https://github.com/cgarness/agentflow-life-insure/blob/dc5b62f2de5f298b692f8345ebd8982649e2c12e/.github/workflows/v1-03-candidate.yml) remain required evidence. This follow-up is supplemental. Run only the two browser reproductions plus the independent, offline F13 sender guard. Use the same candidate, test code, pinned dependencies, synthetic records, timeouts and assertions. Measure Chromium's online signal with loopback alone and a disconnected pair in an isolated namespace with no default route. No application edits, external contact or release activity. Preserve each first failure and both run links. Do not count the five filtered legacy cases as passes.
+
+# AgentFlow V1 · Item 03 · Verify the release candidate
+
+December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · [Tracker and decisions](https://app.notion.com/p/43fc1202353481c088a2d94fddf67ba4)
+
+Chris approved one isolated test branch `test/v1-03-b367162c` and its verification runs. The four paths in scope are `.github/workflows/v1-03-candidate.yml`, `scripts/tests/verify-v1-03-results.mjs`, `implementation_plan.md` and `WORK_LOG.md`. The branch may generate an automatic preview. No merge, settings change, database change, application edit, real provider traffic or production deployment is included.
+
+1. Check the last handoff, main, open work and live assignments. Pin every clean checkout to `b367162cda4b273b5eb5dd155fb34896854519dc`, tree `6bac02a684d1194eab6e8ae84d46db6ce167f74f`. Preserve the secondary site hold. Keep the test branch separate from the candidate.
+2. Run the release commands including type checks, lint, Edge checks and build. Run default Vitest in UTC and Pacific with the normal timeouts. Compare relative paths, test names including multiplicities and skipped cases to the verified PR #568 inventory. Reject missing evidence, collection or test failures, runtime errors and unexpected skips. Preserve sanitized evidence.
+3. Exercise synthetic browser, provider and local database checks including calendar zones, mobile Send, calls, Sheets, reporting, commissions and hierarchy. Reconcile all 38 previous skips individually. Record unavailable private, separate or historical fixtures explicitly. Never change a fixture pin or silently pass missing coverage.
+4. Review the actual main rules separately for missing or failed checks, stale evidence and unreviewed release. Recheck live assignments, record the run links and remaining decisions in the tracker. Keep item 03 open until its requirements are proved. Hold further builds and paid rollout. Any repair, permanent control or release requires separate authorization.
+
+---
+
 # AgentFlow V1 · Item 02 · Release checks
 
 December 30, 2026 Pacific • Chris Garness, owner • Codex, implementation • Local implementation approved by Chris under §8
