@@ -1,3 +1,7 @@
+## December 31, 2026 Pacific · Item 03 · Isolated sender startup recheck
+
+Run 53028775768 did not collect the expected first Edge case on the disposable sender stack. Codex updated sender-local.mjs and the branch workflow to prepare the Deno type-check cache before offline execution, preserve the tool path and emit only fixed diagnostic categories on errors. This recheck covers the sender job alone. The other three stages continue independently. The scope, fixtures, assertions and timeouts remain unchanged. No application or production changes. Results pending.
+
 ## December 31, 2026 Pacific · Item 03 · Isolated access verification pending
 
 Chris authorized coverage and release controls. Codex updated the implementation plan, this log, the branch workflow and the isolated run.sh fixture pins for src, package.json, tsconfig.node.json and supabase/functions. All 31 inputs remain checked. Added sender-local.mjs for three isolated cases. Original dashboard and SMS reruns passed. No new runtime code, migration, deployment, messages or settings changes in this commit. Hosted access results and permanent release gating remain outstanding.

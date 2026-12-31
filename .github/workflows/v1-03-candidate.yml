@@ -1,4 +1,4 @@
-name: Item 03 isolated access coverage
+name: Item 03 isolated sender recheck
 on:
   push:
     branches: ['test/v1-03-b367162c']
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [browser, extended, services, sender]
+        stage: [sender]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -60,6 +60,8 @@ jobs:
               export DENO_DIR="$RUNNER_TEMP/af03-deno"
               "$DENO_BIN" cache --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
                 supabase/functions/_shared/sms/affinity.test.ts supabase/functions/twilio-sms/index.ts
+              "$DENO_BIN" test --no-run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \
+                supabase/functions/_shared/sms/affinity.test.ts
               AF03_SENDER_CASES=1 SMS_TEST_HISTORY=136 bash "$check" sms-eligibility | tee "$proof"
               grep -F "PASS 3 sender cases." "$proof"
               ;;

@@ -110,7 +110,7 @@ async function run(token) {
       '--import-map=e2e/automations-local/import-map.json', '--allow-env', '--allow-read',
       '--allow-net=127.0.0.1:55475', '--filter=/^(native Edge:|F13 guard )/', tests,
     ], { stdio: ['ignore', 'pipe', 'pipe'], env: {
-      HOME: process.env.HOME, DENO_DIR: process.env.DENO_DIR, NO_COLOR: '1',
+      PATH: process.env.PATH, HOME: process.env.HOME, DENO_DIR: process.env.DENO_DIR, NO_COLOR: '1',
       SUPABASE_URL: 'http://127.0.0.1:55475', SUPABASE_SERVICE_ROLE_KEY: settings.SERVICE_ROLE_KEY,
       SUPABASE_ANON_KEY: settings.ANON_KEY, STICKY_ACTOR_TOKEN: token,
       TWILIO_MASTER_ACCOUNT_SID: 'AC00000000000000000000000000000001',
@@ -127,6 +127,15 @@ async function run(token) {
       'native Edge: preview action returns before send even with body; View As and legacy bypass refused',
       'F13 guard read errors, missing data and invalid modes never grant legacy fallback',
     ];
+    if (status !== 0) {
+      // Only recognize fixed diagnostic classes and source locations. Never print provider payloads.
+      const tags = ['AssertionError', 'TypeError', 'NotCapable', 'PermissionDenied', 'Unknown argument',
+        'unexpected argument', 'not found', 'not cached', 'Module not found', 'Type checking failed',
+        'No matching', 'npm package', 'error sending request', 'Connection refused', 'scope',
+        'not enrolled', 'already has an attempt', 'invalid', 'unauthorized', 'not allowed'];
+      const marks = [...new Set(output.match(/(?:TS\d{4}|affinity\.test\.ts:\d+:\d+|\d+ passed|\d+ failed|\d+ filtered out|HTTP [45]\d\d)/g) ?? [])];
+      console.log('Sender diagnostics', status, tags.filter(t => output.includes(t)), marks);
+    }
     for (const name of names) {
       console.log(output.includes(name) ? 'Collected' : 'Missing', name);
       check(output.includes(name));
