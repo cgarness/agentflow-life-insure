@@ -1,3 +1,9 @@
+## December 31, 2026 Pacific · Item 04 · Isolated installation rehearsal prepared
+
+Chris approved the five-file test branch test/v1-04-install-58c39713 at 58c39713, including test-runner corrections. Codex added .github/workflows/v1-04-installation.yml, scripts/tests/v1-04-installation.py and scripts/tests/v1-04-fixtures.sql and updated implementation_plan.md and WORK_LOG.md. Static syntax and file inventory checked. The workflow compares empty and populated installations, records environment-only refusals, and checks two-agency data and catalog equivalence in disposable containers.
+
+No application or migration file edits, live SQL changes, release, provider activity, settings changes or merge. Historical evidence stays outside the test inputs. Await runtime results and comparisons. Any product remedy requires separate review.
+
 ## December 31, 2026 Pacific · Item 03 · Dialer test page startup
 
 [Run 53029599892](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029599892) passed 25 of 26 test jobs. The calendar correction worked. Both dialer attempts timed out waiting for the initial Load synthetic queue button, before the queue was exercised. The preceding revision passed the same dialer script. The aggregate and owner decision correctly refused incomplete evidence. The browser and extended stages passed both signed-in agency journeys with zero sends.

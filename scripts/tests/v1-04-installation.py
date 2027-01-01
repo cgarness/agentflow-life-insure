@@ -1,0 +1,272 @@
+"""Item 04. Disposable, network-isolated comparisons. No hosted connection parameter."""
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import time
+
+ROOT = Path("supabase/migrations")
+OPS = Path("supabase/ops")
+SEED = Path("supabase/seed_reference/bootstrap_reference_data.sql")
+FIXTURE = Path("scripts/tests/v1-04-fixtures.sql")
+PG = "supabase/postgres:17.6.1.063"
+AUTH = "supabase/gotrue:v2.177.0"
+# These immutable one-time operations must refuse an empty installation.
+# Do not create provider credentials, events, mappings or activation records.
+REFUSALS = {
+    "20261008024220": ("P0002", "query returned no rows"),
+    "20261008033044": ("P0001", "Expected paused CG Financial five-sender policy"),
+    "20261008035004": ("P0002", "query returned no rows"),
+    "20261019013824": ("P0001", "agency_or_protection_changed"),
+}
+# Only the three durable schema additions from the seven ancillary SQL sources.
+# The two sales repairs, maintenance scheduling and number cutover are operational.
+# Three other retained receipts have no standalone repository source.
+EXTRA = ["20261109062059_reports_initiated_attempts_and_required_premium.sql",
+         "policy_commission_fidelity_alias.sql", "carrier_resource_links.sql"]
+REPORT_WINDOW = {"20261105120020", "20261105120032", "20261105120043"}
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def docker(*args, env=None, data=None, timeout=120, check=True):
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, input=data,
+                            env=env, timeout=timeout, check=False)
+    if check:
+        require(not result.returncode, "Docker " + args[0] + " failed")
+    return result
+
+
+def inventory():
+    require(os.environ.get("GITHUB_REF") == "refs/heads/test/v1-04-install-58c39713"
+            and os.environ.get("GITHUB_ACTIONS") == "true"
+            and not any(os.getenv(k) for k in ("PGHOST", "DATABASE_URL", "DOCKER_HOST", "DOCKER_CONTEXT")),
+            "Dedicated GitHub test runner required")
+    files = sorted(ROOT.glob("*.sql"))
+    ids = [p.name.split("_", 1)[0] for p in files]
+    require(len(set(ids)) == len(files) == 163 and ids[0] == "20260806000000"
+            and ids[-12] == "20261224051000" and ids[-1] == "20261230231500"
+            and REFUSALS.keys() <= set(ids) and REPORT_WINDOW <= set(ids), "Inventory drift")
+    print("INPUT 151 earlier + 12 current = 163 top-level files. "
+          "Ten additional records: three schema inputs, four operational, three evidence only.")
+    return files
+
+
+class Stack:
+    def __init__(self, label):
+        self.label = label
+        self.net = "af04-" + label + "-" + secrets.token_hex(6)
+        self.db = self.net + "-db"
+        self.auth = self.net + "-auth"
+        self.created = []
+        self.refused = set()
+        self.applied = 0
+        self.env = dict(os.environ)
+        pw = secrets.token_hex(32)
+        self.env.update(PGPASSWORD=pw, POSTGRES_PASSWORD=pw, GOTRUE_JWT_SECRET=secrets.token_hex(32),
+                        GOTRUE_DB_DATABASE_URL="postgres://supabase_auth_admin:" + pw + "@" + self.db + "/postgres")
+
+    def log(self, *msg):
+        print(self.label, *msg, flush=True)
+
+    def start(self, name, *args):
+        cid = docker("run", "-d", "--network", self.net, "--name", name, "--pull=never",
+                     "--label", "agentflow-test=04", *args, env=self.env).stdout.strip()
+        self.created.append(cid)
+        cfg = json.loads(docker("inspect", "-f", "{{json .NetworkSettings.Networks}}", cid).stdout)
+        require(list(cfg) == [self.net], "Unexpected network")
+
+    def query(self, stmt, name="check", *, admin=False, atomic=False, flags=(), expect=None, wait=False):
+        args = ["exec", "-i", "-e", "PGPASSWORD", "-e", "PGOPTIONS=-c agentflow.synthetic_channels=on",
+                self.db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
+                "-U", "supabase_admin" if admin else "postgres", "-d", "postgres"]
+        if atomic:
+            args.append("-1")
+        r = docker(*args, *flags, "-f", "-", data=stmt, env=self.env, check=False)
+        if wait:
+            return r.returncode == 0 and r.stdout.strip() == "1"
+        if expect and r.returncode == 3 and (expect[0] + ":") in r.stderr and expect[1] in r.stderr:
+            return "guarded"
+        if r.returncode:
+            # Keep data, statements, connection details and error contexts out of public logs.
+            line = re.search(r"psql:<stdin>:(\d+): ERROR:\s+([0-9A-Z]{5}):\s+([^\n]+)", r.stderr)
+            detail = "psql status " + str(r.returncode)
+            if line:
+                reason = re.sub(r"[^a-zA-Z0-9_., ()-]", "", line[3])
+                reason = re.sub(r"[A-Za-z0-9_-]{32,}", "[redacted]", reason)
+                detail = "line " + line[1] + " state " + line[2] + " " + reason[:120]
+            raise RuntimeError(self.label + " " + name + " " + detail)
+        require(not expect, name + " unexpectedly accepted a production-only operation")
+        return r.stdout.strip()
+
+    def prepare(self):
+        self.start(self.db, "-e", "POSTGRES_PASSWORD", PG, "postgres", "-D", "/etc/postgresql",
+                   "-c", "cron.launch_active_jobs=off")
+        for _ in range(90):
+            if self.query("SELECT 1;", admin=True, wait=True):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Postgres startup")
+        self.query(r"""
+\getenv pw PGPASSWORD
+ALTER ROLE postgres PASSWORD :'pw';
+ALTER ROLE supabase_auth_admin PASSWORD :'pw';
+ALTER ROLE authenticator PASSWORD :'pw';
+""", "test roles", admin=True)
+        require(self.query("select current_setting('cron.launch_active_jobs'), current_user, "
+                           "current_setting('is_superuser'),current_setting('server_version_num');")
+                == "off|postgres|off|170006", "Unexpected installer, image or cron state")
+        self.start(self.auth, "-e", "GOTRUE_DB_DATABASE_URL", "-e", "GOTRUE_JWT_SECRET",
+                   "-e", "GOTRUE_DB_DRIVER=postgres", "-e", "GOTRUE_SITE_URL=http://127.0.0.1:8089",
+                   "-e", "API_EXTERNAL_URL=http://127.0.0.1:54340/auth/v1",
+                   "-e", "GOTRUE_API_HOST=0.0.0.0", "-e", "PORT=9999",
+                   "-e", "GOTRUE_JWT_ADMIN_ROLES=service_role", "-e", "GOTRUE_JWT_AUD=authenticated",
+                   "-e", "GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated", AUTH)
+        for _ in range(60):
+            if self.query("SELECT 1 WHERE to_regclass('auth.sessions') IS NOT NULL;", admin=True, wait=True):
+                if docker("exec", self.auth, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9999/health",
+                          check=False).returncode == 0:
+                    break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Local Auth readiness")
+        docker("stop", "-t", "3", self.auth)
+        # Same schema-only Storage fixture as e2e/automations-local/upgrade.sh.
+        self.query("""
+CREATE TABLE IF NOT EXISTS storage.buckets(id text PRIMARY KEY, name text NOT NULL, public boolean,
+    file_size_limit bigint, allowed_mime_types text[]);
+CREATE TABLE IF NOT EXISTS storage.objects(id uuid PRIMARY KEY, name text NOT NULL,
+    bucket_id text NOT NULL, owner uuid);
+ALTER TABLE storage.objects OWNER TO postgres;
+ALTER TABLE storage.buckets OWNER TO postgres;
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+""", "empty storage fixture", admin=True)
+        self.log("READY empty application database; non-superuser installer; scheduler off; internal network")
+
+    def apply(self, path):
+        sql = path.read_text()
+        self.query(sql, path.name, atomic=not bool(re.search(r"^BEGIN;\s*$", sql, re.M | re.I)))
+
+    def migrate(self, path):
+        v = path.name.split("_")[0]
+        if v in REFUSALS:
+            self.query(path.read_text(), path.name, atomic=v != "20261008024220", expect=REFUSALS[v])
+            self.refused.add(v)
+            self.log("GUARDED", v, REFUSALS[v][0], "excluded from portable setup")
+            if v == "20261019013824":
+                # The next migration consumes this inert job. No activation or secret is loaded.
+                command = path.read_text().split("$job$")[1]
+                require(hashlib.md5(command.encode()).hexdigest() == "00cc7e5adf58d661d709c2df08a07196",
+                        "Schedule changed")
+                self.query("SELECT cron.schedule('uv-profile-sync-every-minute','* * * * *',$job$"
+                           + command + "$job$);", "inert schedule", atomic=True)
+            return
+        if v in REPORT_WINDOW:
+            self.apply(OPS / "reports_v3_disable.sql")
+        if v == "20261105120016":
+            self.query("SET lock_timeout='2s';\n" + path.read_text(), path.name)
+            require(self.query("select indisready and indisvalid from pg_index where indexrelid="
+                               "'public.report_v3_calls_org_campaign_lead'::regclass;") == "t", "Concurrent index")
+        else:
+            self.apply(path)
+        if v == "20261105120044":
+            self.apply(OPS / "reports_v3_disable.sql")
+            self.apply(ROOT / "pending" / EXTRA[0])
+            self.apply(OPS / "reports_cleanup_enable.sql")
+            for filename in EXTRA[1:]:
+                self.apply(ROOT / "pending" / filename)
+            self.log("Reports packages A-D, 3.4 enable, carrier links and Fidelity alias applied")
+        self.applied += 1
+        if self.applied % 35 == 0:
+            self.log("Applied", self.applied, "top-level inputs")
+
+    def fixture(self, seed):
+        data = self.query(FIXTURE.read_text(), "fixture seed=" + str(seed),
+                          flags=("-v", "isolated=1", "-v", "seed=" + str(seed)))
+        require(re.fullmatch("[0-9a-f]{64}", data), "Malformed fixture result")
+        self.log("PASS two-agency fixture", "created" if seed else "preserved",
+                 "including owner, message, sale, policy, STOP and role visibility")
+        return data
+
+    def snapshot(self):
+        require(self.query("select private.report_v3_basis_flags()->>'contract_version',"
+                           "exists(select from pg_trigger where tgname='wins_require_new_policy_sale_premium'),"
+                           "current_setting('cron.launch_active_jobs'), (select count(*) from cron.job_run_details);")
+                == "3.4.0|t|off|0", "Reports contract or schedule execution")
+        area = self.query("select area_code,state from public.area_code_mapping order by 1,2;")
+        pairs = re.findall(r"\('(\d{3})', '([A-Za-z ]+)'\)", SEED.read_text())
+        require(len(pairs) == 324 and area.splitlines() == sorted(a+"|"+b for a,b in pairs),
+                "Area-code lookup mismatch")
+        jobs = self.query("select jobname,schedule,active,md5(command) from cron.job order by 1,2,3,4;")
+        require(self.query("select count(*) from public.sms_dispatches;") == "0", "Unexpected SMS work")
+        self.log("PASS 324 reference pairs; Reports 3.4; SMS work 0; inert schedule count", len(jobs.splitlines()))
+        self.log("Operational differences: configuration tables with RLS enabled, repair table present, "
+                 "phone cutover trigger enabled",
+                 self.query("select (select count(*) from pg_class where oid in ('public.app_config'::regclass,"
+                            "'public.webhook_debug_log'::regclass) and relrowsecurity), "
+                            "to_regclass('private.reporting_sale_repair_events') is not null, "
+                            "exists(select from pg_trigger where tgname='enqueue_phone_number_setup' "
+                            "and tgenabled in ('O','A'));"))
+        rows = self.query(Path("scripts/fingerprint.sql").read_text(), "catalog rows")
+        rollup = self.query(Path("scripts/fingerprint_rollup.sql").read_text(), "catalog summary")
+        require({"policy","rls","trigger","function","grants","colacl","index","constraint"}
+                <= {l.split("|")[0] for l in rollup.splitlines()}, "Missing catalog categories")
+        return rows, rollup, jobs, area
+
+    def exercise(self, files):
+        docker("network", "create", "--internal", self.net)
+        try:
+            require(docker("network", "inspect", "-f", "{{.Internal}}", self.net).stdout.strip() == "true",
+                    "Expected internal network")
+            self.prepare()
+            for p in files[:-12]:
+                self.migrate(p)
+            require(self.refused == set(REFUSALS) and self.applied == 147, "Unexpected pre-upgrade coverage")
+            self.apply(SEED)
+            if self.label == "upgrade":
+                old = self.fixture(1)
+            for p in files[-12:]:
+                self.migrate(p)
+            require(self.applied == 159, "Incomplete final sequence")
+            if self.label == "upgrade":
+                require(old == self.fixture(0), "Full-row data changed in the 12-table upgrade sample")
+                self.log("PASS unchanged full-row digest across 12 populated tables after 12 upgrades")
+            else:
+                old = self.fixture(1)
+            self.apply(Path("supabase/tests/invitation_management_access.sql"))
+            require(old == self.fixture(0), "Invitation rollback changed fixture data")
+            self.log("PASS invitation management regression and rollback")
+            return self.snapshot()
+        finally:
+            for cid in reversed(self.created):
+                docker("rm", "-fv", cid, check=False)
+            docker("network", "rm", self.net)
+            self.log("Removed isolated containers and network")
+
+
+def main():
+    files = inventory()
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        tasks = [pool.submit(Stack(label).exercise, files) for label in ("clean", "upgrade")]
+        concurrent.futures.wait(tasks)
+        errors = [str(t.exception()) for t in tasks if t.exception()]
+        require(not errors, " / ".join(errors))
+        clean, upgrade = [t.result() for t in tasks]
+    for key, a, b in zip(("catalog rows", "catalog rollup", "schedules", "reference data"), clean, upgrade):
+        require(a == b, "Differences between clean and populated paths in " + key)
+    for row in clean[1].splitlines():
+        print("CATALOG", row)
+    print("PASS isolated procedure: 159 top-level files + 3 ancillary schema inputs; catalogs, schedules and reference data agree")
+    print("HOLD unattended installation: four environment-only files refused as expected. Hosted parity is a separate review.")
+
+
+if __name__ == "__main__":
+    main()

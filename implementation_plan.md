@@ -1,3 +1,15 @@
+# Item 04 · Isolated clean installation and populated upgrade
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex verification on test/v1-04-install-58c39713 at main 58c397134d4045afef68a936bd7f8aa83f25786d.
+
+Chris approved this test branch, its runs and test corrections in exactly five paths. Use .github/workflows/v1-04-installation.yml for isolated Linux runners and checks, scripts/tests/v1-04-installation.py for the ordered comparison, scripts/tests/v1-04-fixtures.sql for synthetic records and role assertions, implementation_plan.md for the plan and WORK_LOG.md for status. No PR, merge, production or settings changes, private uploads or provider traffic. Automatic branch previews can build. Preserve the secondary site hold and passive Sheets verification.
+
+1. Pin the reviewed base and reject any out-of-scope diff. Use GitHub read-only checkout. Limit Postgres and Auth to isolated networks with disposable credentials, no published ports and scheduler execution disabled. Install through the non-superuser postgres role. Storage is schema only.
+2. Verify the top-level sequence. Record the first guarded stock refusal. Check each of the four historical environment-only operations for its specific refusal on empty application data. Continue separately with the portable setup and only the inert schedule consumed by the next migration. Never recreate the real provider events, activate real services, patch applied SQL or rewrite hosted history.
+3. Include all Reports stages with the concurrent index and release controls, all three invitation changes and the separate Reports 3.4, Fidelity alias and carrier-link schema inputs. Account for the two case-specific repairs, operational schedule and number cutover outside the top-level manifest. Preserve the three historical evidence records separately. Report any missing durable state, including the Dec 1 containment and audit objects.
+4. Install independently twice. The clean route completes the final twelve inputs before inserting synthetic application records. The populated route inserts two isolated agencies before those twelve inputs. Check unchanged full-row data, independent access, sales, messages, ownership, opt-outs, invitation rollback and zero sending. Compare full catalog rows, aggregate fingerprints, inert schedules and every reference pair. A successful isolated comparison alone cannot establish hosted equivalence or unattended installation.
+5. Run root TypeScript, typecheck and release checks. Record failures, retain the first refusal and rerun approved test corrections. Keep any product repair separate. Remove disposable environments. Verify the exact branch, current main and live assignments before handoff.
+
 # Item 03 · Pull request verification and owner sign-off
 
 December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · Branch test/v1-03-b367162c
