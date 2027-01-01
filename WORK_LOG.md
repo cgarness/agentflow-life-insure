@@ -1,3 +1,7 @@
+## December 31, 2026 Pacific · Item 04 · Identify differing installation catalog rows
+
+The [first run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53066554945/job/164323859812) confirmed the four guarded refusals, both synthetic agency fixtures, sale and STOP retention, all twelve sampled tables, invitation rollback, Reports 3.4, 324 reference pairs and no SMS work. Both stacks were removed. The catalog equality check failed before reporting which rows differed. Add bounded structural diagnostics to scripts/tests/v1-04-installation.py while preserving the comparison and failure condition. This log is the only other change. No hosted changes or deployment.
+
 ## December 31, 2026 Pacific · Item 04 · Isolated installation rehearsal prepared
 
 Chris approved the five-file test branch test/v1-04-install-58c39713 at 58c39713, including test-runner corrections. Codex added .github/workflows/v1-04-installation.yml, scripts/tests/v1-04-installation.py and scripts/tests/v1-04-fixtures.sql and updated implementation_plan.md and WORK_LOG.md. Static syntax and file inventory checked. The workflow compares empty and populated installations, records environment-only refusals, and checks two-agency data and catalog equivalence in disposable containers.

@@ -1,4 +1,5 @@
 """Item 04. Disposable, network-isolated comparisons. No hosted connection parameter."""
+from collections import Counter
 import concurrent.futures
 import hashlib
 import json
@@ -74,7 +75,7 @@ class Stack:
                         GOTRUE_DB_DATABASE_URL="postgres://supabase_auth_admin:" + pw + "@" + self.db + "/postgres")
 
     def log(self, *msg):
-        print(self.label, *msg, flush=True)
+        print(" ".join(map(str, (self.label, *msg))), flush=True)
 
     def start(self, name, *args):
         cid = docker("run", "-d", "--network", self.net, "--name", name, "--pull=never",
@@ -219,7 +220,11 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
         rollup = self.query(Path("scripts/fingerprint_rollup.sql").read_text(), "catalog summary")
         require({"policy","rls","trigger","function","grants","colacl","index","constraint"}
                 <= {l.split("|")[0] for l in rollup.splitlines()}, "Missing catalog categories")
-        return rows, rollup, jobs, area
+        # Separately identify any differing structural rows. No definitions or stored data in logs.
+        spec = Path("scripts/fingerprint.sql").read_text().split("select kind||")[0]
+        keys = self.query(spec + "select json_build_array(kind,identity,detail) from fp order by 1::text;",
+                          "catalog diagnostics")
+        return rows, rollup, jobs, area, Counter(keys.splitlines())
 
     def exercise(self, files):
         docker("network", "create", "--internal", self.net)
@@ -260,10 +265,25 @@ def main():
         errors = [str(t.exception()) for t in tasks if t.exception()]
         require(not errors, " / ".join(errors))
         clean, upgrade = [t.result() for t in tasks]
+    mismatches = []
     for key, a, b in zip(("catalog rows", "catalog rollup", "schedules", "reference data"), clean, upgrade):
-        require(a == b, "Differences between clean and populated paths in " + key)
+        if a != b:
+            mismatches.append(key)
     for row in clean[1].splitlines():
         print("CATALOG", row)
+    for label, a, b in (("clean", clean, upgrade), ("upgrade", upgrade, clean)):
+        for row in sorted(set(a[1].splitlines()) - set(b[1].splitlines())):
+            print("ROLLUP", label, row)
+        changes = a[4] - b[4]
+        print("STRUCTURE", label, sum(changes.values()), "different objects")
+        for row in sorted(changes)[:40]:
+            kind, identity, detail = json.loads(row)
+            # Catalog identity, never ACL text or a function body.
+            key = re.sub(r"[^A-Za-z0-9_ .(),|:-]", "?", identity or "")[:165]
+            print("DIFF", label, kind, key, hashlib.sha256(str(detail).encode()).hexdigest()[:16])
+        for row in sorted(set(a[2].splitlines()) - set(b[2].splitlines())):
+            print("SCHEDULE DIFF", label, hashlib.sha256(row.encode()).hexdigest()[:16])
+    require(not mismatches and clean[4] == upgrade[4], "Different: " + ", ".join(mismatches))
     print("PASS isolated procedure: 159 top-level files + 3 ancillary schema inputs; catalogs, schedules and reference data agree")
     print("HOLD unattended installation: four environment-only files refused as expected. Hosted parity is a separate review.")
 
