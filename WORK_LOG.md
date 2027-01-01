@@ -1,3 +1,33 @@
+## December 31, 2026 Pacific · Item 04 · Corrected rebuild order and protections
+
+Chris approved fixing the instructions and testing them again on the existing isolated branch. Codex updated implementation_plan.md with the operator procedure, scripts/tests/v1-04-installation.py with one ordered inventory used by the offline preview and both runs, scripts/tests/v1-04-fixtures.sql with pre-seed and isolation assertions, .github/workflows/v1-04-installation.yml with offline verification, and WORK_LOG.md.
+
+Exclude the four historical agency operations and the synthetic pilot from execution. Keep only the verified audit schema fragment and reproduce the existing two-table protections before data. Keep the scheduler off, pause every local job and check the provider gates. Review both jobs and compare against read-only catalog evidence. No applied migration files changed. No live target, merge, deployment, credential import or service activation.
+
+## December 31, 2026 Pacific · Item 04 · Verify grant ordering and inert schedule definitions on a repeat run
+
+[Both isolated paths passed](https://github.com/cgarness/agentflow-life-insure/actions/runs/53067411971/job/164326686396) at 9c945bbc. All 159 portable files plus three ancillary schema inputs installed on both paths. Four environment-only operations refused, starting at 20261008024220. Retained all twelve sample tables, two-agency access, ownership, sales and STOP. The only raw structural difference was the verified installation clock. All 17 adjusted categories, 324 reference pairs, job metadata and trigger states agreed. No provider work or scheduled execution.
+
+A bare new install still differs from the deployed service. Keep release on hold for the separate configuration protections, historical audit schema, service settings and grants. Repeat with synthetic privilege digests to distinguish order-only differences from actual grants. Updated only scripts/tests/v1-04-installation.py and WORK_LOG.md. No live changes, provider connections, merge or deployment.
+
+## December 31, 2026 Pacific · Item 04 · Verify the installation-specific clock value
+
+[Run 53067039427](https://github.com/cgarness/agentflow-life-insure/actions/runs/53067039427/job/164325460875) reproduced the four guarded refusals. Both routes applied all other 159 top-level files and three ancillary schema inputs. The populated route preserved all 12 sampled tables. The single differing object was public.contact_history_capture_info(). Migration 20261003192907 explicitly embeds clock_timestamp() in the SQL definition. Keep raw comparisons visible. Verify the original body against the pinned template and installation window on each database before comparing a second set of fingerprints with only that literal normalized. Also compare trigger enable states. Updated scripts/tests/v1-04-installation.py, implementation_plan.md and this log. Run the full comparison and checks again. No product edits, live SQL changes, release or provider activity.
+
+## December 31, 2026 Pacific · Item 04 · Wait for the final database listener before installation
+
+The [second runner](https://github.com/cgarness/agentflow-life-insure/actions/runs/53066831150/job/164324772424) reached the local socket but the installer could not inspect the cron setting, so both paths stopped before migration. Match the established runner's TCP readiness check and require that the non-superuser installer can confirm scheduling is off before proceeding. No elevated installer permissions. The first run's release checks passed. Only scripts/tests/v1-04-installation.py and this log changed. No live effects.
+
+## December 31, 2026 Pacific · Item 04 · Identify differing installation catalog rows
+
+The [first run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53066554945/job/164323859812) confirmed the four guarded refusals, both synthetic agency fixtures, sale and STOP retention, all twelve sampled tables, invitation rollback, Reports 3.4, 324 reference pairs and no SMS work. Both stacks were removed. The catalog equality check failed before reporting which rows differed. Add bounded structural diagnostics to scripts/tests/v1-04-installation.py while preserving the comparison and failure condition. This log is the only other change. No hosted changes or deployment.
+
+## December 31, 2026 Pacific · Item 04 · Isolated installation rehearsal prepared
+
+Chris approved the five-file test branch test/v1-04-install-58c39713 at 58c39713, including test-runner corrections. Codex added .github/workflows/v1-04-installation.yml, scripts/tests/v1-04-installation.py and scripts/tests/v1-04-fixtures.sql and updated implementation_plan.md and WORK_LOG.md. Static syntax and file inventory checked. The workflow compares empty and populated installations, records environment-only refusals, and checks two-agency data and catalog equivalence in disposable containers.
+
+No application or migration file edits, live SQL changes, release, provider activity, settings changes or merge. Historical evidence stays outside the test inputs. Await runtime results and comparisons. Any product remedy requires separate review.
+
 ## December 31, 2026 Pacific · Item 03 · Dialer test page startup
 
 [Run 53029599892](https://github.com/cgarness/agentflow-life-insure/actions/runs/53029599892) passed 25 of 26 test jobs. The calendar correction worked. Both dialer attempts timed out waiting for the initial Load synthetic queue button, before the queue was exercised. The preceding revision passed the same dialer script. The aggregate and owner decision correctly refused incomplete evidence. The browser and extended stages passed both signed-in agency journeys with zero sends.

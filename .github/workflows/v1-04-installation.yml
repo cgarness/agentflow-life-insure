@@ -1,0 +1,67 @@
+name: Item 04 isolated installation
+on:
+  push:
+    branches: [test/v1-04-install-58c39713]
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_BASE: 58c397134d4045afef68a936bd7f8aa83f25786d
+  VITE_SUPABASE_URL: https://agentflow-test.invalid
+  VITE_SUPABASE_ANON_KEY: synthetic-test-only
+
+jobs:
+  installation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the approved tree and exact scope
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/test/v1-04-install-58c39713
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$RELEASE_BASE^{tree}")" = 55b888141c7175c496b9eab0686474f52b3aac3d
+          git merge-base --is-ancestor "$RELEASE_BASE" HEAD
+          git diff --exit-code --quiet "$RELEASE_BASE" HEAD -- . \
+            ':(exclude).github/workflows/v1-04-installation.yml' \
+            ':(exclude)scripts/tests/v1-04-installation.py' \
+            ':(exclude)scripts/tests/v1-04-fixtures.sql' \
+            ':(exclude)implementation_plan.md' ':(exclude)WORK_LOG.md'
+          test -z "$(git status --porcelain)"
+          test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}"
+          test "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+      - name: Verify rebuild inventory without a database
+        run: |
+          python3 -I scripts/tests/v1-04-installation.py --print-plan > "$RUNNER_TEMP/af04-plan.txt"
+          grep -E '^(Offline|[0-9]+ (exclude|protect|checkpoint|ancillary|verify))' "$RUNNER_TEMP/af04-plan.txt"
+      - name: Prepare database and Auth images without starting any services
+        run: |
+          docker pull supabase/postgres:17.6.1.063
+          docker pull supabase/gotrue:v2.177.0
+      - name: Compare isolated clean and populated paths
+        run: python3 -I -u scripts/tests/v1-04-installation.py --rehearse
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare Deno
+        run: |
+          npm install --prefix "$RUNNER_TEMP/edge-tools" --no-package-lock --no-audit --no-fund deno@2.5.6
+          echo "$RUNNER_TEMP/edge-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: npx tsc --noEmit && npm run typecheck
+      - run: npm run check:release

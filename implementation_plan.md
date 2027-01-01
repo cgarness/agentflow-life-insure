@@ -1,3 +1,44 @@
+# Item 04 · Rebuild an empty AgentFlow database
+
+December 31, 2026 Pacific · Owner Chris Garness · Test branch `test/v1-04-install-58c39713` · Application snapshot `58c397134d4045afef68a936bd7f8aa83f25786d`
+
+Chris approved correcting the rebuild procedure and repeating both isolated tests without changing production. The plan covers only `implementation_plan.md`, `WORK_LOG.md`, `scripts/tests/v1-04-installation.py`, `scripts/tests/v1-04-fixtures.sql` and `.github/workflows/v1-04-installation.yml`. Keep all applied SQL, the archive, hosted history, existing service controls and live domains unchanged. No merge or production release.
+
+## Operator procedure
+
+**Start with a new, isolated database.** For this revision, use the ordered plan below. Running the entire migration directory would repeat business operations from a particular agency. A rebuild creates a database structure. Restoring the agency's data, files and latest opt-outs requires a separate verified backup and restore exercise.
+
+1. From a clean checkout of the reviewed test revision, run `python3 -I scripts/tests/v1-04-installation.py --print-plan` at the repository root. This command reads files only. Check the inventory before proceeding. It rejects changes to the reviewed SQL inputs. Stop and reconcile the plan if the snapshot changes.
+2. For a full repeat, open the **Item 04 isolated installation** run at the reviewed commit in GitHub Actions. Re-run the installation job, or all jobs to include TypeScript and release checks. It uses the same ordered plan as the preview. No connection string is accepted. The rehearsal creates its own databases and destroys them at the end.
+3. For a future authorized rebuild, prepare the platform on an empty target before exposing the API. Match PostgreSQL 17.6, Auth migrations, extension prerequisites, non-superuser installer rights, Storage, and Realtime. Keep external traffic blocked, scheduler execution off, real credentials absent and provider provisioning paused. The rehearsal covers the Storage schema only. Never point it at a hosted target.
+4. Follow the printed order and fail on the first unexpected error. Start from the guarded baseline. Install the two existing table protections and the empty repair audit schema before introducing any tenant records. Run only the reviewed six-line schema fragment. The rest of that file repairs historical sales and must never run on a new database.
+5. Keep all five excluded inputs out of the execution list. They consist of three agency SMS operations, a synthetic pilot and a specific agency profile activation. The later profile migration needs an exact predecessor schedule. The plan reproduces only that inert metadata inside the same transaction as its replacement, with the scheduler off. No worker credential is supplied.
+6. Use the listed Reports disable and enable stages. Build the concurrent index outside a transaction. Include the separate Reports 3.4 update, Fidelity alias and carrier links. Load the reference bootstrap on disposable systems only. Validate the 324 area-code pairs on a real target through its separately reviewed reference provisioning procedure. Empty configuration values are never usable service credentials.
+7. The printed checkpoint separates the 146 earlier portable migrations from the final twelve. An empty install continues without business data. The independent upgrade test introduces two synthetic agencies at that point. Never replay the earlier stages against a populated database. For a genuine upgrade, verify the starting ledger, backup and applicable unapplied changes separately.
+8. Confirm all three protected tables enforce row security without ordinary application grants, the audit table starts empty, and no pilot organizations or users exist. Keep all installed jobs inactive and the number-setup trigger disabled. Test the two agencies, sales, messages, access boundaries, opt-outs, inventory and rollback. Compare both canonical fingerprints and trigger states. Only the separately verified installation clock may differ.
+9. Keep all services off until the target's own settings and approvals are ready. Verify the managed Realtime publication and default permissions, extension inventory, storage service, and environment-specific job definitions separately. Review schedules for notifications, inbound calls, integrations, resets, retention, SMS and automations. Never copy a prior agency's job, endpoint, credentials or activation. Confirm each operational dependency before enabling it separately.
+10. Record both job results and the deployment hold. The supported path is the reviewed order above. A raw folder replay, production ledger repair, archived migration replay, customer data restoration or provider activation is outside this procedure.
+
+## Acceptance
+
+The clean and upgrade paths must match on catalog rows, grants, triggers and states, policies, local jobs and reference pairs. No scheduled work or SMS may run. The upgrade must preserve the twelve measured tables and agency boundaries. A failed assertion stops the test. Remove only the disposable resources and keep live services untouched.
+
+# Item 04 · Verification update for the time of installation
+
+The first two completed database comparisons found different raw catalogs. [The diagnostic run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53067039427/job/164325460875) found exactly one different function, contact_history_capture_info. The immutable migration captures the actual database clock at installation. Verify the precise source template, time window, owner and execution mode, then compare entire definitions and ACLs with just that literal normalized. Keep raw observations and reject any other differences. Enabled trigger states are checked separately from trigger definitions. Re-run on the same isolated targets from empty databases. The approved branch and file scope below remain unchanged.
+
+# Item 04 · Isolated clean installation and populated upgrade
+
+December 31, 2026 Pacific · Owner Chris Garness · Codex verification on test/v1-04-install-58c39713 at main 58c397134d4045afef68a936bd7f8aa83f25786d.
+
+Chris approved this test branch, its runs and test corrections in exactly five paths. Use .github/workflows/v1-04-installation.yml for isolated Linux runners and checks, scripts/tests/v1-04-installation.py for the ordered comparison, scripts/tests/v1-04-fixtures.sql for synthetic records and role assertions, implementation_plan.md for the plan and WORK_LOG.md for status. No PR, merge, production or settings changes, private uploads or provider traffic. Automatic branch previews can build. Preserve the secondary site hold and passive Sheets verification.
+
+1. Pin the reviewed base and reject any out-of-scope diff. Use GitHub read-only checkout. Limit Postgres and Auth to isolated networks with disposable credentials, no published ports and scheduler execution disabled. Install through the non-superuser postgres role. Storage is schema only.
+2. Verify the top-level sequence. Record the first guarded stock refusal. Check each of the four historical environment-only operations for its specific refusal on empty application data. Continue separately with the portable setup and only the inert schedule consumed by the next migration. Never recreate the real provider events, activate real services, patch applied SQL or rewrite hosted history.
+3. Include all Reports stages with the concurrent index and release controls, all three invitation changes and the separate Reports 3.4, Fidelity alias and carrier-link schema inputs. Account for the two case-specific repairs, operational schedule and number cutover outside the top-level manifest. Preserve the three historical evidence records separately. Report any missing durable state, including the Dec 1 containment and audit objects.
+4. Install independently twice. The clean route completes the final twelve inputs before inserting synthetic application records. The populated route inserts two isolated agencies before those twelve inputs. Check unchanged full-row data, independent access, sales, messages, ownership, opt-outs, invitation rollback and zero sending. Compare full catalog rows, aggregate fingerprints, inert schedules and every reference pair. A successful isolated comparison alone cannot establish hosted equivalence or unattended installation.
+5. Run root TypeScript, typecheck and release checks. Record failures, retain the first refusal and rerun approved test corrections. Keep any product repair separate. Remove disposable environments. Verify the exact branch, current main and live assignments before handoff.
+
 # Item 03 · Pull request verification and owner sign-off
 
 December 31, 2026 Pacific · Chris Garness, owner · Codex, verification · Branch test/v1-03-b367162c
