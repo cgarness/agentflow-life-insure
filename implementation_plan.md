@@ -1,3 +1,15 @@
+# Item 05 · Isolated recovery rehearsal
+
+December 31, 2026 Pacific · Owner Chris Garness · Branch `test/v1-05-recovery-1d7f1b10` · Base `1d7f1b10e31e747109bbbe4f1cad44fda368fb6b`
+
+Chris approved a synthetic two-agency rehearsal on the test branch. Scope is implementation_plan.md, WORK_LOG.md, .github/workflows/v1-05-recovery.yml, scripts/tests/v1-05-recovery.py, scripts/tests/v1-05-fixtures.sql and scripts/tests/v1-05-storage.mjs only. Preserve the current application and existing tests. Keep item 01 passive. No customer information, hosted clone, real provider, production changes, PR, merge or activation.
+
+1. Check the approved base and changes. Pull pinned dependencies, isolate local services before loading data and verify no outside routes, credentials, exposed ports, dispatch or scheduled work. Reuse the item 04 inventory and item 09 local Storage model.
+2. Set up two fictional agencies with the same phone, related lead, sale, policy, note, call, voicemail, access and consent records. Store playable audio and an attachment. Capture database rows and actual file bytes independently with checksums. Compare the parsed artifacts with the frozen source, including full rows in both directions.
+3. Retain independent synthetic evidence of later opt-outs, revocation, deletion, callbacks and send outcomes. Make the source inaccessible and start the outage clock. Recover from the archives to an empty, separate target. Compare all scoped rows and file contents before reconciliation. Keep original sessions invalid.
+4. Reconcile later restrictions twice and check held, accepted and eligible offline decisions. Require zero duplicate actions, cross-agency disclosures or external sends. Verify access with authenticated identities, check expiry and removal, play media and open the document. Require failure for missing, corrupt or misattributed bytes and incomplete evidence.
+5. Report the latest consistent recovered point, missing work, actual duration, comparison with proposed one-hour loss and four-hour restoration limits, failures, held work and cleanup. Run npx tsc --noEmit, npm run typecheck and npm run check:release. Retain sanitized evidence only. A synthetic pass cannot verify hosted recovery or real file backup coverage. Keep item 05 open for outstanding proof.
+
 # Item 04 · Rebuild an empty AgentFlow database
 
 December 31, 2026 Pacific · Owner Chris Garness · Test branch `test/v1-04-install-58c39713` · Application snapshot `58c397134d4045afef68a936bd7f8aa83f25786d`

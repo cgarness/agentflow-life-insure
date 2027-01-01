@@ -1,3 +1,9 @@
+## December 31, 2026 Pacific · Item 05 · Isolated recovery rehearsal in progress
+
+Owner Chris Garness approved the six-file test branch test/v1-05-recovery-1d7f1b10 from 1d7f1b10 and isolated runs. Updated implementation_plan.md and WORK_LOG.md. Added .github/workflows/v1-05-recovery.yml, scripts/tests/v1-05-recovery.py, scripts/tests/v1-05-fixtures.sql and scripts/tests/v1-05-storage.mjs. The new job uses two synthetic agencies, typed data exports, an independent media archive, fresh local sessions and a synthetic post-cutoff event journal. Recheck row equivalence, access, timing, media, STOPs, held receipts and cleanup. No changes to application code, applied migrations or existing tests.
+
+Local checks passed for workflow syntax, the runner refusal outside its own branch job, nine generated media fixtures and archive rejection controls. The paired database run and release checks remain pending. No live database actions, calls, real sends or releases. The rehearsal cannot verify production backup completeness. Keep real file coverage and provider reconciliation evidence open.
+
 ## December 31, 2026 Pacific · Item 04 · Corrected rebuild order and protections
 
 Chris approved fixing the instructions and testing them again on the existing isolated branch. Codex updated implementation_plan.md with the operator procedure, scripts/tests/v1-04-installation.py with one ordered inventory used by the offline preview and both runs, scripts/tests/v1-04-fixtures.sql with pre-seed and isolation assertions, .github/workflows/v1-04-installation.yml with offline verification, and WORK_LOG.md.
