@@ -293,7 +293,38 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
                 if row.startswith("function|"):
                     self.log("CANONICAL",row)
             self.log("TRIGGER_FLAGS",hashlib.sha256(flags.encode()).hexdigest())
-        return rows, rollup, jobs, area, Counter(keys.splitlines()), canonical_rows, canonical_rollup, flags
+        # Compare synthetic grants by role/privilege as well as literal ACL order.
+        # Keep the provider reference outside this job. Emit only hashes from the local image.
+        signatures = self.query("""
+WITH inventory AS (
+ SELECT 'grants' as kind, n.nspname||'.'||c.relname AS id, c.relacl::text AS raw,
+ coalesce(c.relacl, acldefault('r',c.relowner)) as permissions
+ FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
+ WHERE n.nspname IN ('public','private') AND c.relkind IN ('r','v','m')
+ UNION ALL
+ SELECT 'defacl',d.defaclrole::regrole::text||'|'||coalesce(d.defaclnamespace::regnamespace::text,'GLOBAL')
+ ||'|'||d.defaclobjtype::text,d.defaclacl::text,d.defaclacl FROM pg_default_acl d
+ ), fingerprints AS (
+ SELECT kind,id,coalesce(raw,'-') AS source,
+ coalesce((SELECT string_agg(grantor::regrole::text||'|'||grantee::regrole::text||'|'||
+ privilege_type||'|'||is_grantable::text,',' ORDER BY grantor::regrole::text,grantee::regrole::text,privilege_type,is_grantable)
+ FROM aclexplode(permissions)),'-') AS normalized
+ FROM inventory
+ UNION ALL
+ SELECT 'schedule',jobname,schedule,active::text FROM cron.job
+ )
+ SELECT kind,
+ left(encode(sha256(convert_to(kind||'|'||id,'UTF8')),'hex'),24) AS key_hash,
+ left(encode(sha256(convert_to(source,'UTF8')),'hex'),24) AS source_hash,
+ left(encode(sha256(convert_to(normalized,'UTF8')),'hex'),24) AS normalized_hash
+ FROM fingerprints ORDER BY kind,id;
+""", "privilege and schedule comparison")
+        if self.label == "clean":
+            for value in signatures.splitlines():
+                require(re.fullmatch(r"(grants|defacl|schedule)(?:\|[0-9a-f]{24}){3}",value),
+                        "Unexpected comparison output")
+                self.log("METADATA",value)
+        return rows, rollup, jobs, area, Counter(keys.splitlines()), canonical_rows, canonical_rollup, flags, signatures
 
     def exercise(self, files):
         docker("network", "create", "--internal", self.net)
