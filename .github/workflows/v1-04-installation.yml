@@ -35,12 +35,16 @@ jobs:
           test -z "$(git status --porcelain)"
           test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}"
           test "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+      - name: Verify rebuild inventory without a database
+        run: |
+          python3 -I scripts/tests/v1-04-installation.py --print-plan > "$RUNNER_TEMP/af04-plan.txt"
+          grep -E '^(Offline|[0-9]+ (exclude|protect|checkpoint|ancillary|verify))' "$RUNNER_TEMP/af04-plan.txt"
       - name: Prepare database and Auth images without starting any services
         run: |
           docker pull supabase/postgres:17.6.1.063
           docker pull supabase/gotrue:v2.177.0
       - name: Compare isolated clean and populated paths
-        run: python3 -I -u scripts/tests/v1-04-installation.py
+        run: python3 -I -u scripts/tests/v1-04-installation.py --rehearse
 
   checks:
     runs-on: ubuntu-24.04

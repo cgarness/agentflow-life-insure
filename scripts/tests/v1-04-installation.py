@@ -1,5 +1,6 @@
 """Item 04. Disposable, network-isolated comparisons. No hosted connection parameter."""
 from collections import Counter
+import argparse
 import concurrent.futures
 from datetime import datetime
 import hashlib
@@ -17,17 +18,33 @@ SEED = Path("supabase/seed_reference/bootstrap_reference_data.sql")
 FIXTURE = Path("scripts/tests/v1-04-fixtures.sql")
 PG = "supabase/postgres:17.6.1.063"
 AUTH = "supabase/gotrue:v2.177.0"
-# These immutable one-time operations must refuse an empty installation.
-# Do not create provider credentials, events, mappings or activation records.
-REFUSALS = {
-    "20261008024220": ("P0002", "query returned no rows"),
-    "20261008033044": ("P0001", "Expected paused CG Financial five-sender policy"),
-    "20261008035004": ("P0002", "query returned no rows"),
-    "20261019013824": ("P0001", "agency_or_protection_changed"),
+# Exclude one-time provider and pilot data *before* opening any SQL file for execution.
+EXCLUDED = {
+    "20261008024220": "historic signed number events",
+    "20261008033044": "historic SMS recovery",
+    "20261008035004": "agency-specific SMS activation",
+    "20261019005810": "reserved pilot organizations",
+    "20261019013824": "agency-specific profile activation",
 }
-# Only the three durable schema additions from the seven ancillary SQL sources.
-# The two sales repairs, maintenance scheduling and number cutover are operational.
-# Three other retained receipts have no standalone repository source.
+REPAIR = OPS / "reporting-accuracy/pending/20261004062328_reviewed_missing_policy_sales.sql"
+AUDIT_HASH = "13522faf8ede8f2facb0525c2943cb956e448d7df2ff015836a9b4b19c037b7b"
+INPUT_HASH = "6f91d79516d1347a0f195d204e036ce49fec69c76e6ce46759e028d56d19bea0"
+# The other ancillary files are historical evidence, never part of the install.
+ARCHIVAL = [OPS / "reporting-accuracy/pending/20261004062851_reviewed_legacy_policy_links.sql",
+            ROOT / "pending/20261025120100_google_sheets_push_maintenance_schedule.sql",
+            ROOT / "pending/20261121040203_enable_phone_number_setup.sql"]
+# Reproduce the existing protection on a fresh, isolated stack. No new policies or live repair.
+PROTECT = """
+ALTER TABLE public.app_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhook_debug_log ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.app_config, public.webhook_debug_log FROM PUBLIC, anon, authenticated;
+"""
+EXPECTED_JOBS = {
+    "inbound-notify-sweep": "*/2 * * * *",
+    "inbound-route-attempt-sweep": "*/2 * * * *",
+    "platform-admin-notify-every-minute": "* * * * *",
+    "uv-profile-sync-every-minute": "* * * * *",
+}
 EXTRA = ["20261109062059_reports_initiated_attempts_and_required_premium.sql",
          "policy_commission_fidelity_alias.sql", "carrier_resource_links.sql"]
 REPORT_WINDOW = {"20261105120020", "20261105120032", "20261105120043"}
@@ -46,19 +63,83 @@ def docker(*args, env=None, data=None, timeout=120, check=True):
     return result
 
 
+def audit_schema():
+    # Immutable source, stop before the first business-data repair statement.
+    sql = b"".join(REPAIR.read_bytes().splitlines(keepends=True)[6:12])
+    require(hashlib.sha256(sql).hexdigest() == AUDIT_HASH, "Audit schema fragment changed")
+    return sql.decode()
+
+
 def inventory():
-    require(os.environ.get("GITHUB_REF") == "refs/heads/test/v1-04-install-58c39713"
-            and os.environ.get("GITHUB_ACTIONS") == "true"
-            and not any(os.getenv(k) for k in ("PGHOST", "DATABASE_URL", "DOCKER_HOST", "DOCKER_CONTEXT")),
-            "Dedicated GitHub test runner required")
     files = sorted(ROOT.glob("*.sql"))
-    ids = [p.name.split("_", 1)[0] for p in files]
-    require(len(set(ids)) == len(files) == 163 and ids[0] == "20260806000000"
-            and ids[-12] == "20261224051000" and ids[-1] == "20261230231500"
-            and REFUSALS.keys() <= set(ids) and REPORT_WINDOW <= set(ids), "Inventory drift")
-    print("INPUT 151 earlier + 12 current = 163 top-level files. "
-          "Ten additional records: three schema inputs, four operational, three evidence only.")
+    inputs = files + [ROOT / "pending" / name for name in EXTRA] + ARCHIVAL + [
+        REPAIR, OPS / "reports_v3_disable.sql", OPS / "reports_cleanup_enable.sql",
+        SEED, Path("scripts/fingerprint.sql"), Path("scripts/fingerprint_rollup.sql"),
+        Path("supabase/tests/invitation_management_access.sql")]
+    entries = []
+    for path in inputs:
+        require(path.is_file() and not path.is_symlink(), "Bad input: " + str(path))
+        data = path.read_bytes()
+        blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        entries.append(f"{path} {blob}\n")
+    require(hashlib.sha256("".join(sorted(entries)).encode()).hexdigest() == INPUT_HASH,
+            "Input drift: review the inventory for this snapshot")
+    audit_schema()
     return files
+
+
+def ordered_steps(files):
+    for path in files:
+        v = path.name.split("_", 1)[0]
+        if v in EXCLUDED:
+            yield "exclude", path
+            continue
+        if v == "20261224051000":
+            yield "reference", SEED
+            yield "checkpoint", None
+        if v in REPORT_WINDOW:
+            yield "operator", OPS / "reports_v3_disable.sql"
+        if v == "20261019015242":
+            yield "inert-predecessor", path
+        elif v == "20261105120016":
+            yield "concurrent-index", path
+        else:
+            yield "migration", path
+        if v == "20260806000000":
+            yield "protect-and-create-empty-audit", None
+        if v == "20261105120044":
+            yield "operator", OPS / "reports_v3_disable.sql"
+            yield "ancillary", ROOT / "pending" / EXTRA[0]
+            yield "operator", OPS / "reports_cleanup_enable.sql"
+            for name in EXTRA[1:]:
+                yield "ancillary", ROOT / "pending" / name
+    yield "verify", None
+
+
+def plan():
+    steps = list(ordered_steps(inventory()))
+    applied = [path for action, path in steps if action in ("migration","inert-predecessor","concurrent-index")]
+    excluded = {p.name[:14] for a,p in steps if a == "exclude"}
+    require(excluded == set(EXCLUDED) and len(applied) == len(set(applied)) == 158
+            and not any(p.name[:14] in excluded for p in applied), "Invalid portable manifest")
+    require([a for a,_ in steps].count("checkpoint") == 1 and
+            [a for a,_ in steps].count("ancillary") == 3, "Incomplete rebuild plan")
+    return steps
+
+
+def describe(steps):
+    print("Offline inventory: 163 top-level inputs, 158 installed, 5 excluded, 3 ancillary schema inputs.")
+    for n,(action,path) in enumerate(steps,1):
+        note = str(path or "")
+        if action == "exclude":
+            note += " -- " + EXCLUDED[path.name[:14]]
+        if action == "protect-and-create-empty-audit":
+            note = "PROTECT + verified schema fragment only, lines 7-12 of " + str(REPAIR)
+        if action == "checkpoint":
+            note = "Verify protections and paused jobs. Synthetic fixture only for the upgrade path."
+        if action == "verify":
+            note = "Verify access, data, triggers and disabled jobs before any service activation."
+        print(f"{n:03} {action:32} {note}")
 
 
 class Stack:
@@ -68,7 +149,7 @@ class Stack:
         self.db = self.net + "-db"
         self.auth = self.net + "-auth"
         self.created = []
-        self.refused = set()
+        self.excluded = set()
         self.applied = 0
         self.env = dict(os.environ)
         pw = secrets.token_hex(32)
@@ -85,7 +166,7 @@ class Stack:
         cfg = json.loads(docker("inspect", "-f", "{{json .NetworkSettings.Networks}}", cid).stdout)
         require(list(cfg) == [self.net], "Unexpected network")
 
-    def query(self, stmt, name="check", *, admin=False, atomic=False, flags=(), expect=None, wait=False):
+    def query(self, stmt, name="check", *, admin=False, atomic=False, flags=(), wait=False):
         args = ["exec", "-i", "-e", "PGPASSWORD", "-e", "PGOPTIONS=-c agentflow.synthetic_channels=on",
                 self.db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
                 "-U", "supabase_admin" if admin else "postgres", "-d", "postgres"]
@@ -97,8 +178,6 @@ class Stack:
         r = docker(*args, *flags, "-f", "-", data=stmt, env=self.env, check=False)
         if wait:
             return r.returncode == 0 and r.stdout.strip() == "1"
-        if expect and r.returncode == 3 and (expect[0] + ":") in r.stderr and expect[1] in r.stderr:
-            return "guarded"
         if r.returncode:
             # Keep data, statements, connection details and error contexts out of public logs.
             line = re.search(r"psql:<stdin>:(\d+): ERROR:\s+([0-9A-Z]{5}):\s+([^\n]+)", r.stderr)
@@ -108,7 +187,6 @@ class Stack:
                 reason = re.sub(r"[A-Za-z0-9_-]{32,}", "[redacted]", reason)
                 detail = "line " + line[1] + " state " + line[2] + " " + reason[:120]
             raise RuntimeError(self.label + " " + name + " " + detail)
-        require(not expect, name + " unexpectedly accepted a production-only operation")
         return r.stdout.strip()
 
     def prepare(self):
@@ -192,45 +270,89 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
         self.log("PASS capture timestamp inside migration window, exact body, owner and invoker")
         return hashlib.md5(raw).hexdigest(), hashlib.md5(canonical).hexdigest()
 
-    def migrate(self, path):
-        v = path.name.split("_")[0]
-        if v == "20261003192907":
+    def verify_protection(self):
+        result = self.query("""
+          WITH target AS (
+            SELECT c.oid, c.relrowsecurity, c.relforcerowsecurity, n.nspname, c.relname
+            FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
+            WHERE (n.nspname='public' AND c.relname IN ('app_config','webhook_debug_log'))
+               OR (n.nspname='private' AND c.relname='reporting_sale_repair_events')
+          )
+          SELECT count(*) = 3 AND bool_and(
+            relrowsecurity AND NOT relforcerowsecurity
+            AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=t.oid)
+            AND NOT EXISTS (
+              SELECT FROM unnest(ARRAY['anon','authenticated']) AS r(role_name)
+              WHERE has_table_privilege(r.role_name::name,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                 OR has_any_column_privilege(r.role_name::name,t.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+            AND CASE WHEN nspname='public' THEN
+              has_table_privilege('service_role',t.oid,'SELECT')
+              AND has_table_privilege('service_role',t.oid,'INSERT')
+            ELSE NOT has_table_privilege('service_role',t.oid,'SELECT,INSERT,UPDATE,DELETE') END
+          ) FROM target t;
+          SELECT count(*)=0 FROM private.reporting_sale_repair_events;
+          SELECT count(*)=2 FROM pg_constraint WHERE conrelid='private.reporting_sale_repair_events'::regclass
+            AND contype IN ('p','u');
+        """, "three protected tables")
+        require(result.splitlines() == ["t","t","t"], "Protection or audit schema mismatch")
+        self.log("PASS protected configuration and debug tables, empty protected audit with two constraints")
+
+    def check_services(self, pause=False):
+        require(self.query("SHOW cron.launch_active_jobs;") == "off", "Unexpected scheduler")
+        names = self.query("SELECT jobname,schedule FROM cron.job ORDER BY jobname;")
+        require(names.splitlines() == sorted(f"{k}|{v}" for k,v in EXPECTED_JOBS.items()),
+                "Unreviewed job inventory")
+        if pause:
+            self.query("SELECT cron.alter_job(jobid,active:=false) FROM cron.job WHERE active;",
+                       "pause local jobs", atomic=True)
+        require(self.query("""
+          SELECT NOT EXISTS (SELECT FROM cron.job WHERE active)
+             AND NOT EXISTS (SELECT FROM cron.job_run_details)
+             AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='private.phone_number_purchase_operations'::regclass
+                         AND tgname='enqueue_phone_number_setup' AND tgenabled='D')
+             AND EXISTS (SELECT FROM private.twilio_provisioning_gate WHERE singleton AND NOT enabled)
+             AND NOT EXISTS (SELECT FROM private.uv_profile_sources);
+        """, "service gates") == "t", "Unexpected job or provider activation")
+        self.log("PASS 4 named schedules inactive, no job execution, phone and provisioning gates off")
+
+    def install(self, action, path):
+        if action == "exclude":
+            self.excluded.add(path.name[:14])
+            self.log("SKIP",path.name[:14],EXCLUDED[path.name[:14]])
+            return
+        if action == "protect-and-create-empty-audit":
+            self.query(PROTECT + audit_schema(), "protected schema", atomic=True)
+            self.verify_protection()
+            return
+        if action in ("operator","ancillary","reference"):
+            self.apply(path)
+            return
+        require(action in ("migration","inert-predecessor","concurrent-index")
+                and path.name[:14] not in EXCLUDED, "Unknown or excluded operation")
+        if action == "inert-predecessor":
+            # Match the prior metadata checked by the next file. The old command
+            # is replaced before commit. Never execute it or the activation file.
+            activation = ROOT / "20261019013824_uv_agency_profile_activation.sql"
+            command = activation.read_text().split("$job$")[1]
+            require(hashlib.md5(command.encode()).hexdigest() == "00cc7e5adf58d661d709c2df08a07196",
+                    "Schedule changed")
+            require(self.query("SHOW cron.launch_active_jobs;") == "off", "Scheduler must be off")
+            self.query("SELECT cron.schedule('uv-profile-sync-every-minute','* * * * *',$job$"
+                       + command + "$job$);\n" + path.read_text() +
+                       "\nSELECT cron.alter_job(jobid,active:=false) FROM cron.job "
+                       "WHERE jobname='uv-profile-sync-every-minute';", path.name, atomic=True)
+        elif action == "concurrent-index":
+            self.query("SET lock_timeout='2s';\n" + path.read_text(), path.name)
+            require(self.query("select indisready and indisvalid from pg_index where indexrelid="
+                               "'public.report_v3_calls_org_campaign_lead'::regclass;") == "t", "Concurrent index")
+        elif path.name.startswith("20261003192907_"):
             self.capture_path = path
             self.before = self.clock()
             self.apply(path)
             self.after = self.clock()
-            self.applied += 1
-            return
-        if v in REFUSALS:
-            self.query(path.read_text(), path.name, atomic=v != "20261008024220", expect=REFUSALS[v])
-            self.refused.add(v)
-            self.log("GUARDED", v, REFUSALS[v][0], "excluded from portable setup")
-            if v == "20261019013824":
-                # The next migration consumes this inert job. No activation or secret is loaded.
-                command = path.read_text().split("$job$")[1]
-                require(hashlib.md5(command.encode()).hexdigest() == "00cc7e5adf58d661d709c2df08a07196",
-                        "Schedule changed")
-                self.query("SELECT cron.schedule('uv-profile-sync-every-minute','* * * * *',$job$"
-                           + command + "$job$);", "inert schedule", atomic=True)
-            return
-        if v in REPORT_WINDOW:
-            self.apply(OPS / "reports_v3_disable.sql")
-        if v == "20261105120016":
-            self.query("SET lock_timeout='2s';\n" + path.read_text(), path.name)
-            require(self.query("select indisready and indisvalid from pg_index where indexrelid="
-                               "'public.report_v3_calls_org_campaign_lead'::regclass;") == "t", "Concurrent index")
         else:
             self.apply(path)
-        if v == "20261105120044":
-            self.apply(OPS / "reports_v3_disable.sql")
-            self.apply(ROOT / "pending" / EXTRA[0])
-            self.apply(OPS / "reports_cleanup_enable.sql")
-            for filename in EXTRA[1:]:
-                self.apply(ROOT / "pending" / filename)
-            self.log("Reports packages A-D, 3.4 enable, carrier links and Fidelity alias applied")
         self.applied += 1
-        if self.applied % 35 == 0:
-            self.log("Applied", self.applied, "top-level inputs")
 
     def fixture(self, seed):
         data = self.query(FIXTURE.read_text(), "fixture seed=" + str(seed),
@@ -252,13 +374,8 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
         jobs = self.query("select jobname,schedule,active,md5(command) from cron.job order by 1,2,3,4;")
         require(self.query("select count(*) from public.sms_dispatches;") == "0", "Unexpected SMS work")
         self.log("PASS 324 reference pairs; Reports 3.4; SMS work 0; inert schedule count", len(jobs.splitlines()))
-        self.log("Operational differences: configuration tables with RLS enabled, repair table present, "
-                 "phone cutover trigger enabled",
-                 self.query("select (select count(*) from pg_class where oid in ('public.app_config'::regclass,"
-                            "'public.webhook_debug_log'::regclass) and relrowsecurity), "
-                            "to_regclass('private.reporting_sale_repair_events') is not null, "
-                            "exists(select from pg_trigger where tgname='enqueue_phone_number_setup' "
-                            "and tgenabled in ('O','A'));"))
+        self.verify_protection()
+        self.check_services()
         rows = self.query(Path("scripts/fingerprint.sql").read_text(), "catalog rows")
         rollup = self.query(Path("scripts/fingerprint_rollup.sql").read_text(), "catalog summary")
         require({"policy","rls","trigger","function","grants","colacl","index","constraint"}
@@ -326,21 +443,29 @@ WITH inventory AS (
                 self.log("METADATA",value)
         return rows, rollup, jobs, area, Counter(keys.splitlines()), canonical_rows, canonical_rollup, flags, signatures
 
-    def exercise(self, files):
+    def exercise(self, steps):
         docker("network", "create", "--internal", self.net)
         try:
             require(docker("network", "inspect", "-f", "{{.Internal}}", self.net).stdout.strip() == "true",
                     "Expected internal network")
             self.prepare()
-            for p in files[:-12]:
-                self.migrate(p)
-            require(self.refused == set(REFUSALS) and self.applied == 147, "Unexpected pre-upgrade coverage")
-            self.apply(SEED)
-            if self.label == "upgrade":
-                old = self.fixture(1)
-            for p in files[-12:]:
-                self.migrate(p)
-            require(self.applied == 159, "Incomplete final sequence")
+            for action, path in steps:
+                if action == "checkpoint":
+                    require(self.excluded == set(EXCLUDED) and self.applied == 146, "Earlier coverage")
+                    self.verify_protection()
+                    self.check_services(pause=True)
+                    require(self.query("SELECT NOT EXISTS (SELECT FROM public.organizations) "
+                                       "AND NOT EXISTS (SELECT FROM auth.users);") == "t",
+                            "Unexpected agency or user before fixtures")
+                    self.log("PASS empty starting point, no pilot organizations or user accounts")
+                    if self.label == "upgrade":
+                        old = self.fixture(1)
+                elif action == "verify":
+                    require(self.applied == 158, "Incomplete final sequence")
+                    self.verify_protection()
+                    self.check_services()
+                else:
+                    self.install(action, path)
             if self.label == "upgrade":
                 require(old == self.fixture(0), "Full-row data changed in the 12-table upgrade sample")
                 self.log("PASS unchanged full-row digest across 12 populated tables after 12 upgrades")
@@ -358,9 +483,21 @@ WITH inventory AS (
 
 
 def main():
-    files = inventory()
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--print-plan", action="store_true", help="verify and print the ordered inputs offline")
+    modes.add_argument("--rehearse", action="store_true", help="isolated GitHub job only")
+    options = parser.parse_args()
+    steps = plan()
+    if options.print_plan:
+        describe(steps)
+        return
+    require(os.environ.get("GITHUB_REF") == "refs/heads/test/v1-04-install-58c39713"
+            and os.environ.get("GITHUB_ACTIONS") == "true"
+            and not any(os.getenv(k) for k in ("PGHOST","DATABASE_URL","DOCKER_HOST","DOCKER_CONTEXT")),
+            "Dedicated GitHub test runner required")
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        tasks = [pool.submit(Stack(label).exercise, files) for label in ("clean", "upgrade")]
+        tasks = [pool.submit(Stack(label).exercise, steps) for label in ("clean", "upgrade")]
         concurrent.futures.wait(tasks)
         errors = [str(t.exception()) for t in tasks if t.exception()]
         require(not errors, " / ".join(errors))
@@ -392,8 +529,8 @@ def main():
     require(clean[2:4] == upgrade[2:4], "Schedule or reference mismatch")
     require(clean[5:] == upgrade[5:], "Catalog, permissions or enabled-trigger drift after clock comparison")
     print("PASS exact object rows, rollups and trigger states after verifying installation time")
-    print("PASS isolated procedure: 159 top-level files + 3 ancillary schema inputs; catalogs, schedules and reference data agree")
-    print("HOLD unattended installation: four environment-only files refused as expected. Hosted parity is a separate review.")
+    print("PASS isolated procedure: 158 portable files + 3 ancillary inputs + protected schema; catalogs, schedules and reference data agree")
+    print("PASS ordered rebuild: five exclusions, both databases removed, operator activation remains separate.")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,9 @@
+## December 31, 2026 Pacific · Item 04 · Corrected rebuild order and protections
+
+Chris approved fixing the instructions and testing them again on the existing isolated branch. Codex updated implementation_plan.md with the operator procedure, scripts/tests/v1-04-installation.py with one ordered inventory used by the offline preview and both runs, scripts/tests/v1-04-fixtures.sql with pre-seed and isolation assertions, .github/workflows/v1-04-installation.yml with offline verification, and WORK_LOG.md.
+
+Exclude the four historical agency operations and the synthetic pilot from execution. Keep only the verified audit schema fragment and reproduce the existing two-table protections before data. Keep the scheduler off, pause every local job and check the provider gates. Review both jobs and compare against read-only catalog evidence. No applied migration files changed. No live target, merge, deployment, credential import or service activation.
+
 ## December 31, 2026 Pacific · Item 04 · Verify grant ordering and inert schedule definitions on a repeat run
 
 [Both isolated paths passed](https://github.com/cgarness/agentflow-life-insure/actions/runs/53067411971/job/164326686396) at 9c945bbc. All 159 portable files plus three ancillary schema inputs installed on both paths. Four environment-only operations refused, starting at 20261008024220. Retained all twelve sample tables, two-agency access, ownership, sales and STOP. The only raw structural difference was the verified installation clock. All 17 adjusted categories, 324 reference pairs, job metadata and trigger states agreed. No provider work or scheduled execution.

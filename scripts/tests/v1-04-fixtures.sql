@@ -20,6 +20,8 @@ BEGIN
      OR NOT EXISTS (SELECT FROM private.twilio_provisioning_gate WHERE singleton AND NOT enabled)
      OR EXISTS (SELECT FROM private.workflow_engine_config WHERE supabase_url <> '')
      OR EXISTS (SELECT FROM public.sms_dispatches)
+     OR EXISTS (SELECT FROM cron.job WHERE active)
+     OR EXISTS (SELECT FROM private.reporting_sale_repair_events)
      OR EXISTS (SELECT FROM auth.users WHERE email IS NULL OR email NOT IN
        ('af04-1@example.invalid','af04-2@example.invalid'))
   THEN RAISE EXCEPTION 'Item 04 requires the isolated synthetic runner'; END IF;
@@ -41,7 +43,8 @@ END $$;
 \if :seed
 DO $empty$
 BEGIN
-  IF EXISTS (SELECT FROM auth.users) OR EXISTS (SELECT FROM public.profiles)
+  IF EXISTS (SELECT FROM public.organizations) OR EXISTS (SELECT FROM auth.users)
+     OR EXISTS (SELECT FROM public.profiles)
      OR EXISTS (SELECT FROM public.leads) OR EXISTS (SELECT FROM public.clients)
      OR EXISTS (SELECT FROM public.messages) OR EXISTS (SELECT FROM public.wins)
      OR EXISTS (SELECT FROM public.sms_suppressions)
@@ -108,7 +111,8 @@ BEGIN
       OR private.sms_recipient_guard(pg_temp.af04(n),'+12025550101') IS DISTINCT FROM (n=1)
     THEN RAISE EXCEPTION 'Lost ownership, sale, message or STOP for agency %',n; END IF;
   END LOOP;
-  IF EXISTS (SELECT FROM public.sms_dispatches) OR (SELECT count(*) FROM public.sms_suppressions)<>1
+  IF (SELECT count(*) FROM public.organizations)<>2 OR (SELECT count(*) FROM auth.users)<>2
+    OR EXISTS (SELECT FROM public.sms_dispatches) OR (SELECT count(*) FROM public.sms_suppressions)<>1
     OR (SELECT count(*) FROM public.sms_suppression_events)<>1
     OR (SELECT count(*) FROM private.policy_identities)<>2
   THEN RAISE EXCEPTION 'Unexpected dispatch, consent history or policy identity count'; END IF;
