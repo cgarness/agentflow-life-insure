@@ -306,11 +306,18 @@ COMMIT;""", "local sessions only")
     lab.log("PASS new session IDs, independent signing key, no source sessions")
 
 
-def stable_state(lab):
-    # Compare the reconciled rows before/after duplicate delivery of the journal.
+def stable_state(lab, second_agency=False):
+    # Only shared membership may change for agency two. Include the organization
+    # and user themselves even though those rows have no organization_id.
+    where = ""
+    if second_agency:
+        where = """ WHERE to_jsonb(a)->>'organization_id'='04000000-12ab-4abc-8def-000000000002'
+            OR to_jsonb(a)->>'id' IN ('04000000-12ab-4abc-8def-000000000002',
+                                      '04000000-12ab-4abc-8def-000000000012')"""
     return lab.query("\n".join(
         f"SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(a) ORDER BY to_jsonb(a))::text,'[]'),"
-        f"'UTF8')),'hex') FROM {t} a;" for t in TABLES), "state comparison", admin=True)
+        f"'UTF8')),'hex') FROM {t} a{where};" for t in TABLES
+        if not second_agency or t != "public.agency_group_members"), "state comparison", admin=True)
 
 
 def later_receipts():
@@ -342,13 +349,16 @@ def decide(feeds, stopped):
     return decisions
 
 
-def reconcile(lab, folder, journal_sha):
+def reconcile(lab, folder, journal_sha, reference):
     require(lab.label == "target", "Reconciliation target")
     journal = checked(folder/EVENTS, journal_sha)
     prior = None
     for attempt in (1, 2):
         lab.stage("reconcile", journal["changes"])
+        lab.media("final" if attempt == 1 else "repeat", folder)
+        require(media_inventory(lab, 8), "Purge or media mismatch")
         lab.stage("final")
+        require(reference == stable_state(lab, second_agency=True), "Agency two changed during recovery")
         stop = lab.query("""SELECT private.sms_recipient_guard(
           '04000000-12ab-4abc-8def-000000000001'::uuid,'+12025550103');""")
         require(stop == "t", "Later STOP not applied")
@@ -364,6 +374,7 @@ def reconcile(lab, folder, journal_sha):
         require(not prior or current == prior, "Duplicate journal applied twice")
         prior = current
         lab.log("PASS journal", attempt, "STOP, DNC, membership removal, deleted media, sale and agency scope")
+    lab.log("PASS independent agency two rows unchanged from source through both replays")
     lab.log("PASS offline model: accepted work suppressed, uncertainty held, unsent control eligible,",
             "missing evidence held, duplicate receipts and repeat replay unchanged")
 
@@ -394,6 +405,7 @@ def rehearse(folder, steps):
         manifest = digest((folder/OBJECTS).read_bytes())
         rows_sha = export(src, folder)
         compare(src, folder, rows_sha)
+        reference = stable_state(src, second_agency=True)
         newest = src.query("SELECT max(created_at) FROM public.contact_notes; "
                            "SELECT max(created_at) FROM storage.objects;", admin=True)
         db_time, file_time = [datetime.fromisoformat(t) for t in newest.splitlines()]
@@ -406,18 +418,18 @@ def rehearse(folder, steps):
         src.quiet()
         # Begin at loss of access, including teardown and provisioning in the timer.
         incident, started = src.clock(), time.monotonic()
-    require(len(checked(folder/OBJECTS, manifest)) == 9, "Expected nine independent objects")
+    objects = checked(folder/OBJECTS, manifest)
+    require(len(objects) == 9, "Expected nine independent objects")
+    print("SAMPLE database archive bytes", (folder/ARCHIVE).stat().st_size,
+          "file bytes", sum(entry["size"] for entry in objects), "cutoff", cutoff.isoformat(),
+          "cutoff age seconds", round((incident-cutoff).total_seconds(), 3))
     with stack("target", steps) as dest:
         compare(dest, folder, rows_sha, restore=True)
-        renew(dest)
-        dest.stage("verify")
         dest.media("restore", folder)
         require(media_inventory(dest, 9), "Target recordings or mailbox unlinked")
-        reconcile(dest, folder, journal_sha)
+        renew(dest)
+        reconcile(dest, folder, journal_sha, reference)
         require(digest((folder/OBJECTS).read_bytes()) == manifest, "Manifest changed")
-        dest.media("final", folder)
-        require(media_inventory(dest, 8), "Purge or media mismatch")
-        dest.stage("final")
         dest.quiet()
         elapsed = time.monotonic()-started
         gaps = [(incident-t).total_seconds() for t in (db_time, file_time)]

@@ -1,11 +1,12 @@
 -- Item 05, disposable runner only. Extend the two seeded item 04 agencies.
--- psql -XqAt -v stage=seed|verify|later|reconcile|final. Only "later" emits
+-- psql -XqAt -v isolated=1 -v stage=seed|verify|later|reconcile|final. Only "later" emits
 -- a result, the synthetic post-cutoff journal passed back as -v events=<json>.
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL TIME ZONE 'UTC';
+SET LOCAL agentflow.fixture_isolated = :'isolated';
 SET LOCAL agentflow.recovery_stage = :'stage';
 
 CREATE FUNCTION pg_temp.af05(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -14,7 +15,8 @@ $$;
 
 DO $guard$
 BEGIN
-  IF current_setting('agentflow.recovery_stage') NOT IN ('seed','verify','later','reconcile','final')
+  IF current_setting('agentflow.fixture_isolated') <> '1'
+     OR current_setting('agentflow.recovery_stage') NOT IN ('seed','verify','later','reconcile','final')
      OR session_user <> 'postgres' OR current_user <> 'postgres'
      OR (inet_client_addr() IS NOT NULL AND inet_client_addr() NOT IN ('127.0.0.1'::inet,'::1'::inet))
      OR current_setting('agentflow.synthetic_channels',true) IS DISTINCT FROM 'on'
@@ -68,9 +70,9 @@ UPDATE public.calls SET voicemail_id=pg_temp.af05(71) WHERE id=pg_temp.af05(64);
 -- This one shared resource is the only intended exception to agency separation.
 INSERT INTO public.agency_groups(id,name,master_organization_id,created_by)
 VALUES (pg_temp.af05(80),'Synthetic shared group',pg_temp.af05(1),pg_temp.af05(11));
-INSERT INTO public.agency_group_members(id,agency_group_id,organization_id,role,status)
-VALUES (pg_temp.af05(81),pg_temp.af05(80),pg_temp.af05(1),'leader','active'),
-       (pg_temp.af05(82),pg_temp.af05(80),pg_temp.af05(2),'member','active');
+INSERT INTO public.agency_group_members(id,agency_group_id,organization_id,role,status,invite_token,joined_at)
+VALUES (pg_temp.af05(81),pg_temp.af05(80),pg_temp.af05(1),'leader','active',NULL,now()),
+       (pg_temp.af05(82),pg_temp.af05(80),pg_temp.af05(2),'member','active',NULL,now());
 INSERT INTO public.agency_group_resources(id,agency_group_id,uploaded_by_org_id,uploaded_by_user_id,title,file_url)
 VALUES (pg_temp.af05(83),pg_temp.af05(80),pg_temp.af05(1),pg_temp.af05(11),
         'Synthetic practice',pg_temp.af05(80)::text||'/practice.pdf');
@@ -165,6 +167,9 @@ END $state$;
 
 -- Read with the actual authenticated SQL role. Never use the privileged
 -- restore connection's effective privileges for a tenant visibility check.
+-- On the target the runner requests this check only after the media purge.
+SELECT :'stage'<>'reconcile' AS check_access \gset
+\if :check_access
 SET LOCAL ROLE authenticated;
 DO $scope$
 DECLARE
@@ -204,6 +209,7 @@ BEGIN
   END LOOP;
 END $scope$;
 RESET ROLE;
+\endif
 COMMIT;
 \if :later
 \echo :events

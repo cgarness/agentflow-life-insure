@@ -167,7 +167,7 @@ async function signed(f, actor, permitted, bytes, ttl = 60) {
 }
 
 async function run() {
-  check(["seed", "restore", "final"].includes(stage) && root === "/data" &&
+  check(["seed", "restore", "final", "repeat"].includes(stage) && root === "/data" &&
     process.env.AF05_ISOLATED === "1" && secret?.length >= 32 &&
     /^http:\/\/af05-[a-z0-9-]+-storage:5000$/.test(origin) &&
     origin.startsWith("http://af05-" + (stage === "seed" ? "source" : "target") + "-"));
@@ -176,11 +176,13 @@ async function run() {
   const other = token("authenticated", 2);
   step = "open artifacts";
   const seed = stage === "seed";
-  const final = stage === "final";
+  const final = stage === "final" || stage === "repeat";
   const archive = seed ? null : load();
   if (stage === "restore") negativeControls(archive.rows, archive.buffers);
   const rows = [];
-  for (const f of files) {
+  // Reconcile the purge before testing any ordinary user on the target.
+  const ordered = final ? [files[2], ...files.filter(f => f !== files[2])] : files;
+  for (const f of ordered) {
     const path = key(f);
     const object = "/object/authenticated/" + path;
     step = "generate " + f.bucket;
@@ -191,11 +193,26 @@ async function run() {
       check(saved.ok);
       await saved.arrayBuffer();
     }
+    if (stage === "restore") {
+      // Only the isolated restorer can verify bytes before replay. Never issue
+      // a new user link to a removed recording or a former group member.
+      step = "quarantined verification " + f.index;
+      openContents(f, await getBytes(await request(object, service), f, bytes));
+      continue;
+    }
     if (final && f.linked === id(63)) {
       step = "apply media removal";
-      await getBytes(await request(object, service), f, bytes);
-      const removed = await request("/object/" + f.bucket, service, "DELETE", { prefixes: [f.name] });
-      check(removed.ok && (await removed.json()).length === 1);
+      const existing = await request(object, service);
+      if (existing.ok) {
+        check(stage === "final");
+        await getBytes(existing, f, bytes);
+        const removed = await request("/object/" + f.bucket, service, "DELETE", { prefixes: [f.name] });
+        check(removed.ok && (await removed.json()).length === 1);
+      } else {
+        check(stage === "repeat");
+        await denied(existing);
+        console.log("PASS repeat purge already absent, no second delete");
+      }
       await denied(await request(object, service));
       await denied(await request(object, owner));
       await signed(f, owner, false);
@@ -213,7 +230,8 @@ async function run() {
     openContents(f, retrieved);
     if (f.isPublic) {
       step = "public write restriction " + f.index;
-      await denied(await request("/object/" + f.bucket + "/other-" + f.name, other, "POST", bytes, f.type), true);
+      await denied(await request("/object/" + f.bucket + "/" + org + "/other-" + f.name.split("/").at(-1),
+        other, "POST", bytes, f.type), true);
       continue;
     }
     step = "agency separation " + f.index;
@@ -224,7 +242,7 @@ async function run() {
     step = "signing " + f.index;
     await signed(f, owner, true, bytes, 60);
     await signed(f, other, shared, bytes, 60);
-    if (final && f.linked === id(80)) {
+    if (stage === "final" && f.linked === id(80)) {
       step = "signed URL expiry";
       const link = await signed(f, owner, true, bytes, 3);
       await wait(5200);
@@ -242,8 +260,9 @@ async function run() {
     }
   }
   console.log("PASS " + stage + " Storage across 7 buckets, " + (final ? 8 : 9) +
-    " byte matches, decoded MP3/WebM, PDFs, PNG, authenticated scope and public write denials");
-  if (final) console.log("PASS revoked group membership, expired link and removed recording");
+    " byte matches, decoded MP3/WebM, PDFs, PNG, " +
+    (stage === "restore" ? "restorer only, no user links" : "authenticated scope and public write denials"));
+  if (stage === "final") console.log("PASS revoked group membership, expired link and removed recording");
 }
 
 run().catch(() => {
