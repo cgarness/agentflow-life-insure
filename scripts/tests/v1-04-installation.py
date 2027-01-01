@@ -1,6 +1,7 @@
 """Item 04. Disposable, network-isolated comparisons. No hosted connection parameter."""
 from collections import Counter
 import concurrent.futures
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -167,8 +168,39 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
         sql = path.read_text()
         self.query(sql, path.name, atomic=not bool(re.search(r"^BEGIN;\s*$", sql, re.M | re.I)))
 
+    def clock(self):
+        return datetime.fromisoformat(self.query("SELECT clock_timestamp();"))
+
+    def verify_capture(self, path):
+        # Verify the exact dynamic body against the immutable template. The only
+        # parameter is %L, the original database clock, sampled inside migrate().
+        meta = json.loads(self.query("""
+        SELECT json_build_object('body',p.prosrc,'definition',pg_get_functiondef(p.oid),
+          'stamp', public.contact_history_capture_info()->>'captureStartedAt',
+          'literal',quote_literal((public.contact_history_capture_info()->>'captureStartedAt')::timestamptz),
+          'owner',p.proowner::regrole::text,'definer',p.prosecdef)
+        FROM pg_proc p WHERE p.oid='public.contact_history_capture_info()'::regprocedure;
+        """, "capture time readback"))
+        template = path.read_text().split("$body$")[1]
+        require(template.count("%L") == 1 and template.replace("%L",meta["literal"]) == meta["body"]
+                and meta["definition"].count(meta["literal"]) == 1
+                and meta["owner"] == "postgres" and meta["definer"] is False
+                and self.before <= datetime.fromisoformat(meta["stamp"]) <= self.after,
+                "Unverified capture timestamp or changed function body")
+        raw = meta["definition"].encode()
+        canonical = meta["definition"].replace(meta["literal"], "<installation>").encode()
+        self.log("PASS capture timestamp inside migration window, exact body, owner and invoker")
+        return hashlib.md5(raw).hexdigest(), hashlib.md5(canonical).hexdigest()
+
     def migrate(self, path):
         v = path.name.split("_")[0]
+        if v == "20261003192907":
+            self.capture_path = path
+            self.before = self.clock()
+            self.apply(path)
+            self.after = self.clock()
+            self.applied += 1
+            return
         if v in REFUSALS:
             self.query(path.read_text(), path.name, atomic=v != "20261008024220", expect=REFUSALS[v])
             self.refused.add(v)
@@ -235,7 +267,33 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
         spec = Path("scripts/fingerprint.sql").read_text().split("select kind||")[0]
         keys = self.query(spec + "select json_build_array(kind,identity,detail) from fp order by kind,identity,detail;",
                           "catalog diagnostics")
-        return rows, rollup, jobs, area, Counter(keys.splitlines())
+        raw, canonical = self.verify_capture(self.capture_path)
+        target = "function|public.contact_history_capture_info()|" + raw
+        require(rows.count(target) == 1, "Missing or duplicated capture row")
+        canonical_rows = rows.replace(target, "function|public.contact_history_capture_info()|" + canonical)
+        canonical_sql = Path("scripts/fingerprint_rollup.sql").read_text().replace(
+            "md5(pg_get_functiondef(p.oid))",
+            "CASE WHEN p.oid='public.contact_history_capture_info()'::regprocedure "
+            "THEN '" + canonical + "' ELSE md5(pg_get_functiondef(p.oid)) END")
+        require(canonical_sql != Path("scripts/fingerprint_rollup.sql").read_text(), "Rollup template changed")
+        canonical_rollup = self.query(canonical_sql, "timestamp comparison")
+        flags = self.query("""
+          SELECT n.nspname,c.relname,t.tgname,t.tgenabled
+          FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE NOT t.tgisinternal AND (n.nspname IN ('public','private') OR
+             (n.nspname='auth' AND c.relname='users')) ORDER BY 1,2,3,4;
+        """, "trigger states")
+        # Names of local extensions and publication members help identify image defaults.
+        if self.label == "clean":
+            for row in keys.splitlines():
+                kind, identity, _ = json.loads(row)
+                if kind in {"extension","publication"}:
+                    self.log("MEMBER",kind,identity)
+            for row in canonical_rollup.splitlines():
+                if row.startswith("function|"):
+                    self.log("CANONICAL",row)
+            self.log("TRIGGER_FLAGS",hashlib.sha256(flags.encode()).hexdigest())
+        return rows, rollup, jobs, area, Counter(keys.splitlines()), canonical_rows, canonical_rollup, flags
 
     def exercise(self, files):
         docker("network", "create", "--internal", self.net)
@@ -276,10 +334,10 @@ def main():
         errors = [str(t.exception()) for t in tasks if t.exception()]
         require(not errors, " / ".join(errors))
         clean, upgrade = [t.result() for t in tasks]
-    mismatches = []
+    differences = []
     for key, a, b in zip(("catalog rows", "catalog rollup", "schedules", "reference data"), clean, upgrade):
         if a != b:
-            mismatches.append(key)
+            differences.append(key)
     for row in clean[1].splitlines():
         print("CATALOG", row)
     for label, a, b in (("clean", clean, upgrade), ("upgrade", upgrade, clean)):
@@ -294,7 +352,15 @@ def main():
             print("DIFF", label, kind, key, hashlib.sha256(str(detail).encode()).hexdigest()[:16])
         for row in sorted(set(a[2].splitlines()) - set(b[2].splitlines())):
             print("SCHEDULE DIFF", label, hashlib.sha256(row.encode()).hexdigest()[:16])
-    require(not mismatches and clean[4] == upgrade[4], "Different: " + ", ".join(mismatches))
+        for row in changes:
+            kind, identity, _ = json.loads(row)
+            require((kind,identity) == ("function","public.contact_history_capture_info()"),
+                    "Unexpected structural difference")
+        require(sum(changes.values()) <= 1, "Multiple structural differences")
+    print("RAW comparisons with differences:", differences)
+    require(clean[2:4] == upgrade[2:4], "Schedule or reference mismatch")
+    require(clean[5:] == upgrade[5:], "Catalog, permissions or enabled-trigger drift after clock comparison")
+    print("PASS exact object rows, rollups and trigger states after verifying installation time")
     print("PASS isolated procedure: 159 top-level files + 3 ancillary schema inputs; catalogs, schedules and reference data agree")
     print("HOLD unattended installation: four environment-only files refused as expected. Hosted parity is a separate review.")
 

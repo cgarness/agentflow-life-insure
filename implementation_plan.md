@@ -1,3 +1,7 @@
+# Item 04 · Verification update for the time of installation
+
+The first two completed database comparisons found different raw catalogs. [The diagnostic run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53067039427/job/164325460875) found exactly one different function, contact_history_capture_info. The immutable migration captures the actual database clock at installation. Verify the precise source template, time window, owner and execution mode, then compare entire definitions and ACLs with just that literal normalized. Keep raw observations and reject any other differences. Enabled trigger states are checked separately from trigger definitions. Re-run on the same isolated targets from empty databases. The approved branch and file scope below remain unchanged.
+
 # Item 04 · Isolated clean installation and populated upgrade
 
 December 31, 2026 Pacific · Owner Chris Garness · Codex verification on test/v1-04-install-58c39713 at main 58c397134d4045afef68a936bd7f8aa83f25786d.
