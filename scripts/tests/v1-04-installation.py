@@ -88,6 +88,9 @@ class Stack:
         args = ["exec", "-i", "-e", "PGPASSWORD", "-e", "PGOPTIONS=-c agentflow.synthetic_channels=on",
                 self.db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose",
                 "-U", "supabase_admin" if admin else "postgres", "-d", "postgres"]
+        if wait:
+            # The image starts a bootstrap socket server before it accepts TCP.
+            args.extend(["-h", "127.0.0.1"])
         if atomic:
             args.append("-1")
         r = docker(*args, *flags, "-f", "-", data=stmt, env=self.env, check=False)
@@ -111,7 +114,8 @@ class Stack:
         self.start(self.db, "-e", "POSTGRES_PASSWORD", PG, "postgres", "-D", "/etc/postgresql",
                    "-c", "cron.launch_active_jobs=off")
         for _ in range(90):
-            if self.query("SELECT 1;", admin=True, wait=True):
+            if self.query("SELECT 1 WHERE current_setting('cron.launch_active_jobs')='off' "
+                          "AND inet_server_addr()='127.0.0.1'::inet;", admin=True, wait=True):
                 break
             time.sleep(1)
         else:
@@ -122,6 +126,13 @@ ALTER ROLE postgres PASSWORD :'pw';
 ALTER ROLE supabase_auth_admin PASSWORD :'pw';
 ALTER ROLE authenticator PASSWORD :'pw';
 """, "test roles", admin=True)
+        for _ in range(30):
+            if self.query("SELECT 1 WHERE current_setting('cron.launch_active_jobs')='off' "
+                          "AND current_setting('is_superuser')='off';", wait=True):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Installer and disabled scheduler did not become ready")
         require(self.query("select current_setting('cron.launch_active_jobs'), current_user, "
                            "current_setting('is_superuser'),current_setting('server_version_num');")
                 == "off|postgres|off|170006", "Unexpected installer, image or cron state")
@@ -222,7 +233,7 @@ ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
                 <= {l.split("|")[0] for l in rollup.splitlines()}, "Missing catalog categories")
         # Separately identify any differing structural rows. No definitions or stored data in logs.
         spec = Path("scripts/fingerprint.sql").read_text().split("select kind||")[0]
-        keys = self.query(spec + "select json_build_array(kind,identity,detail) from fp order by 1::text;",
+        keys = self.query(spec + "select json_build_array(kind,identity,detail) from fp order by kind,identity,detail;",
                           "catalog diagnostics")
         return rows, rollup, jobs, area, Counter(keys.splitlines())
 

@@ -1,3 +1,7 @@
+## December 31, 2026 Pacific · Item 04 · Wait for the final database listener before installation
+
+The [second runner](https://github.com/cgarness/agentflow-life-insure/actions/runs/53066831150/job/164324772424) reached the local socket but the installer could not inspect the cron setting, so both paths stopped before migration. Match the established runner's TCP readiness check and require that the non-superuser installer can confirm scheduling is off before proceeding. No elevated installer permissions. The first run's release checks passed. Only scripts/tests/v1-04-installation.py and this log changed. No live effects.
+
 ## December 31, 2026 Pacific · Item 04 · Identify differing installation catalog rows
 
 The [first run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53066554945/job/164323859812) confirmed the four guarded refusals, both synthetic agency fixtures, sale and STOP retention, all twelve sampled tables, invitation rollback, Reports 3.4, 324 reference pairs and no SMS work. Both stacks were removed. The catalog equality check failed before reporting which rows differed. Add bounded structural diagnostics to scripts/tests/v1-04-installation.py while preserving the comparison and failure condition. This log is the only other change. No hosted changes or deployment.
