@@ -1,3 +1,41 @@
+# Item 06 · Draft PR 571 · Isolated test corrections
+
+**January 1, 2027 Pacific · Security verification · Approved by Chris Garness for one test-only update to draft #571**
+
+The sole active build is [draft PR #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Chris is the owner and Codex will update the existing branch `test/item06-owner-verification-1d7f1b10`. Its first review head is `23b112a3`, based on `1d7f1b10`. GitHub’s merge revision `cf80d69a` has the same tree as the verified local patch. The proposed follow-up changes only test infrastructure and the two project documents.
+
+## What GitHub established
+
+The [standard release command](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287402) passed, including ordinary dependency resolution. The [service rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287319) proved native notification delivery to a verified owner, no delivery for password-only or suspended sessions, tenant boundaries, restoration and ordinary-user controls. The [extended rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287337) verified backup sign-in and View As. No real users, calls or outbound messages were involved in the rehearsals.
+
+| Failed check | Evidence and correction |
+| --- | --- |
+| [Installation](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287473) | The database correctly refused activation without an owner. The runner produced SQLSTATE P0002 followed by a space. The check expected a colon. Match the exact sanitized error including the migration, activation line, state and reason. Keep the refusal and rollback checks. |
+| [Reporting](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837306) and jobs sharing the same fixture | All six backdated sales fall in the preceding year on January 1 in Los Angeles. Both ordered aggregates are null. Preserve the year-to-date row count and compare empty results correctly. Check exact order on an additional nonempty snapshot as of yesterday in the agency timezone, including tie breaks. The same fixture is on main. |
+| [Automation SMS](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837373) | The historical 128-migration test starts the current app without its new status RPC. The signed-in call returned HTTP 404. Provide the real setup prerequisites before running the current editor on that disposable history. Keep the historical inputs and all existing consent and sender checks. |
+| [SMS consent browser check](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837333) | A trial click found Send disabled in the ready case. The same check passed in the combined run. In Chromium, filling the composer before access arrived reproduced the disabled button. The original failed frame did not record its input value. Wait for permission before typing, verify retained text and keep all timing and denial controls. |
+
+## File list for §8
+
+| Path | Proposed change |
+| --- | --- |
+| `implementation_plan.md` | Record this supplement before edits and retain prior decisions. |
+| `WORK_LOG.md` | Record the first draft results, corrections, checks and remaining gates, newest first. |
+| `scripts/tests/communications-agreement/item06-install.py` | Verify the exact expected no-owner refusal using the existing runner format. Reject unrelated state, file, guard, message or unexpected success. |
+| `supabase/tests/performance_sold_date.sql` | Cover empty year-to-date results and a separate nonempty ordered set without changing dates in the application or any clock. |
+| `e2e/automations-local/run.sh` | Prepare the disposable 128-history editor for the current status check. Reuse the real Stage A setup and prerequisites. Keep both SMS manifests, all access checks and the independent 136-history checks intact. |
+| `e2e/automations-local/v2-editor.mjs` | Where needed, explicitly verify that the ordinary signed-in editor receives a successful status response. Never log identities, tokens or response bodies. No mock authorization or fallback on a missing RPC. |
+| `scripts/tests/sms-responsiveness/verify-number-preview.mjs` | Wait for existing positive readiness indicators before entering the ready-case draft. Keep negative trials, contact selection and no-send checks. |
+| `scripts/tests/sms-responsiveness/measure.mjs` | Exercise the same input order when history is delayed. Wait only for SMS access and keep the assertion that typing and sending occur before history finishes. |
+
+## Verification and limits
+
+1. Confirm the exact branch, base, previous results and release isolation before any update. Check for other work. Use existing isolated fixtures and synthetic records only. No app, production database, migration, workflow, dependency, dialer, permissions or delivery changes.
+2. Run the installer error controls, SQL fixture and date-boundary checks, browser readiness and delayed-history cases, input hashes, TypeScript, project checks and release verification. Keep the original time limits and every existing assertion. Require all GitHub jobs on the resulting merge revision. Do not certify a new revision using results from a previous one.
+3. Issue one test-only update to the existing draft. No direct push to main, merge, owner approval, hosted change, enrollment, call, SMS or email. Record the result in the V1 tracker. Keep 30-day trust deferred as agreed for V1. Independent owner recovery, service coverage, the API version header, registration controls and the existing migration history still need review before production.
+
+---
+
 # Item 06 · Owner verification and recovery
 
 **January 1, 2027 Pacific · Security · In progress**

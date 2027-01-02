@@ -239,9 +239,19 @@ PYHISTORY
     "${sql[@]}" -1 -f - < supabase/migrations/20261230231500_guard_scoped_global_search.sql
     [[ $("${sql[@]}" -Atc "select to_regprocedure('public.observe_contact_inbound_sms(uuid,text,text,text,text,text)') is not null and to_regclass('private.inbound_sms_receipts') is null and to_regclass('private.inbound_sms_retention') is null") == t ]]
   }
+  prepare_realtime_target() {
+    # Schema-only browser fixture. The historical agreement attaches a policy
+    # only if the relation already exists. The service test starts real Realtime.
+    docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA IF NOT EXISTS realtime AUTHORIZATION postgres;
+GRANT USAGE ON SCHEMA realtime TO postgres;
+CREATE TABLE realtime.messages(id uuid PRIMARY KEY);
+ALTER TABLE realtime.messages OWNER TO postgres;
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+SQL
+  }
   run_access_checks() {
     local suite
-    install_access
     for suite in conversation_access_revision scoped_global_search conversation_inbox_revision \
       agency_group_privacy communications_agreement ordinary_sms_contact_scope manual_sms_sender_preview; do
       sha256sum "supabase/tests/$suite.sql"
@@ -253,13 +263,11 @@ PYHISTORY
     fi
     echo "PASS access on $SMS_TEST_HISTORY with the original SMS observer"
   }
-  run_item09() {
-    local pid anon browser_pkg
-    install_access
-    if [[ -n $owner06 ]]; then
-      # Historical SMS inputs omit the sole-owner constraint. Reuse the pinned
-      # check verbatim except for the random identity in this disposable run.
-      python3 - "$owner06" <<'OWNER06' | "${sql[@]}" -f -
+  install_verification_status() {
+    local owner06=$1
+    # Historical SMS inputs omit the sole-owner constraint. Reuse the pinned
+    # check verbatim except for the random identity in this disposable run.
+    python3 - "$owner06" <<'OWNER06' | "${sql[@]}" -f -
 import pathlib,re,sys,uuid
 owner=uuid.UUID(sys.argv[1])
 if owner.version!=4: raise SystemExit('Expected a disposable owner')
@@ -270,18 +278,15 @@ check,n=re.subn(r'[0-9a-f-]{36}',str(owner),check)
 if n!=1: raise SystemExit('Unexpected sole-owner constraint')
 print(start+check+';')
 OWNER06
-      "${sql[@]}" -f - <supabase/migrations/20270101211033_item06_verification_status.sql
-    fi
-    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
-    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    "${sql[@]}" -f - <supabase/migrations/20270101211033_item06_verification_status.sql
+  }
+  restart_access_api() {
     # Restart only this job's disposable API so it sees all grants, the
     # pre-request hook and the functions added above on its first request.
     docker restart "$rest" >/dev/null
     kill -0 "${processes[0]}"
-    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
-      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
-      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
-    "${clean[@]}" node --input-type=module <<'READY09'
+    env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" \
+      node --input-type=module <<'READY09'
 import { settings } from './e2e/automations-local/fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 if (settings.API_URL !== 'http://127.0.0.1:54340') throw Error('Loopback required');
@@ -297,6 +302,19 @@ for (let i = 0; i < 50; i++) {
 }
 throw Error('Disposable API did not confirm access to the message schema');
 READY09
+  }
+  run_item09() {
+    local pid anon browser_pkg
+    install_access
+    if [[ -n $owner06 ]]; then
+      install_verification_status "$owner06"
+    fi
+    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    restart_access_api
+    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
+      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
+      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
     if [[ $AF09_STAGE == services ]]; then
       af09_run_services
     else
@@ -466,15 +484,7 @@ ALTER TABLE storage.buckets OWNER TO postgres;
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 SQL
       if [[ -n $owner06 ]]; then
-        # Relation for the existing restrictive policy only. The services
-        # stage provisions its own real Realtime tables and remains separate.
-        docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-CREATE SCHEMA IF NOT EXISTS realtime AUTHORIZATION postgres;
-GRANT USAGE ON SCHEMA realtime TO postgres;
-CREATE TABLE realtime.messages(id uuid PRIMARY KEY);
-ALTER TABLE realtime.messages OWNER TO postgres;
-ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
-SQL
+        prepare_realtime_target
       fi
     fi
     while read -r file; do
@@ -494,6 +504,7 @@ PYJOB
     if [[ -n ${AF09_STAGE:-} ]]; then
       run_item09
     else
+      install_access
       run_access_checks
       if [[ ${AF03_SENDER_CASES:-} == 1 ]]; then
         [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
@@ -553,6 +564,8 @@ for name in sys.argv[1:]:
     if name in expected and digest != expected[name]:
         sys.exit('Unexpected manual SMS migration or fixture: ' + name)
 PYHASH
+  [[ $SMS_TEST_HISTORY == 128 ]]
+  prepare_realtime_target
   for file in supabase/migrations/20261129{052751,052901,052927,052929,052931,052933}_*.sql "$forward" "$managed" \
       supabase/tests/automation_v2_authoring.sql supabase/tests/communications_automation_channels.sql; do
     "${sql[@]}" -f - < "$file"
@@ -655,7 +668,13 @@ SQL
   "${sql[@]}" -f - < "$sender_authoring"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$original" ]]
   echo 'PASS: all releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
-  "${sql[@]}" -c "notify pgrst,'reload schema'"
+  # The current editor reads its caller's verification status before opening
+  # the agreement. Install Stage A only after the historical rollback tests.
+  # Reserve a random constraint ID without creating a privileged account.
+  install_access
+  install_verification_status "$(node -p "require('node:crypto').randomUUID()")"
+  [[ $(receipts) == "$original" && $(sources) == "$original_sources" ]]
+  restart_access_api
   node e2e/automations-local/v2-editor.mjs sms-eligibility
   "${sql[@]}" -f - < scripts/tests/automations/workflow-sender-fixture.sql
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \

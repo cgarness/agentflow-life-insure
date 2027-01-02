@@ -1,3 +1,26 @@
+## January 1, 2027 Pacific · Item 06 · Draft #571 test corrections
+
+**In progress.** Chris Garness approved eight files and one update to [draft #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Codex started from `23b112a3` on `test/item06-owner-verification-1d7f1b10`, based on `1d7f1b10`. The original [isolated run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406) passed 22 of 27 required jobs. Both frontend suites, standard release, native owner Realtime, two-agency browser checks and owner View As passed. Eight of fourteen workflows passed overall. The owner review was skipped as required.
+
+**Corrections.** Compare the activation refusal against the runner's exact sanitized file, line, state and reason. Compare the empty January 1 sales list safely and verify real ordering on a second nonempty cohort. Install the existing caller-status prerequisites for the disposable 128-history editor after the rollback checks. Require a successful response for that editor before continuing. Wait for SMS access before entering valid drafts and verify that the text remains present, including while history is pending.
+
+**Isolated evidence.** Direct TypeScript and project typecheck passed. The original installer mismatch reproduced. Both expected formats passed and seven incorrect outcomes were rejected. Both historical SMS input manifests and all 31 pinned inputs matched. The policy, booking and appointment fixtures passed in PostgreSQL 17.6. The calendar check covered 2,922 dates. Three incorrect reporting results were rejected. A separate 50,000-sale timing check exceeded its two-second limit twice locally and passed after a planner statistics refresh. The benchmark and limits are unchanged. Chromium 141 passed nine preview checks with no dispatches, twelve layouts and two delayed-history cases. All six delayed trials displayed and saved the draft message before the simulated history finished. All five release runner tests and the local release command passed, including lint with 138 warnings and zero errors and a standalone Vite build. The cumulative Edge check runs on GitHub.
+
+**Files touched**
+
+- `implementation_plan.md`
+- `WORK_LOG.md`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `supabase/tests/performance_sold_date.sql`
+- `e2e/automations-local/run.sh`
+- `e2e/automations-local/v2-editor.mjs`
+- `scripts/tests/sms-responsiveness/verify-number-preview.mjs`
+- `scripts/tests/sms-responsiveness/measure.mjs`
+
+**Delivery and next action.** Test and documentation changes only. No change to app behavior, workflows, database migrations, hosted services or real accounts. The local runner cannot execute the isolated Docker jobs. Require fresh results on the exact new merge revision, including installation, SMS, reporting and release checks. Keep the draft open and owner review separate. Private recovery, registration policy, service coverage and migration delivery remain open before activation. Browser trust remains deferred beyond V1.
+
+---
+
 ## January 1, 2027 Pacific · Item 06 · Isolated owner verification candidate
 
 **In progress · Owner Chris Garness · Implementation by Codex.** Chris approved a 14-path integration supplement and one isolated draft PR after preflight. The combined review covers 40 paths from `1d7f1b10` on `test/item06-owner-verification-1d7f1b10`. Keep Item 06 active until verification and delivery are resolved.

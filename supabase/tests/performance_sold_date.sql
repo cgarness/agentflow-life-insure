@@ -74,6 +74,10 @@ INSERT INTO test_results VALUES('rel-week',get_performance_summary('week','own',
 INSERT INTO test_results VALUES('rel-month',get_performance_summary('month','own',null));
 INSERT INTO test_results VALUES('rel-year',get_performance_summary('year','own',null));
 INSERT INTO test_results VALUES('rel-details',get_performance_details('policies_sold','year','own',null,now(),0));
+-- On January 1 all six sales fall in the prior year. Yesterday's year-to-date
+-- window always includes at least the three sales sharing yesterday's Sold Date.
+INSERT INTO test_results VALUES('rel-details-yesterday',get_performance_details('policies_sold','year','own',null,
+ (test_la_today()-1+time '12:00') AT TIME ZONE 'America/Los_Angeles',0));
 RESET ROLE;
 SET CONSTRAINTS ALL IMMEDIATE;
 SELECT test_assert((SELECT count(*)=6 AND count(DISTINCT policy_id)=6 FROM wins WHERE agent_id=test_id(32)),'six policies, six sale events, none duplicated');
@@ -97,9 +101,14 @@ SELECT test_assert((SELECT jsonb_array_length(data->'rows')=split_part(test_rel(
  AND data->>'policy_date_basis'='sold_date' AND (data->>'sold_date_through')::date=test_la_today()
  AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(data->'rows') x WHERE (x->>'sold_date')::date>test_la_today() OR x->>'entered_at' IS NULL)
  FROM test_results WHERE key='rel-details'),'details list the same Sold Date cohort with entry time kept separately');
-SELECT test_assert((SELECT array_agg((x->>'id')::uuid ORDER BY o)=(SELECT array_agg(w.id ORDER BY w.sold_date DESC,w.created_at DESC,w.id DESC) FROM wins w
+SELECT test_assert((SELECT array_agg((x->>'id')::uuid ORDER BY o) IS NOT DISTINCT FROM (SELECT array_agg(w.id ORDER BY w.sold_date DESC,w.created_at DESC,w.id DESC) FROM wins w
   WHERE w.agent_id=test_id(32) AND w.sold_date>=test_period_start('year') AND w.sold_date<=test_la_today())
  FROM test_results r CROSS JOIN LATERAL jsonb_array_elements(r.data->'rows') WITH ORDINALITY e(x,o) WHERE r.key='rel-details'),'details ordered by Sold Date, then entry time');
+SELECT test_assert((SELECT count(*)>=3 AND array_agg((x->>'id')::uuid ORDER BY o)=(
+  SELECT array_agg(w.id ORDER BY w.sold_date DESC,w.created_at DESC,w.id DESC) FROM wins w
+  WHERE w.agent_id=test_id(32) AND w.sold_date>=date_trunc('year',(test_la_today()-1)::timestamp)::date AND w.sold_date<test_la_today())
+ FROM test_results r CROSS JOIN LATERAL jsonb_array_elements(r.data->'rows') WITH ORDINALITY e(x,o) WHERE r.key='rel-details-yesterday'),
+ 'yesterday details retain Sold Date, entry time and ID order across year boundaries');
 
 -- 4. Reorder, reassignment and seller credit: ordinary edits never add, move or erase a sale.
 INSERT INTO test_results SELECT 'rel-reorder-patch',jsonb_build_object('custom_fields',jsonb_set(c.custom_fields,'{additional_policies}',

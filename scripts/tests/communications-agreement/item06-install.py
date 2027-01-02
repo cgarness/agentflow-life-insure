@@ -106,7 +106,9 @@ def compare(base, steps, overlay):
                 # SELECT INTO STRICT at the activation guard must report no eligible owner.
                 line = next(i for i, s in enumerate((overlay / B).read_text().splitlines(), 1)
                             if s.strip() == "END $activate$;")
-                require(f"line {line} state P0002:" in str(error), "Unexpected activation failure")
+                # Stack.query formats the sanitized SQLSTATE and reason with a space.
+                expected = f"{self.label} {B.name} line {line} state P0002 query returned no rows"
+                require(str(error) == expected, "Unexpected activation failure")
             else:
                 raise RuntimeError("Enforcement activated without an owner")
             require(super().snapshot() == stage_a and self.fixture(0) == digest,

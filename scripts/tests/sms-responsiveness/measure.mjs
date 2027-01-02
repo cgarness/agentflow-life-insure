@@ -310,9 +310,12 @@ try {
       for (let i = 0; run.status === "measured" && i < deferredSends; i += 1) {
         await page.goto(`${url}/?surface=${surface}&historyMs=${deferredMs}`, { waitUntil: "domcontentloaded" });
         if (surface === "conversations") await page.getByText("Jordan Rivera").first().click();
-        await page.waitForSelector(INPUT, { timeout: 10_000 });
+        // Wait for the composer and SMS permission within the same deadline, independently of history.
+        const unavailable = page.getByRole("status").filter({ hasText: /^Texting unavailable\.$/ });
+        await page.locator("body").filter({ hasNot: unavailable }).locator(INPUT).waitFor({ timeout: 10_000 });
         const text = `Probe ${label} ${surface} deferred #${i} ${Math.random().toString(36).slice(2, 8)}`;
         await page.fill(INPUT, text);
+        assert.equal(await page.inputValue(INPUT), text, `${surface}: deferred composer retains the draft`);
         await page.evaluate(([t, r]) => window.__smsProbe.arm(t, r), [text, REGION[surface]]);
         // Shorter than the history delay: a Send that waits for history fails here, not as "clicked late".
         const clicked = await page.click(SEND, { timeout: Math.floor(deferredMs / 2) }).then(() => true, () => false);

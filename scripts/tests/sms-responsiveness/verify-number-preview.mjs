@@ -21,16 +21,23 @@ try {
       await page.goto(`${base}/?surface=${surface}&affinity=${scenario}`, { waitUntil: "networkidle" });
       assert.equal(await page.locator("[data-phone-pan]").count(), 0, "Only pilot agencies get the panning layout");
       if (surface === "conversations") await page.getByText("Jordan Rivera").first().click();
-      await page.locator('textarea[placeholder="Type SMS message…"]').fill("Synthetic readiness control");
+      const input = page.locator('textarea[placeholder="Type SMS message…"]');
+      const draft = "Synthetic readiness control";
       const send = page.locator('button[title="Send SMS"]');
       if (scenario === "ready") {
         if (surface === "contact") {
           const from = page.getByRole("combobox", { name: "From number", exact: true });
           await from.getByRole("option", { name: "Denver, CO - (555) 000-2222", exact: true, selected: true }).waitFor({ state: "attached" });
           assert.equal(await from.inputValue(), "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+          await page.getByText("Texting unavailable.", { exact: true }).first().waitFor({ state: "hidden" });
         } else {
           await page.getByText("Ready · checked again when sending", { exact: true }).first().waitFor();
         }
+      }
+      // The composer discards input until SMS access is confirmed. Still try typing in every negative case.
+      await input.fill(draft);
+      if (scenario === "ready") {
+        assert.equal(await input.inputValue(), draft, `${surface}: ready composer retains the draft`);
         await send.click({ trial: true, timeout: 3000 });
         assert.equal(await send.isEnabled(), true, `${surface}: valid preview enables ordinary send`);
       } else {
