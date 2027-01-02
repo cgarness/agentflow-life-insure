@@ -75,3 +75,38 @@ Deno.test("preflight preserves original routing, ordinary unauthorized requests 
   assert.equal((await secured(new Request("https://crm.example", { method: "POST" }))).status, 401);
   assert.deepEqual(seen, ["OPTIONS"]);
 });
+
+Deno.test("Item 06 verification required stops the protected handler without a retry or a 503", async () => {
+  const original = globalThis.fetch;
+  const originalGet = Deno.env.get;
+  let lookups = 0;
+  let calls = 0;
+  let verified = false;
+  try {
+    Deno.env.get = (key: string) =>
+      key === "SUPABASE_URL" ? "https://project.example" : key === "SUPABASE_ANON_KEY" ? "test" : undefined;
+    globalThis.fetch = async (url, init) => {
+      lookups++;
+      assert.equal(String(url), "https://project.example/rest/v1/rpc/get_my_communications_agreement");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer session");
+      return verified ? Response.json(actor) : Response.json({ code: "PT401" }, { status: 401 });
+    };
+    const secured = withCommunicationsAgreement(() => {
+      calls++;
+      return new Response(null, { status: 204 });
+    });
+    const denied = await secured(request());
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get("Cache-Control"), "no-store");
+    assert.equal((await denied.json()).code, "UNAUTHORIZED");
+    assert.equal(lookups, 1);
+    assert.equal(calls, 0);
+    verified = true;
+    assert.equal((await secured(request())).status, 204);
+    assert.equal(lookups, 2);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.get = originalGet;
+  }
+});

@@ -1,3 +1,88 @@
+# Item 06 · Owner verification and recovery
+
+**January 1, 2027 Pacific · Security · In progress**
+
+Chris Garness owns the decision. Codex implements the single active build on `test/item06-owner-verification-1d7f1b10` from [main 1d7f1b10](https://github.com/cgarness/agentflow-life-insure/commit/1d7f1b10e31e747109bbbe4f1cad44fda368fb6b). Chris approved the initial sign-in work, the owner-only server checks, the private release review and the integration supplement below. The current authorization covers local tests and one isolated draft PR after checking release isolation. It excludes merging, hosted changes, live enrollment and external communications.
+
+## Product and release decisions
+
+- Require Google Authenticator for the sole Super Admin. Preserve ordinary sign-in, recovery and agency settings for Admins, Team Leaders and Agents. Use the actual signed-in owner for View As. Keep all organization, agreement and messaging checks.
+- A verified session may refresh. A fresh password sign-in, recovery, password update or authenticator change requires verification. Defer 30-day browser trust beyond V1. No local flag can grant access.
+- Treat setup and enforcement as separate operations with separate approval. Stage A exposes only caller status before the agreement and prepares owner setup. Stage B checks the verified session for protected requests. Test both stages and reversal with disposable identities. Rehearse activation refusal when prerequisites are missing.
+- Confirm independent primary and backup sign-ins, replacement and owner recovery before any activation. Review registration controls, all applicable services and migration delivery separately. Do not replay prior migrations or change provider settings.
+- The private review added a caller check before privileged welcome email handling and expanded test coverage. Preserve the delivery provider and its configuration.
+
+## Approved base candidate · 37 files
+
+- `.github/workflows/v1-03-candidate.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/communications-agreement/item06-browser.py`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `scripts/tests/communications-agreement/item06-run.sh`
+- `scripts/tests/communications-agreement/item06-trusted-browser.mjs`
+- `scripts/tests/communications-agreement/item06-verification.mjs`
+- `scripts/tests/dashboard-ui/verify.mjs`
+- `scripts/tests/google-sheets-ui/verify.mjs`
+- `scripts/tests/verify-v1-03-results.mjs`
+- `src/App.tsx`
+- `src/components/auth/AccountVerificationGate.tsx`
+- `src/components/auth/AuthenticatorChallenge.tsx`
+- `src/components/auth/AuthenticatorSetup.tsx`
+- `src/components/auth/__tests__/accountVerification.test.tsx`
+- `src/components/settings/MyProfile.tsx`
+- `src/components/settings/profile/AuthenticatorCard.tsx`
+- `src/components/settings/profile/ProfilePasswordCard.tsx`
+- `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx`
+- `src/components/settings/profile/__tests__/myProfileSurface.test.tsx`
+- `src/integrations/supabase/types.ts`
+- `src/lib/accountVerification.ts`
+- `src/pages/ResetPassword.tsx`
+- `src/pages/__tests__/resetPassword.test.tsx`
+- `supabase/functions/_shared/communicationsAgreement.test.ts`
+- `supabase/functions/send-welcome-email/index.test.ts`
+- `supabase/functions/send-welcome-email/index.ts`
+- `supabase/migrations/20270101211033_item06_verification_status.sql`
+- `supabase/migrations/20270101211037_item06_require_verification.sql`
+- `supabase/migrations/rollback/20270101211033_item06_verification_status.rollback.sql`
+- `supabase/migrations/rollback/20270101211037_item06_require_verification.rollback.sql`
+- `supabase/tests/item06_account_verification.sql`
+
+## File list for §8
+
+Only edit the applicable paths in this list. The changes build on the prior local candidate. Do not change application SQL, the deployment settings, the delivery provider or the contact-save implementation.
+
+| File | Proposed change |
+| --- | --- |
+| `implementation_plan.md` | Record the approved limits and report remaining gates. |
+| `WORK_LOG.md` | Add local evidence, release status and the next decision, newest first. |
+| `src/components/contacts/__tests__/fullScreenContactViewSaveFailure.test.tsx` | When needed, split the six rejected-save inputs into isolated cases so each has its own setup and cleanup. Retain the original label, every assertion and all inputs. Keep the default timeouts. |
+| `src/lib/accountVerification.ts` | Recognize the provider’s enrollment-disabled response separately and preserve all other checks. |
+| `src/components/auth/AuthenticatorSetup.tsx` | Explain closed registration clearly to the owner without suggesting repeated attempts. |
+| `src/components/settings/profile/AuthenticatorCard.tsx` | Warn when removal would leave only one authenticator. Keep surviving-device confirmation and final-device refusal. Allow a verified owner to retire a lost device. |
+| `src/components/auth/__tests__/accountVerification.test.tsx` | Cover unavailable enrollment and existing error behavior. |
+| `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx` | Verify the warning, cancellation, last-device protection and ordinary-role isolation. |
+| `e2e/automations-local/agentflow-09-services.sh` | Prepare the isolated Realtime policy target in time for the agreement migration. Keep the private network, disposable services and provider isolation. |
+| `e2e/automations-local/agentflow-09-services.mjs` | Keep all eight ordinary users’ tests. Add a separate disposable owner check for notification delivery, denied password-only access, agency boundaries and suspension. Use an acknowledged subscription and independent delivery controls. |
+| `e2e/automations-local/agentflow-09-fixture.mjs` | Reuse the real local Auth owner setup and primary and backup checks. Keep private data out of output. |
+| `e2e/automations-local/run.sh` | Wire the isolated owner service check and update reviewed input pins. Keep both historical SMS manifests and all existing checks. |
+| `scripts/tests/verify-v1-03-results.mjs` | Update exact inventories only for demonstrated additions. Retain every previous case, both skip lists, duplicate counts and failure controls. |
+| `.github/workflows/v1-03-candidate.yml` | Supply the same disposable verification helper to the service job. Preserve merge-parent checks, read-only permissions, required receipts and owner review. |
+
+## Verification and publication
+
+1. Run TypeScript, release checks with inert settings, focused sign-in and contact-save tests, and both complete frontend suites. Preserve every original case and expected skip. Keep failures in the review record.
+2. Verify the isolated SQL, Auth and browser flows. Exercise closed enrollment and device removal warnings. Use only synthetic fixtures and prevent external sends. Review all 31 pinned inputs and both historical SMS manifests.
+3. Check exact GitHub base and branch, hosted environment isolation and the 40-path cumulative patch before publishing. Verify application and reversal on a clean copy. Stop at a private handoff if isolation is uncertain.
+4. On the exact draft merge revision, require the normal release dependency check, installer, owner View As and native Realtime tests alongside every existing CI job. Require explicit results for verified delivery and denial controls. Keep the owner review pending.
+5. Record verification and blockers in the V1 tracker. Leave setup, activation and release for subsequent decisions.
+
+---
+
 # Item 04 · Rebuild an empty AgentFlow database
 
 December 31, 2026 Pacific · Owner Chris Garness · Test branch `test/v1-04-install-58c39713` · Application snapshot `58c397134d4045afef68a936bd7f8aa83f25786d`

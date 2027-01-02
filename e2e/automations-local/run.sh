@@ -41,7 +41,7 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-3a8ad22038edf58afeceeb18bda7538fddb0d918 src
+b67f659040cd5ab7a1da6dab5dea3c29aa907527 src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
 cccba36e59908cb742b40a06156a58cb80d8e419 package.json
@@ -54,16 +54,16 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
-7d1860574386eb64a5571d3f757fe8ef5d5135fa supabase/migrations
-957515d33bf0be068cf057e8ef89d0ad747de7ba supabase/functions
+987ae572059472b85d2016bb81b403f360bd7781 supabase/migrations
+226273e1e0f4a456f8f9532ea8803eae48f8b8b1 supabase/functions
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
-2a0f5e1e28664d85e12c69ceb7f792cdb9757312 e2e/automations-local/agentflow-09-fixture.mjs
-1da1af29005e7fb45746bd5b024b23b9a4ee607a e2e/automations-local/agentflow-09-acceptance.spec.ts
-9fb395cb76fbe158a4385bb52382fe15ecdbd8fa e2e/automations-local/agentflow-09-services.sh
-794de55541157dabc29480630caf87d05db0864f e2e/automations-local/agentflow-09-services.mjs
+294906916351cb1c9416cd44db15115dcf4e14c0 e2e/automations-local/agentflow-09-fixture.mjs
+04857fd617edbf241caabc69c0ece49b65d1deea e2e/automations-local/agentflow-09-acceptance.spec.ts
+141bc7f2d4419495361ff9f601e52ef92bba69a7 e2e/automations-local/agentflow-09-services.sh
+1ecf27b42139c5fcdb36cca4f864995412eaf2d3 e2e/automations-local/agentflow-09-services.mjs
 ac8530f8ab11f180b12bf94c62e4b32244294f7e supabase/tests/recording_read_scope.sql
 6312aadf360f70fb2e2e93c7ce7b3c05ba52071c supabase/tests/manual_sms_sender_preview.sql
 9dcba19b9dd708c70b7435b0df713be1c91e1c06 supabase/tests/ordinary_sms_contact_scope.sql
@@ -158,7 +158,14 @@ fi
 export GOTRUE_DB_DATABASE_URL="postgres://supabase_auth_admin:$PGPASSWORD@$db/postgres"
 export PGRST_DB_URI="postgres://authenticator:$PGPASSWORD@$db/postgres"
 export PGRST_JWT_SECRET="$GOTRUE_JWT_SECRET"
-start "$auth" -e GOTRUE_DB_DATABASE_URL -e GOTRUE_JWT_SECRET -e GOTRUE_DB_DRIVER=postgres \
+owner06=
+mfa_auth=()
+if [[ $mode == sms-eligibility && ( ${AF09_STAGE:-} == browser || ${AF09_STAGE:-} == extended || ${AF09_STAGE:-} == services ) ]]; then
+  owner06=$(node -p "require('node:crypto').randomUUID()")
+  mfa_auth=(-e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true
+    -e GOTRUE_MFA_MAX_ENROLLED_FACTORS=10 -e GOTRUE_SESSIONS_ALLOW_LOW_AAL=15m)
+fi
+start "$auth" "${mfa_auth[@]}" -e GOTRUE_DB_DATABASE_URL -e GOTRUE_JWT_SECRET -e GOTRUE_DB_DRIVER=postgres \
   -e GOTRUE_SITE_URL=http://127.0.0.1:8089 -e API_EXTERNAL_URL=http://127.0.0.1:54340/auth/v1 \
   -e GOTRUE_API_HOST=0.0.0.0 -e PORT=9999 -e GOTRUE_JWT_ADMIN_ROLES=service_role \
   -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_JWT_AUD=authenticated \
@@ -249,6 +256,22 @@ PYHISTORY
   run_item09() {
     local pid anon browser_pkg
     install_access
+    if [[ -n $owner06 ]]; then
+      # Historical SMS inputs omit the sole-owner constraint. Reuse the pinned
+      # check verbatim except for the random identity in this disposable run.
+      python3 - "$owner06" <<'OWNER06' | "${sql[@]}" -f -
+import pathlib,re,sys,uuid
+owner=uuid.UUID(sys.argv[1])
+if owner.version!=4: raise SystemExit('Expected a disposable owner')
+ddl=pathlib.Path('supabase/migrations/20261212031911_first_agency_admin.sql').read_text()
+start='ALTER TABLE public.profiles ADD CONSTRAINT profiles_sole_super_admin CHECK ('
+check=ddl.split(start,1)[1].split(';',1)[0]
+check,n=re.subn(r'[0-9a-f-]{36}',str(owner),check)
+if n!=1: raise SystemExit('Unexpected sole-owner constraint')
+print(start+check+';')
+OWNER06
+      "${sql[@]}" -f - <supabase/migrations/20270101211033_item06_verification_status.sql
+    fi
     [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
     [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
     # Restart only this job's disposable API so it sees all grants, the
@@ -403,12 +426,17 @@ LOOPBACK09
       if [[ $AF09_STAGE == extended ]]; then
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
-        "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs --platform |
+        "${clean[@]}" AF06_OWNER_ID="$owner06" node e2e/automations-local/agentflow-09-fixture.mjs --platform |
           run_isolated_browser --platform
+        [[ $("${sql[@]}" -Atc "select count(*) from auth.sessions s join public.profiles p on p.id=s.user_id
+          join auth.mfa_factors f on f.id=s.factor_id and f.user_id=p.id
+          where p.is_super_admin and s.aal='aal2' and f.status='verified'
+            and f.factor_type='totp' and f.friendly_name='Backup'") == 1 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 9 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.profiles where is_super_admin') == 1 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
+        echo 'PASS Stage B owner denial at password, primary and separate backup verification, then View As'
         echo 'PASS 8 ordinary users plus isolated owner, synthetic report records and reverse departure'
       else
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]
@@ -437,6 +465,17 @@ ALTER TABLE storage.objects OWNER TO postgres;
 ALTER TABLE storage.buckets OWNER TO postgres;
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 SQL
+      if [[ -n $owner06 ]]; then
+        # Relation for the existing restrictive policy only. The services
+        # stage provisions its own real Realtime tables and remains separate.
+        docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA IF NOT EXISTS realtime AUTHORIZATION postgres;
+GRANT USAGE ON SCHEMA realtime TO postgres;
+CREATE TABLE realtime.messages(id uuid PRIMARY KEY);
+ALTER TABLE realtime.messages OWNER TO postgres;
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+SQL
+      fi
     fi
     while read -r file; do
       if [[ $file == */20261019015242_* ]]; then

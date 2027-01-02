@@ -10,6 +10,8 @@ import { resolve } from "node:path";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const viewer = vi.hoisted(() => ({ impersonating: false, owner: false, role: "Agent" }));
+
 const stableProfile = {
   email_notifications_enabled: true,
   sms_notifications_enabled: false,
@@ -24,8 +26,8 @@ vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
     user: { id: "u1" },
     profile: stableProfile,
-    realProfile: { id: "u1", organization_id: "org-1" },
-    isImpersonating: false,
+    realProfile: { id: "u1", organization_id: "org-1", is_super_admin: viewer.owner, role: viewer.role },
+    isImpersonating: viewer.impersonating,
     updateProfile: vi.fn(async () => {}),
   }),
 }));
@@ -49,12 +51,44 @@ vi.mock("@/components/settings/profile/ProfileCarriersCard", () => ({ ProfileCar
 vi.mock("@/components/settings/profile/ProfileGoalsCard", () => ({ ProfileGoalsCard: () => <div data-testid="stub-goals" /> }));
 vi.mock("@/components/settings/profile/ProfilePasswordCard", () => ({ ProfilePasswordCard: () => <div data-testid="stub-password" /> }));
 
+vi.mock("@/components/settings/profile/AuthenticatorCard", () => ({ AuthenticatorCard: () => <div data-testid="stub-authenticator" /> }));
+
 import MyProfile from "@/components/settings/MyProfile";
 
 const read = (rel: string) => readFileSync(resolve(__dirname, rel), "utf8");
 const openPreferences = () => fireEvent.click(screen.getByRole("button", { name: /preferences/i }));
 
-afterEach(cleanup);
+afterEach(() => {
+  viewer.impersonating = false;
+  viewer.owner = false;
+  viewer.role = "Agent";
+  cleanup();
+});
+
+describe("account settings", () => {
+  it.each(["Agent", "Team Leader", "Admin"])("preserves only ordinary password controls for %s", role => {
+    viewer.role = role;
+    render(<MyProfile />);
+    expect(screen.queryByTestId("stub-authenticator")).toBeNull();
+    expect(screen.getByTestId("stub-password")).toBeVisible();
+  });
+
+  it("keeps the authenticator and password cards together for the signed-in owner", () => {
+    viewer.owner = true;
+    render(<MyProfile />);
+    expect(screen.getByTestId("stub-authenticator")).toBeVisible();
+    expect(screen.getByTestId("stub-password")).toBeVisible();
+  });
+
+  it("unmounts both account controls during View As", () => {
+    viewer.owner = true;
+    const { rerender } = render(<MyProfile />);
+    viewer.impersonating = true;
+    rerender(<MyProfile />);
+    expect(screen.queryByTestId("stub-authenticator")).toBeNull();
+    expect(screen.queryByTestId("stub-password")).toBeNull();
+  });
+});
 
 describe("removed surfaces", () => {
   it("no 'Incoming ring outputs' anywhere on the page", async () => {

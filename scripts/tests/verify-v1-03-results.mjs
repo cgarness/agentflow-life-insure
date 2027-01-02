@@ -5,10 +5,10 @@ import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 
 const baseline = {
-  // File paths and (path, full name) multisets from PR #568's verified branch.json.
+  // PR #568's verified inventory plus 68 Item 06 cases and five separately named save rejections.
   // Repeated parameterized labels MUST remain separate assertions.
-  paths: 'dc213b06c086dc82fed3c39e0ee9715d86531af7bbecb5f5ce5132917c5682d1',
-  names: 'd01bc0957c1fc1a627e4e8ab27251e958ca320b1d29c2b1b053bfaac22f3d0db',
+  paths: 'c16c208572505cd6c73c28622c055c14cca780e16e769693d863794efddac4ee',
+  names: 'e8682ac49baf05492f5ff929a81a46844fda6b3a80da901584df9c089cca3df8',
   UTC: [38, 'a614c48762711b655f1ed5fc9dea90e63b911d2543d8028259e4c0f37b9f9b0b'],
   'America/Los_Angeles': [8, 'ea8e1eb46942b5a95d7241d04ae66d5cd62e817af052ed3ee1fef1cf54ebf474'],
 };
@@ -39,9 +39,9 @@ function verify(data, runtime, zone, root) {
     }
   }
   assert.deepEqual(empty, ['src/lib/commission/__tests__/privateAcceptance.test.ts']);
-  assert.equal(paths.length, 549);
+  assert.equal(paths.length, 551);
   assert.equal(digest(paths), baseline.paths, 'test file inventory changed');
-  assert.equal(names.length, 8138);
+  assert.equal(names.length, 8211);
   assert.equal(digest(names), baseline.names, 'test names or multiplicity changed');
   assert.equal(data.numTotalTests, names.length);
   assert.equal(data.numPendingTests, skips.length);

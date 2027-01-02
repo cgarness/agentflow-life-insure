@@ -47,14 +47,9 @@ SQL
     "${admin[@]}" -c 'GRANT supabase_storage_admin TO postgres WITH INHERIT TRUE'
     af09_temp_storage_grant=1
   fi
-}
 
-af09_run_services() {
-  [[ $AF09_STAGE == services && $("${sql[@]}" -Atc 'SHOW cron.launch_active_jobs') == off ]]
-  if [[ ${af09_temp_storage_grant:-0} == 1 ]]; then
-    docker exec -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
-      -c 'REVOKE supabase_storage_admin FROM postgres'
-  fi
+  # Realtime's self-hosted seed installs the native RLS table. The historical
+  # agreement migration adds its restrictive policy only when that table exists.
   local -x API_JWT_SECRET METRICS_JWT_SECRET SECRET_KEY_BASE DB_ENC_KEY DB_PASSWORD
   API_JWT_SECRET="$GOTRUE_JWT_SECRET"
   METRICS_JWT_SECRET="$GOTRUE_JWT_SECRET"
@@ -68,6 +63,48 @@ af09_run_services() {
     -e DB_IP_VERSION=ipv4 -e ERL_AFLAGS='-proto_dist inet_tcp' -e DNS_NODES="''" \
     -e RLIMIT_NOFILE=10000 -e APP_NAME=realtime -e SEED_SELF_HOST=true \
     -e SELF_HOST_TENANT_NAME=realtime-dev -e RUN_JANITOR=false supabase/realtime:v2.78.18
+
+  for attempt in {1..90}; do
+    status=$("${admin[@]}" -c "SELECT EXISTS (SELECT FROM pg_class c
+      WHERE c.oid=to_regclass('realtime.messages') AND c.relrowsecurity
+        AND to_regclass('realtime.subscription') IS NOT NULL)")
+    if [[ $status == t ]]; then break; fi
+    [[ $attempt != 90 ]] || { echo 'Native Realtime policy target did not start' >&2; return 1; }
+    sleep 1
+  done
+  # Only the installer needs to create a policy. Do not grant a privileged
+  # service role to postgres. Restore the original owner before service tests.
+  af09_messages_owner=$("${admin[@]}" -c "SELECT pg_get_userbyid(relowner) FROM pg_class
+    WHERE oid='realtime.messages'::regclass")
+  [[ $af09_messages_owner == postgres || $af09_messages_owner == supabase_admin ||
+    $af09_messages_owner == supabase_realtime_admin ]]
+  if [[ $("${admin[@]}" -c "SELECT has_schema_privilege('postgres','realtime','USAGE')") != t ]]; then
+    "${admin[@]}" -c 'GRANT USAGE ON SCHEMA realtime TO postgres'
+    af09_temp_realtime_usage=1
+  fi
+  if [[ $af09_messages_owner != postgres ]]; then
+    "${admin[@]}" -c 'ALTER TABLE ONLY realtime.messages OWNER TO postgres'
+  fi
+}
+
+af09_run_services() {
+  [[ $AF09_STAGE == services && $("${sql[@]}" -Atc 'SHOW cron.launch_active_jobs') == off ]]
+  if [[ ${af09_temp_storage_grant:-0} == 1 ]]; then
+    docker exec -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
+      -c 'REVOKE supabase_storage_admin FROM postgres'
+  fi
+
+  local admin=(docker exec -i -e PGPASSWORD "$db" psql -XqAt -U supabase_admin -d postgres -v ON_ERROR_STOP=1)
+  if [[ $af09_messages_owner != postgres ]]; then
+    [[ $af09_messages_owner == supabase_admin || $af09_messages_owner == supabase_realtime_admin ]]
+    "${admin[@]}" -c "ALTER TABLE ONLY realtime.messages OWNER TO $af09_messages_owner"
+  fi
+  if [[ ${af09_temp_realtime_usage:-0} == 1 ]]; then
+    "${admin[@]}" -c 'REVOKE USAGE ON SCHEMA realtime FROM postgres'
+  fi
+  [[ $("${admin[@]}" -c "SELECT count(*) FROM pg_policies p JOIN pg_tables t USING (schemaname,tablename)
+    WHERE p.schemaname='realtime' AND p.tablename='messages' AND t.tableowner='$af09_messages_owner'
+      AND t.rowsecurity AND p.policyname='communications_agreement_access' AND p.permissive='RESTRICTIVE'") == 1 ]]
   "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs |
-    "${clean[@]}" node e2e/automations-local/agentflow-09-services.mjs
+    "${clean[@]}" AF06_OWNER_ID="$owner06" AF09_STAGE=services node e2e/automations-local/agentflow-09-services.mjs
 }

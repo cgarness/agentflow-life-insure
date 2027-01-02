@@ -1,3 +1,64 @@
+## January 1, 2027 Pacific · Item 06 · Isolated owner verification candidate
+
+**In progress · Owner Chris Garness · Implementation by Codex.** Chris approved a 14-path integration supplement and one isolated draft PR after preflight. The combined review covers 40 paths from `1d7f1b10` on `test/item06-owner-verification-1d7f1b10`. Keep Item 06 active until verification and delivery are resolved.
+
+**Decisions and changes.** The earlier sign-in, server enforcement and welcome email changes are included here. The sole Super Admin must verify a fresh password login with Google Authenticator. Verified sessions may refresh. Browser trust is deferred beyond V1. Agency users see their usual sign-in and recovery. Preserve the real actor in View As. The new owner screens distinguish closed enrollment and warn before reducing the device count to one. The contact-save test now exercises its six rejection inputs independently. All original assertions, timeout limits and skip lists remain. The service job adds isolated owner delivery, denial, tenant and suspension checks after the ordinary controls.
+
+**Local evidence.** TypeScript and project typecheck passed. Lint had 138 warnings and no errors. The Vite build passed with inert settings. The normal release command stopped at the Resend 3.2.0 CDN import. A separate offline check against the published npm package at that version passed for all five selected Edge targets. Do not count it as a normal release pass. The preceding private review recorded 604 offline service checks and 198 dashboard and Sheets checks.
+
+On this revision, synthetic SQL and Auth tests passed on empty and populated fixtures, including activation refusal, backup access, agency isolation, reversal and reapplication. Chromium verified enrollment, recovery, replacement and ordinary sign-in with no external traffic. Both warning states passed at two widths in light and dark themes. The enrollment notice depends on the Auth API version header reaching the browser. Confirm this in a hosted rehearsal. All 31 access inputs and both SMS manifests matched. Local installer safeguards refused a non-PR run.
+
+The earlier UTC run again timed out on a batch of six contact saves. The three revised test files passed all 76 cases in each time zone. All 551 frontend test files passed in both zones. UTC passed 8,173 with 38 expected skips. Pacific passed 8,203 with eight expected skips. Both runs collected 8,211 tests with no failures or runtime errors. Each verifier rejected all six invalid reports.
+
+**Delivery.** The two forward migrations and their reversal scripts are proposals. Neither stage has been applied to a hosted database. There has been no deployment, real enrollment or provider setting change as part of this build. The historical migration discrepancy remains on hold.
+
+**Next action.** Review the draft on the exact merge revision, including the normal dependency path, clean and populated Docker installations, owner View As and native Realtime. Local service simulations cannot establish native delivery. Review service coverage, registration controls, independent recovery and delivery order before any separate setup or activation approval. Keep the owner decision pending.
+
+**Files in this candidate**
+
+- `.github/workflows/v1-03-candidate.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/agentflow-09-services.mjs`
+- `e2e/automations-local/agentflow-09-services.sh`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/communications-agreement/item06-browser.py`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `scripts/tests/communications-agreement/item06-run.sh`
+- `scripts/tests/communications-agreement/item06-trusted-browser.mjs`
+- `scripts/tests/communications-agreement/item06-verification.mjs`
+- `scripts/tests/dashboard-ui/verify.mjs`
+- `scripts/tests/google-sheets-ui/verify.mjs`
+- `scripts/tests/verify-v1-03-results.mjs`
+- `src/App.tsx`
+- `src/components/auth/AccountVerificationGate.tsx`
+- `src/components/auth/AuthenticatorChallenge.tsx`
+- `src/components/auth/AuthenticatorSetup.tsx`
+- `src/components/auth/__tests__/accountVerification.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewSaveFailure.test.tsx`
+- `src/components/settings/MyProfile.tsx`
+- `src/components/settings/profile/AuthenticatorCard.tsx`
+- `src/components/settings/profile/ProfilePasswordCard.tsx`
+- `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx`
+- `src/components/settings/profile/__tests__/myProfileSurface.test.tsx`
+- `src/integrations/supabase/types.ts`
+- `src/lib/accountVerification.ts`
+- `src/pages/ResetPassword.tsx`
+- `src/pages/__tests__/resetPassword.test.tsx`
+- `supabase/functions/_shared/communicationsAgreement.test.ts`
+- `supabase/functions/send-welcome-email/index.test.ts`
+- `supabase/functions/send-welcome-email/index.ts`
+- `supabase/migrations/20270101211033_item06_verification_status.sql`
+- `supabase/migrations/20270101211037_item06_require_verification.sql`
+- `supabase/migrations/rollback/20270101211033_item06_verification_status.rollback.sql`
+- `supabase/migrations/rollback/20270101211037_item06_require_verification.rollback.sql`
+- `supabase/tests/item06_account_verification.sql`
+
+---
+
 ## December 31, 2026 Pacific · Item 04 · Corrected rebuild order and protections
 
 Chris approved fixing the instructions and testing them again on the existing isolated branch. Codex updated implementation_plan.md with the operator procedure, scripts/tests/v1-04-installation.py with one ordered inventory used by the offline preview and both runs, scripts/tests/v1-04-fixtures.sql with pre-seed and isolation assertions, .github/workflows/v1-04-installation.yml with offline verification, and WORK_LOG.md.

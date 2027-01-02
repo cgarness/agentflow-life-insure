@@ -1,7 +1,7 @@
 /**
  * `/reset-password` — complete a Supabase recovery link.
  *
- * Exercises the real page + real routing; only the Supabase client is mocked, so
+ * Exercises the real page + real routing; the Supabase client and verification boundary are mocked, so
  * no network call is made. The important guard here is the PASSWORD POLICY: this
  * page has always enforced a 6-character minimum (previously `minLength={6}`),
  * deliberately looser than signup's 8 + complexity rules. A test below fails if
@@ -14,10 +14,17 @@ import { render, screen, waitFor, cleanup, fireEvent, act } from "@testing-libra
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 const state = vi.hoisted(() => ({
+  allowRecovery: true,
   updateUser: vi.fn(),
   unsubscribe: vi.fn(),
   navigate: vi.fn(),
   authCb: null as ((event: string) => void) | null,
+}));
+
+// Exercise the real verification decision separately in accountVerification.test.tsx.
+vi.mock("@/components/auth/AccountVerificationGate", () => ({
+  AccountVerificationGate: ({ recovery, children }: React.PropsWithChildren<{ recovery?: boolean }>) =>
+    recovery && state.allowRecovery ? children : <p>Awaiting recovery verification</p>,
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -65,6 +72,7 @@ const submitPasswords = (password: string, confirmPassword = password) => {
 
 describe("ResetPassword (/reset-password)", () => {
   beforeEach(() => {
+    state.allowRecovery = true;
     state.updateUser.mockReset();
     state.updateUser.mockResolvedValue({ error: null });
     state.unsubscribe.mockReset();
@@ -101,6 +109,21 @@ describe("ResetPassword (/reset-password)", () => {
 
       expect(heading()).toHaveTextContent("Invalid reset link");
       expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
+    });
+
+    it("withholds both password fields pending verification of a recovery session", () => {
+      state.allowRecovery = false;
+      renderReset();
+      expect(screen.getByText("Awaiting recovery verification")).toBeInTheDocument();
+      expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Confirm password")).not.toBeInTheDocument();
+      expect(state.updateUser).not.toHaveBeenCalled();
+    });
+
+    it("does not mistake a partial marker for a recovery link", () => {
+      window.location.hash = "#type=recovery-more";
+      renderReset();
+      expect(heading()).toHaveTextContent("Invalid reset link");
     });
 
     it("renders the form when the URL carries type=recovery", () => {
@@ -350,6 +373,22 @@ describe("ResetPassword (/reset-password)", () => {
 
       await waitFor(() => expect(heading()).toHaveTextContent("Password updated"));
       expect(state.updateUser).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not schedule a redirect when a pending reset finishes after leaving", async () => {
+      vi.useFakeTimers();
+      try {
+        let finish!: (result: unknown) => void;
+        state.updateUser.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const { unmount } = renderReset();
+        submitPasswords("correct-horse");
+        unmount();
+        await act(async () => finish({ error: null }));
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(state.navigate).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("does not navigate after the page unmounts", async () => {

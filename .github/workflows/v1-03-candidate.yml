@@ -485,6 +485,10 @@ jobs:
       - name: Exercise synthetic Twilio handlers offline
         run: |
           deno test --no-config --no-lock --no-npm --cached-only --deny-net --deny-env --allow-read=supabase/functions scripts/tests/twilio-provisioning/handlers.test.ts
+      - name: Verify welcome authorization and delivery with inert dependencies
+        run: |
+          deno test --no-config --no-lock --no-npm --cached-only --deny-net --deny-env \
+            --allow-read=supabase/functions supabase/functions/send-welcome-email/index.test.ts
       - name: Simulate SMS consent, number search, purchase, recovery and setup
         if: "always() && !cancelled() && steps.tools.outcome == 'success'"
         run: |
@@ -911,6 +915,13 @@ jobs:
           echo "PLAYWRIGHT_MODULE=$tools/node_modules/playwright" >> "$GITHUB_ENV"
           echo "DENO_BIN=$tools/node_modules/.bin/deno" >> "$GITHUB_ENV"
           echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Install the disposable owner verification helper
+        if: matrix.stage == 'extended' || matrix.stage == 'services'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/owner-otp"
+          "$RUNNER_TEMP/owner-otp/bin/python" -m pip install --no-deps pyotp==2.9.0
+          echo "$RUNNER_TEMP/owner-otp/bin" >> "$GITHUB_PATH"
       - name: Exercise disposable histories without live providers
         env:
           STAGE: ${{ matrix.stage }}
@@ -940,6 +951,12 @@ jobs:
           if [[ "$STAGE" != sender ]]; then
             grep -F "PASS item 09 $STAGE on the isolated 136 migration history, zero sends" "$proof"
           fi
+          if [[ "$STAGE" == services ]]; then
+            grep -Fx 'PASS item 09 services, 8 signed-in users, 4 synthetic recording objects, 0 dispatches' "$proof"
+            grep -Fx 'PASS item 06 Realtime, verified owner only, denied password-only and suspended sessions, agency boundaries, 12 ordinary controls' "$proof"
+          elif [[ "$STAGE" == extended ]]; then
+            grep -Fx 'PASS Stage B owner denial at password, primary and separate backup verification, then View As' "$proof"
+          fi
           git diff --exit-code HEAD --stat
       - name: Record successful checkout
         id: stamp
@@ -947,10 +964,36 @@ jobs:
           MEMBER: ${{ matrix.stage }}
         run: echo "$MEMBER=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
+  item06-install:
+    name: Verify owner setup and activation refusal on isolated installation histories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      verified: ${{ steps.stamp.outputs.verified }}
+    steps:
+      - *candidate
+      - *verify
+      - name: Validate the historical and Item 06 inputs separately
+        run: |
+          set -euo pipefail
+          test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}"
+          test "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          python3 -I -B scripts/tests/communications-agreement/item06-install.py --print-plan
+      - name: Compare disposable installations without network access to hosted services
+        run: |
+          set -euo pipefail
+          docker pull supabase/postgres:17.6.1.063
+          docker pull supabase/gotrue:v2.177.0
+          python3 -I -B -u scripts/tests/communications-agreement/item06-install.py --rehearse
+          test -z "$(git status --porcelain)"
+      - name: Record successful checkout
+        id: stamp
+        run: echo "verified=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
   complete:
     name: AgentFlow complete test suite
     if: ${{ always() }}
-    needs: [full-suite, release, sheets-native, sms-sql, phone-database, native-sql, native-quick-call, provider-mocks, provider-automations, provider-provisioning, browser-checks, access]
+    needs: [full-suite, release, sheets-native, sms-sql, phone-database, native-sql, native-quick-call, provider-mocks, provider-automations, provider-provisioning, browser-checks, access, item06-install]
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
@@ -977,7 +1020,8 @@ jobs:
            "provider-automations": ["verified"],
            "provider-provisioning": ["verified"],
            "browser-checks": ["messages", "dialer", "dashboard", "sheets", "commissions", "calendars"],
-           "access": ["browser", "extended", "services", "sender"]
+           "access": ["browser", "extended", "services", "sender"],
+           "item06-install": ["verified"]
           };
           const sha = process.env.GITHUB_SHA;
           assert.match(sha, /^[0-9a-f]{40}$/);

@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { CheckCircle2, Eye, EyeOff, Lock, ShieldAlert } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import Logo from "@/components/shared/Logo";
+import { AccountVerificationGate } from "@/components/auth/AccountVerificationGate";
 import AuthShell from "@/components/auth/AuthShell";
 import AuthField from "@/components/auth/AuthField";
 import AuthAlert from "@/components/auth/AuthAlert";
@@ -45,21 +46,11 @@ const resetSchema = z
 type FieldErrors = Partial<Record<"password" | "confirmPassword", string>>;
 
 const ResetPassword: React.FC = () => {
-  const navigate = useNavigate();
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [success, setSuccess] = useState(false);
   const [isRecovery, setIsRecovery] = useState(false);
-  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   useEffect(() => {
     // Check if this is a recovery flow
     const hash = window.location.hash;
-    if (hash.includes("type=recovery")) {
+    if (new URLSearchParams(hash.slice(1)).get("type") === "recovery") {
       setIsRecovery(true);
     }
 
@@ -74,13 +65,46 @@ const ResetPassword: React.FC = () => {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Clear the post-success redirect so an unmounted component can never navigate.
-  useEffect(
-    () => () => {
-      if (redirectTimer.current) clearTimeout(redirectTimer.current);
-    },
-    [],
+  if (!isRecovery) {
+    return (
+      <AuthShell>
+        <AuthStatusState
+          icon={ShieldAlert}
+          tone="error"
+          title="Invalid reset link"
+          description="This link is invalid or has expired."
+        >
+          <Link to="/forgot-password" state={{ requestNewReset: true }} className={cn(AUTH_LINK_CLASS, "text-sm font-medium")}>
+            Request a new reset link
+          </Link>
+        </AuthStatusState>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AccountVerificationGate recovery>
+      <NewPasswordForm />
+    </AccountVerificationGate>
   );
+};
+
+const NewPasswordForm: React.FC = () => {
+  const navigate = useNavigate();
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [success, setSuccess] = useState(false);
+
+  // Schedule navigation only while the successful recovery still belongs to this page.
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => navigate("/login"), 3000);
+    return () => clearTimeout(timer);
+  }, [navigate, success]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,30 +125,14 @@ const ResetPassword: React.FC = () => {
       const { error: updateError } = await supabase.auth.updateUser({ password: parsed.data.password });
       if (updateError) throw updateError;
       setSuccess(true);
-      redirectTimer.current = setTimeout(() => navigate("/login"), 3000);
+      setPassword("");
+      setConfirmPassword("");
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "Failed to reset password");
     } finally {
       setLoading(false);
     }
   };
-
-  if (!isRecovery && !success) {
-    return (
-      <AuthShell>
-        <AuthStatusState
-          icon={ShieldAlert}
-          tone="error"
-          title="Invalid reset link"
-          description="This link is invalid or has expired."
-        >
-          <Link to="/forgot-password" className={cn(AUTH_LINK_CLASS, "text-sm font-medium")}>
-            Request a new reset link
-          </Link>
-        </AuthStatusState>
-      </AuthShell>
-    );
-  }
 
   if (success) {
     return (

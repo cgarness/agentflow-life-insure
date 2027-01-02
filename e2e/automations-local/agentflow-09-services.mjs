@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { RealtimeClient } from "@supabase/realtime-js";
 import WebSocket from "ws";
+import { prepareServiceOwner } from "./agentflow-09-fixture.mjs";
 
 const revision = "e9fc3d9a730e336b967ad70334e2de52eb412927";
 const env = process.env;
@@ -209,8 +210,7 @@ async function poll(test, timeMs = 25000) {
   throw Error("Service did not become ready");
 }
 
-async function subscribe(agency, role) {
-  const user = lab[agency].users[role];
+async function subscribe(agency, role, user = lab[agency].users[role]) {
   class LocalSocket extends WebSocket {
     constructor(url) {
       check(new URL(url).host === realtime);
@@ -222,7 +222,7 @@ async function subscribe(agency, role) {
   const client = new RealtimeClient("ws://" + realtime + "/socket", {
     params: { apikey: settings.ANON_KEY }, transport: LocalSocket, vsn: "1.0.0", timeout: 20000,
   });
-  const record = { agency, user, client, events: [], broken: false };
+  const record = { agency, role, user, client, events: [], broken: false };
   connections.push(record);
   await client.setAuth(user.token);
   await new Promise((resolve, reject) => {
@@ -236,6 +236,7 @@ async function subscribe(agency, role) {
         else { record.broken = true; reject(Error("Subscription failed")); }
       });
   });
+  return record;
 }
 
 async function marker(actor, org) {
@@ -346,8 +347,86 @@ async function serviceChecks() {
   console.log("PASS 4 live subscriptions, 12 controls, 4 authorized SMS alerts, 2 assignment notices, both transfers and scoped message and activity rereads");
 }
 
+// Confirm that Realtime registered both live Auth sessions for this user.
+// A missing subscription or a channel error can never pass as a denial.
+function ownerSubscriptions(owner) {
+  return execFileSync("docker", ["exec", "-i", "-e", "PGPASSWORD", settings.DB_CONTAINER,
+    "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-d", "postgres"], {
+    input: `SELECT count(*)=2 AND count(DISTINCT sub.subscription_id)=2
+        AND count(*) FILTER (WHERE s.aal='aal1')=1
+        AND count(*) FILTER (WHERE s.aal='aal2' AND f.friendly_name='Backup'
+          AND f.factor_type='totp' AND f.status='verified')=1
+      FROM realtime.subscription sub JOIN auth.sessions s
+        ON sub.claims->>'session_id'=s.id::text AND sub.claims->>'aal'=s.aal::text
+          AND sub.claims->>'sub'=s.user_id::text
+      LEFT JOIN auth.mfa_factors f ON f.id=s.factor_id AND f.user_id=s.user_id
+      WHERE sub.entity='public.notifications'::regclass AND s.user_id='${owner}';`,
+    encoding: "utf8", stdio: "pipe", timeout: 10000,
+  }).trim() === "t";
+}
+
+async function ownerChecks() {
+  stage = "isolated primary and backup verification";
+  const controls = connections.slice();
+  check(controls.length === 4 && lab.cedar.org !== lab.harbor.org);
+  const owner = await prepareServiceOwner();
+  uuid(owner.id);
+  check(owner.id === env.AF06_OWNER_ID);
+  stage = "owner Realtime subscriptions";
+  const verified = await subscribe("cedar", "verified", { id: owner.id, token: owner.verified });
+  const password = await subscribe("cedar", "password-only", { id: owner.id, token: owner.passwordOnly });
+  await poll(() => ownerSubscriptions(owner.id));
+
+  const expected = new Map(connections.map(stream => [stream, []]));
+  async function batch(active) {
+    const rows = [];
+    function notice(stream, org, allow) {
+      const key = id();
+      rows.push(`('${key}','${stream.user.id}','${org}','system','AF06','control')`);
+      if (allow) expected.get(stream).push(key);
+    }
+    // Both owner streams have the same subject and no client-side filter.
+    // First try that subject in the wrong agency, then in the right agency.
+    // Always follow both rows with ordinary deliveries in both agencies.
+    notice(verified, lab.harbor.org, false);
+    notice(verified, lab.cedar.org, active);
+    for (const stream of controls) notice(stream, lab[stream.agency].org, true);
+    check(sql(`WITH inserted AS (
+        INSERT INTO public.notifications(id,user_id,organization_id,type,title,body)
+        VALUES ${rows.join(",")} RETURNING id
+      ) SELECT count(*) FROM inserted;`) === String(rows.length));
+    await poll(() => controls.every(stream => stream.events.some(e => e.id === expected.get(stream).at(-1))) &&
+      (!active || verified.events.some(e => e.id === expected.get(verified).at(-1))));
+    check(ownerSubscriptions(owner.id));
+    // Compare cumulative results across all phases to catch late delivery.
+    for (const stream of connections) {
+      const allowed = expected.get(stream);
+      check(!stream.broken && stream.client.isConnected() && stream.client.getChannels().length === 1 &&
+        stream.client.getChannels()[0].state === "joined" && stream.events.length === allowed.length &&
+        allowed.every(key => stream.events.some(e => e.id === key && e.user_id === stream.user.id &&
+          e.organization_id === lab[stream.agency].org && e.type === "system")));
+    }
+    check(password.events.length === 0);
+  }
+
+  stage = "owner Realtime access and agency boundaries";
+  await batch(true);
+  const changeStatus = (from, to) => check(sql(`UPDATE public.profiles SET status='${to}' WHERE
+    id='${owner.id}' AND organization_id='${lab.cedar.org}' AND is_super_admin AND status='${from}' RETURNING 1`) === "1");
+  stage = "suspended owner Realtime denial";
+  changeStatus("Active", "Inactive");
+  try {
+    await batch(false);
+  } finally {
+    changeStatus("Inactive", "Active");
+  }
+  stage = "restored owner Realtime access";
+  await batch(true);
+  console.log("PASS item 06 Realtime, verified owner only, denied password-only and suspended sessions, agency boundaries, 12 ordinary controls");
+}
+
 async function main() {
-  check(env.AF09_DISPOSABLE_STACK === revision && env.PGOPTIONS === "-c agentflow.synthetic_channels=on" &&
+  check(env.AF09_STAGE === "services" && env.AF09_DISPOSABLE_STACK === revision && env.PGOPTIONS === "-c agentflow.synthetic_channels=on" &&
     env.PGPASSWORD && /^af-auto-test-[0-9]+-db$/.test(env.AUTOMATIONS_DB_CONTAINER) &&
     fstatSync(0).isFIFO() && !env.DOCKER_HOST && !env.DOCKER_CONTEXT && !env.NODE_USE_ENV_PROXY &&
     !env.DEBUG && !env.NODE_DEBUG);
@@ -385,6 +464,7 @@ async function main() {
     await recordings(agency, calls[agency]);
   }
   await serviceChecks();
+  await ownerChecks();
   for (const c of connections) c.client.disconnect();
   for (const agency of agencies) {
     stage = agency + " playback after transfer";
@@ -426,8 +506,7 @@ async function main() {
 main().catch(() => {
   console.error("Isolated service check failed during " + stage);
   // Never log event contents, tenant IDs, tokens or private URLs.
-  for (const { agency, user, events, broken } of connections) {
-    const role = lab[agency].users.owner === user ? "owner" : "receiver";
+  for (const { agency, role, events, broken } of connections) {
     const count = type => events.filter(event => event?.type === type).length;
     console.error(agency, role, "disconnected", broken, "total", events.length,
       "controls", count("system"), "SMS", count("inbound_sms"), "assignments", count("lead_claimed"));

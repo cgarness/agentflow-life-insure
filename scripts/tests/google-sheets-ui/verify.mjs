@@ -16,7 +16,10 @@ const USER = "11111111-0000-0000-0000-000000000001";
 const ORG = "a0000000-0000-0000-0000-00000000000a";
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const exp = Math.floor(Date.now() / 1000) + 3600;
-const JWT = `${b64({ alg: "HS256" })}.${b64({ sub: USER, role: "authenticated", exp, app_metadata: { organization_id: ORG, role: "Agent" } })}.sig`;
+const JWT = `${b64({ alg: "HS256" })}.${b64({
+  sub: USER, role: "authenticated", exp, session_id: "22222222-0000-4000-8000-000000000002", aal: "aal1",
+  app_metadata: { organization_id: ORG, role: "Agent" },
+})}.sig`;
 const user = { id: USER, aud: "authenticated", role: "authenticated", email: "agent@example.test",
   email_confirmed_at: "2026-01-01T00:00:00Z", user_metadata: {}, app_metadata: { organization_id: ORG, role: "Agent" } };
 const profile = { id: USER, organization_id: ORG, role: "Agent", status: "Active", first_name: "Test", last_name: "Agent",
@@ -258,6 +261,12 @@ for (const vp of [{ name: "desktop", width: 1440, height: 900 }, { name: "mobile
     if (p.startsWith("/auth/v1/user")) return json(user);
     if (p.startsWith("/auth/v1/token")) return json({ access_token: JWT, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: exp, user });
     if (p.startsWith("/auth/v1/")) return json({});
+    if (p === "/rest/v1/rpc/get_my_account_verification") {
+      if (req.method() !== "POST" || req.headers().authorization !== `Bearer ${JWT}` || req.postData() !== "{}" || url.search) {
+        return json({ message: "Expected a self-only verification request" }, 403);
+      }
+      return json({ actor_id: USER, active: true, owner: false, step: "ready" });
+    }
     if (p === "/rest/v1/rpc/get_my_communications_agreement") return json(acceptedAgreementStatus(USER, ORG));
     if (p === "/functions/v1/google-sheets-api") {
       const body = req.postDataJSON();

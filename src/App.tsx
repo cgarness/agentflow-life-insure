@@ -3,10 +3,11 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useSearchParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { SidebarProvider } from "@/contexts/SidebarContext";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { AccountVerificationGate } from "@/components/auth/AccountVerificationGate";
 import { CommunicationsAgreementGate } from "@/components/auth/CommunicationsAgreementGate";
 import { CrmProfileGate } from "@/components/auth/CrmProfileGate";
 import type { CommunicationsAgreement } from "@/lib/communicationsAgreement";
@@ -109,6 +110,13 @@ const PublicRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return <>{children}</>;
 };
 
+// A stale recovery link can be opened while another login is already active.
+function ForgotPasswordRoute() {
+  const { state } = useLocation();
+  if (state?.requestNewReset === true) return <ForgotPassword />;
+  return <PublicRoute><ForgotPassword /></PublicRoute>;
+}
+
 // This client and every CRM data/provider subscription live for a single verified account and agency.
 function CrmProviders({ grant }: { grant: CommunicationsAgreement }) {
   const [client] = useState(() => new QueryClient());
@@ -136,19 +144,25 @@ function GroupInviteRoute() {
   const { isAuthenticated, isLoading } = useAuth();
   if (isLoading) return <OnboardingLoadingState />;
   if (!isAuthenticated) return <AcceptGroupInvite />;
-  return <CommunicationsAgreementGate>{() => <AcceptGroupInvite />}</CommunicationsAgreementGate>;
+  return (
+    <AccountVerificationGate>
+      <CommunicationsAgreementGate>{() => <AcceptGroupInvite />}</CommunicationsAgreementGate>
+    </AccountVerificationGate>
+  );
 }
 
 function AgreementRoute() {
   const { logout } = useAuth();
   return (
-    <CommunicationsAgreementGate>
-      {grant => (
-        <AuthProvider key={grant.organization_id} crmOrganizationId={grant.organization_id} crmActorId={grant.actor_id} signOutSession={logout}>
-          <CrmProviders grant={grant} />
-        </AuthProvider>
-      )}
-    </CommunicationsAgreementGate>
+    <AccountVerificationGate>
+      <CommunicationsAgreementGate>
+        {grant => (
+          <AuthProvider key={grant.organization_id} crmOrganizationId={grant.organization_id} crmActorId={grant.actor_id} signOutSession={logout}>
+            <CrmProviders grant={grant} />
+          </AuthProvider>
+        )}
+      </CommunicationsAgreementGate>
+    </AccountVerificationGate>
   );
 }
 
@@ -167,7 +181,7 @@ const App = () => (
                 <Route path="/confirmation" element={<PublicRoute><ConfirmationPage /></PublicRoute>} />
                 <Route path="/accept-invite" element={<PublicRoute><AcceptInvitePage /></PublicRoute>} />
                 <Route path="/accept-group-invite" element={<GroupInviteRoute />} />
-                <Route path="/forgot-password" element={<PublicRoute><ForgotPassword /></PublicRoute>} />
+                <Route path="/forgot-password" element={<ForgotPasswordRoute />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/auth/callback" element={<AuthCallback />} />
                 <Route path="/" element={<LandingPage />} />
