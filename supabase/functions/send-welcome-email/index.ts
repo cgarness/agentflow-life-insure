@@ -4,12 +4,12 @@
 // their address (no trusted body fields — the request body is ignored, and
 // the recipient is always the authenticated user's email). Idempotency is an
 // atomic claim on profiles.welcome_email_sent_at so concurrent requests send
-// at most one email. Deploys with verify_jwt=false, so the caller is
-// validated in code via authenticateRequest.
+// at most one email. With verify_jwt=false, this function checks the caller's
+// agreement and authenticates the recipient in code.
 
-import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@3.2.0";
+import { communicationsAgreementDenial } from "../_shared/communicationsAgreement.ts";
 import { SYSTEM_EMAIL_FROM } from "../_shared/systemEmail.ts";
 import { renderWelcomeEmail } from "../_shared/systemEmailTemplates.ts";
 import {
@@ -31,7 +31,7 @@ function jsonResponse(status: number, body: Record<string, unknown>): Response {
   });
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -40,13 +40,18 @@ serve(async (req: Request) => {
   }
 
   try {
+    // Stage B enforces owner verification at the caller's agreement RPC.
+    // authenticateRequest itself reads profiles with elevated privileges.
+    const denied = await communicationsAgreementDenial(req, corsHeaders);
+    if (denied) return denied;
+
     const adminClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
       { auth: { persistSession: false, autoRefreshToken: false } },
     );
 
-    // Any valid user JWT may call this — but only for themselves.
+    // Only the confirmed caller can receive their own welcome email.
     // Cast: supabase-js query builders are thenables rather than literal
     // Promises, so the client doesn't structurally match the minimal
     // SystemEmailAuthClient interface even though it behaves identically.

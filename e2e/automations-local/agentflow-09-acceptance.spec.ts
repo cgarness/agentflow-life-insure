@@ -19,7 +19,7 @@ type Agency = typeof agencies[number];
 type User = { id: string; password: string };
 type Fixture = { org: string; lead: string; control: string; contacts: string[]; users: Record<Role, User> };
 type Input = { revision: string; group: string } & Record<Agency, Fixture>;
-type Platform = { revision: string; org: string; target: string; actor: User };
+type Platform = { revision: string; org: string; target: string; actor: User; backupCode: string };
 const label = (agency: Agency, role: Role | "platform") => "af09-" + agency + "-" + role + "@example.invalid";
 const marker = (agency: Agency, kind: string) => "AF09-" + agency + "-" + kind;
 let stage = "isolation";
@@ -27,6 +27,7 @@ let stage = "isolation";
 const observations = new Map<string, number>();
 const activeRole = new WeakMap<Page, Role>();
 const observed = new Map([
+  ["/rest/v1/rpc/get_my_account_verification", "account verification"],
   ["/rest/v1/rpc/get_my_communications_agreement", "agreement"],
   ["/rest/v1/profiles", "profile"], ["/rest/v1/role_permissions", "permissions"],
   ["/rest/v1/rpc/automation_session_context", "session"],
@@ -65,7 +66,9 @@ function validate(data: Input) {
   }
 }
 
-function permit(address: string, method: string) {
+const factorOperation = /^\/auth\/v1\/factors\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/(challenge|verify)$/;
+
+function permit(address: string, method: string, platform = false) {
   if (!URL.canParse(address)) return false;
   const url = new URL(address);
   if (url.username || url.password || url.protocol !== "http:") return false;
@@ -73,6 +76,7 @@ function permit(address: string, method: string) {
   if (url.origin !== api) return false;
   if (/^\/rest\/v1\/(messages|sms_dispatches)(?:\/|$)/.test(url.pathname)) return ["GET", "HEAD", "OPTIONS"].includes(method);
   if (url.pathname.startsWith("/rest/v1/")) return ["GET", "POST", "HEAD", "PATCH", "OPTIONS"].includes(method);
+  if (platform && factorOperation.test(url.pathname)) return ["POST", "OPTIONS"].includes(method);
   if (url.pathname === "/auth/v1/user") return ["GET", "OPTIONS"].includes(method);
   return ["/auth/v1/token", "/auth/v1/logout"].includes(url.pathname) && ["POST", "OPTIONS"].includes(method);
 }
@@ -105,7 +109,7 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture | 
         return route.abort("blockedbyclient");
       }
     }
-    if (permit(request.url(), request.method())) return route.continue();
+    if (permit(request.url(), request.method(), role === "platform")) return route.continue();
     // The pinned index links Inter. Block its stylesheet like every external request.
     if (url.origin === "https://fonts.googleapis.com" && url.pathname === "/css2" &&
         request.resourceType() === "stylesheet" && request.method() === "GET") return route.abort("blockedbyclient");
@@ -156,17 +160,41 @@ async function open(browser: Browser, problems: Set<string>, fixture: Fixture | 
   return page;
 }
 
-async function login(page: Page, agency: Agency, role: Role | "platform", user: User) {
+async function login(page: Page, agency: Agency, role: Role | "platform", user: User, backupCode?: string) {
   if (role !== "platform") activeRole.set(page, role);
   // The second sign-in uses the still-mounted login page after normal logout.
   if (page.url() === "about:blank") await page.goto(app + "/login", { waitUntil: "domcontentloaded" });
   await page.waitForURL(u => u.origin === app && u.pathname === "/login");
   await page.locator("#login-email").fill(label(agency, role));
   await page.locator("#login-password").fill(user.password);
+  const decision = (step: string) => page.waitForResponse(async r => {
+    if (!isApi(r, "/rest/v1/rpc/get_my_account_verification")) return false;
+    const data = await r.json();
+    return data.actor_id === user.id && data.active === true && data.owner === (role === "platform") && data.step === step;
+  });
   await Promise.all([
+    decision(role === "platform" ? "challenge" : "ready"),
     page.waitForResponse(r => isApi(r, "/auth/v1/token") && new URL(r.url()).searchParams.get("grant_type") === "password"),
     page.getByRole("button", { name: /^sign in$/i }).click(),
   ]);
+  if (role === "platform") {
+    stage = "owner backup verification before View As";
+    assert(extended && typeof backupCode === "string" && /^\d{6}$/.test(backupCode));
+    const field = page.getByLabel("Verification code", { exact: true });
+    await field.waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Account menu,/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "View As", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("checkbox", { name: "Trust this device for 30 days" }).count(), 0);
+    const [factor] = await page.getByLabel("Authenticator", { exact: true }).selectOption({ label: "Backup" });
+    const path = "/auth/v1/factors/" + factor;
+    await field.fill(backupCode);
+    await Promise.all([
+      page.waitForResponse(r => isApi(r, path + "/challenge")),
+      page.waitForResponse(r => isApi(r, path + "/verify")),
+      decision("ready"),
+      page.getByRole("button", { name: "Verify code", exact: true }).click(),
+    ]);
+  }
   stage = agency + " " + role + " dashboard and account";
   await page.waitForURL(u => u.origin === app && u.pathname === "/dashboard");
   const menu = page.getByRole("button", { name: /^Account menu,/ });
@@ -794,7 +822,7 @@ async function platformExercise(browser: Browser, data: Platform, problems: Set<
       assert(Number.isSafeInteger(result.revision) && result.revision > res.request().postDataJSON().p_expected_revision);
       return result;
     };
-    await login(page, "cedar", "platform", data.actor);
+    await login(page, "cedar", "platform", data.actor, data.backupCode);
     stage = "owner-only View As selection";
     const menu = page.getByRole("button", { name: /^Account menu,/ });
     await menu.click();
@@ -855,6 +883,17 @@ async function main() {
   if (process.argv[2] === "--self-test") {
     assert(permit(app + "/login", "GET"));
     assert(permit(api + "/auth/v1/token?grant_type=password", "POST"));
+    const factor = api + "/auth/v1/factors/12345678-abcd-4012-8000-123456789abc";
+    for (const operation of ["/challenge", "/verify"]) {
+      assert(permit(factor + operation, "POST", true));
+      assert(permit(factor + operation, "OPTIONS", true));
+      assert(!permit(factor + operation, "POST"));
+      assert(!permit(factor + operation, "DELETE", true));
+      assert(!permit(factor.replace(api, "https://example.invalid") + operation, "POST", true));
+    }
+    assert(!permit(api + "/auth/v1/factors", "POST", true));
+    assert(!permit(api + "/auth/v1/factors/invalid/verify", "POST", true));
+    assert(!permit(factor, "DELETE", true));
     assert(permit(api + "/rest/v1/leads?id=eq.fixture", "PATCH"));
     for (const destination of [app + ".invalid", "https://example.invalid", api + "/functions/v1/twilio-sms",
       api + "/auth/v1/signup", "http://127.0.0.1:8088/login", "http://user@127.0.0.1:8089/login"]) {

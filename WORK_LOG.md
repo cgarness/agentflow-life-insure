@@ -1,3 +1,99 @@
+## January 1, 2027 Pacific · Item 06 · Isolated SMS editor startup
+
+**In progress.** Chris Garness approved this three-file correction and one update to [draft #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Codex started from `4613651c` on `test/item06-owner-verification-1d7f1b10`, with main at `1d7f1b10`. The earlier [release verifier](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164895165535) confirmed 27 test results on `b573e738`. Reports and commissions passed. Twelve workflows passed, one awaited owner review and the [separate SMS test](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036) timed out twice at the first login field. The local development server also timed out once while loading the app. The GitHub logs did not identify a specific delayed resource.
+
+**Files touched.** `implementation_plan.md`, `e2e/automations-local/run.sh` and `WORK_LOG.md`. The historical SMS editor now starts from the same isolated bundle as the two-agency browser. It checks the preview process, its readiness marker and the login page before the browser starts. Only the container browser uses the socket bridge. The browser deadline, authorization and sender checks, Voice substitute, network restrictions and cleanup remain intact.
+
+**Local verification.** Shell and JavaScript syntax, 31 pinned inputs, both historical manifests, ordered SQL checks, direct TypeScript, project typecheck and five release runner tests passed. Four Chromium trials on Node 22.16.0 and 22.23.5 reached the first login field in 0.86–1.43 seconds. The isolated preview blocked external styles as intended. Normal teardown passed. An interrupted build and an unrelated server returning HTTP 200 at the login path were both rejected and cleaned up. The local release command passed with 138 lint warnings, zero errors and a successful Vite build.
+
+**Handoff.** Test and documentation changes only. No changes to app behavior, workflows, migrations, hosted settings or real accounts. Docker is unavailable locally. Require fresh GitHub results on the new proposed merge, including both histories, the container browser and all release checks. Keep earlier owner review untouched. Private recovery, provider and registration controls, service coverage and migration delivery remain separate. Thirty-day browser trust is deferred beyond V1.
+
+---
+
+## January 1, 2027 Pacific · Item 06 · Draft #571 test corrections
+
+**In progress.** Chris Garness approved eight files and one update to [draft #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Codex started from `23b112a3` on `test/item06-owner-verification-1d7f1b10`, based on `1d7f1b10`. The original [isolated run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406) passed 22 of 27 required jobs. Both frontend suites, standard release, native owner Realtime, two-agency browser checks and owner View As passed. Eight of fourteen workflows passed overall. The owner review was skipped as required.
+
+**Corrections.** Compare the activation refusal against the runner's exact sanitized file, line, state and reason. Compare the empty January 1 sales list safely and verify real ordering on a second nonempty cohort. Install the existing caller-status prerequisites for the disposable 128-history editor after the rollback checks. Require a successful response for that editor before continuing. Wait for SMS access before entering valid drafts and verify that the text remains present, including while history is pending.
+
+**Isolated evidence.** Direct TypeScript and project typecheck passed. The original installer mismatch reproduced. Both expected formats passed and seven incorrect outcomes were rejected. Both historical SMS input manifests and all 31 pinned inputs matched. The policy, booking and appointment fixtures passed in PostgreSQL 17.6. The calendar check covered 2,922 dates. Three incorrect reporting results were rejected. A separate 50,000-sale timing check exceeded its two-second limit twice locally and passed after a planner statistics refresh. The benchmark and limits are unchanged. Chromium 141 passed nine preview checks with no dispatches, twelve layouts and two delayed-history cases. All six delayed trials displayed and saved the draft message before the simulated history finished. All five release runner tests and the local release command passed, including lint with 138 warnings and zero errors and a standalone Vite build. The cumulative Edge check runs on GitHub.
+
+**Files touched**
+
+- `implementation_plan.md`
+- `WORK_LOG.md`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `supabase/tests/performance_sold_date.sql`
+- `e2e/automations-local/run.sh`
+- `e2e/automations-local/v2-editor.mjs`
+- `scripts/tests/sms-responsiveness/verify-number-preview.mjs`
+- `scripts/tests/sms-responsiveness/measure.mjs`
+
+**Delivery and next action.** Test and documentation changes only. No change to app behavior, workflows, database migrations, hosted services or real accounts. The local runner cannot execute the isolated Docker jobs. Require fresh results on the exact new merge revision, including installation, SMS, reporting and release checks. Keep the draft open and owner review separate. Private recovery, registration policy, service coverage and migration delivery remain open before activation. Browser trust remains deferred beyond V1.
+
+---
+
+## January 1, 2027 Pacific · Item 06 · Isolated owner verification candidate
+
+**In progress · Owner Chris Garness · Implementation by Codex.** Chris approved a 14-path integration supplement and one isolated draft PR after preflight. The combined review covers 40 paths from `1d7f1b10` on `test/item06-owner-verification-1d7f1b10`. Keep Item 06 active until verification and delivery are resolved.
+
+**Decisions and changes.** The earlier sign-in, server enforcement and welcome email changes are included here. The sole Super Admin must verify a fresh password login with Google Authenticator. Verified sessions may refresh. Browser trust is deferred beyond V1. Agency users see their usual sign-in and recovery. Preserve the real actor in View As. The new owner screens distinguish closed enrollment and warn before reducing the device count to one. The contact-save test now exercises its six rejection inputs independently. All original assertions, timeout limits and skip lists remain. The service job adds isolated owner delivery, denial, tenant and suspension checks after the ordinary controls.
+
+**Local evidence.** TypeScript and project typecheck passed. Lint had 138 warnings and no errors. The Vite build passed with inert settings. The normal release command stopped at the Resend 3.2.0 CDN import. A separate offline check against the published npm package at that version passed for all five selected Edge targets. Do not count it as a normal release pass. The preceding private review recorded 604 offline service checks and 198 dashboard and Sheets checks.
+
+On this revision, synthetic SQL and Auth tests passed on empty and populated fixtures, including activation refusal, backup access, agency isolation, reversal and reapplication. Chromium verified enrollment, recovery, replacement and ordinary sign-in with no external traffic. Both warning states passed at two widths in light and dark themes. The enrollment notice depends on the Auth API version header reaching the browser. Confirm this in a hosted rehearsal. All 31 access inputs and both SMS manifests matched. Local installer safeguards refused a non-PR run.
+
+The earlier UTC run again timed out on a batch of six contact saves. The three revised test files passed all 76 cases in each time zone. All 551 frontend test files passed in both zones. UTC passed 8,173 with 38 expected skips. Pacific passed 8,203 with eight expected skips. Both runs collected 8,211 tests with no failures or runtime errors. Each verifier rejected all six invalid reports.
+
+**Delivery.** The two forward migrations and their reversal scripts are proposals. Neither stage has been applied to a hosted database. There has been no deployment, real enrollment or provider setting change as part of this build. The historical migration discrepancy remains on hold.
+
+**Next action.** Review the draft on the exact merge revision, including the normal dependency path, clean and populated Docker installations, owner View As and native Realtime. Local service simulations cannot establish native delivery. Review service coverage, registration controls, independent recovery and delivery order before any separate setup or activation approval. Keep the owner decision pending.
+
+**Files in this candidate**
+
+- `.github/workflows/v1-03-candidate.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/agentflow-09-services.mjs`
+- `e2e/automations-local/agentflow-09-services.sh`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/communications-agreement/item06-browser.py`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `scripts/tests/communications-agreement/item06-run.sh`
+- `scripts/tests/communications-agreement/item06-trusted-browser.mjs`
+- `scripts/tests/communications-agreement/item06-verification.mjs`
+- `scripts/tests/dashboard-ui/verify.mjs`
+- `scripts/tests/google-sheets-ui/verify.mjs`
+- `scripts/tests/verify-v1-03-results.mjs`
+- `src/App.tsx`
+- `src/components/auth/AccountVerificationGate.tsx`
+- `src/components/auth/AuthenticatorChallenge.tsx`
+- `src/components/auth/AuthenticatorSetup.tsx`
+- `src/components/auth/__tests__/accountVerification.test.tsx`
+- `src/components/contacts/__tests__/fullScreenContactViewSaveFailure.test.tsx`
+- `src/components/settings/MyProfile.tsx`
+- `src/components/settings/profile/AuthenticatorCard.tsx`
+- `src/components/settings/profile/ProfilePasswordCard.tsx`
+- `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx`
+- `src/components/settings/profile/__tests__/myProfileSurface.test.tsx`
+- `src/integrations/supabase/types.ts`
+- `src/lib/accountVerification.ts`
+- `src/pages/ResetPassword.tsx`
+- `src/pages/__tests__/resetPassword.test.tsx`
+- `supabase/functions/_shared/communicationsAgreement.test.ts`
+- `supabase/functions/send-welcome-email/index.test.ts`
+- `supabase/functions/send-welcome-email/index.ts`
+- `supabase/migrations/20270101211033_item06_verification_status.sql`
+- `supabase/migrations/20270101211037_item06_require_verification.sql`
+- `supabase/migrations/rollback/20270101211033_item06_verification_status.rollback.sql`
+- `supabase/migrations/rollback/20270101211037_item06_require_verification.rollback.sql`
+- `supabase/tests/item06_account_verification.sql`
+
+---
+
 ## December 31, 2026 Pacific · Item 04 · Corrected rebuild order and protections
 
 Chris approved fixing the instructions and testing them again on the existing isolated branch. Codex updated implementation_plan.md with the operator procedure, scripts/tests/v1-04-installation.py with one ordered inventory used by the offline preview and both runs, scripts/tests/v1-04-fixtures.sql with pre-seed and isolation assertions, .github/workflows/v1-04-installation.yml with offline verification, and WORK_LOG.md.

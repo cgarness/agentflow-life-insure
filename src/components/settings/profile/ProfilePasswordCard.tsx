@@ -1,258 +1,177 @@
-import React, { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { KeyRound, ChevronDown, Loader2, Eye, EyeOff, Check, X } from "lucide-react";
+import { AuthenticatorChallenge } from "@/components/auth/AuthenticatorChallenge";
+import { readVerification, type Authenticator } from "@/lib/accountVerification";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
-import { KeyRound, ChevronDown, Loader2, Eye, EyeOff, Check, X } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { z } from "zod";
+
+const requirements = [
+  [/.{8}/, "At least 8 characters"],
+  [/[A-Z]/, "At least one uppercase letter"],
+  [/[0-9]/, "At least one number"],
+  [/[!@#$%^&*]/, "At least one special character (!@#$%^&*)"],
+] as const;
 
 const passwordFormSchema = z.object({
-  currentPw: z.string().min(1, "Current password is required"),
-  newPw: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .refine((val) => /[A-Z]/.test(val), "Must contain at least one uppercase letter")
-    .refine((val) => /[0-9]/.test(val), "Must contain at least one number")
-    .refine((val) => /[!@#$%^&*]/.test(val), "Must contain at least one special character (!@#$%^&*)"),
+  currentPw: z.string().min(1),
+  newPw: z.string().refine(value => requirements.every(([pattern]) => pattern.test(value))),
   confirmPw: z.string(),
-}).refine((data) => data.newPw === data.confirmPw, {
-  message: "Passwords do not match",
-  path: ["confirmPw"],
-});
+}).refine(data => data.newPw === data.confirmPw);
 
-export const ProfilePasswordCard: React.FC = () => {
-  const { user } = useAuth();
+export function ProfilePasswordCard() {
+  const { user, realProfile, isImpersonating } = useAuth();
+  if (!user?.email || realProfile?.id !== user.id || isImpersonating) return null;
+  return <PasswordForm key={user.id} actorId={user.id} email={user.email} />;
+}
+
+// Confirm the current password without replacing the verified workspace session.
+async function confirmPassword(actorId: string, email: string, password: string) {
+  const check = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: false, autoRefreshToken: false, detectSessionInUrl: false,
+      storageKey: `profile-reauth-${crypto.randomUUID()}`,
+    },
+  });
+  const { data, error } = await check.auth.signInWithPassword({ email, password }).finally(async () => {
+    const closed = await check.auth.signOut({ scope: "local" });
+    if (closed.error) throw new Error("Could not close password confirmation.");
+  });
+  return !error && data.user?.id === actorId && data.session?.user.id === actorId;
+}
+
+function PasswordForm({ actorId, email }: { actorId: string; email: string }) {
+  const active = useRef(true);
+  const lock = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [challenge, setChallenge] = useState<Authenticator[] | null>(null);
+  const valid = passwordFormSchema.safeParse({ currentPw, newPw, confirmPw }).success;
+  const failed = (title: string) => toast({ title, variant: "destructive" });
 
-  const [showCurrentPw, setShowCurrentPw] = useState(false);
-  const [showNewPw, setShowNewPw] = useState(false);
-  const [showConfirmPw, setShowConfirmPw] = useState(false);
-
-  const [pwSaving, setPwSaving] = useState(false);
-
-  // Requirements
-  const hasMinLength = newPw.length >= 8;
-  const hasUppercase = /[A-Z]/.test(newPw);
-  const hasNumber = /[0-9]/.test(newPw);
-  const hasSpecial = /[!@#$%^&*]/.test(newPw);
-  const matchesConfirm = confirmPw === newPw && confirmPw.length > 0;
-  const hasCurrent = currentPw.length > 0;
-
-  const isPasswordValid =
-    hasMinLength && hasUppercase && hasNumber && hasSpecial && matchesConfirm && hasCurrent;
-
-  const handleUpdatePassword = async () => {
-    if (!user?.email) {
-      toast({
-        title: "Error",
-        description: "User session email not found. Please log in again.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const parseResult = passwordFormSchema.safeParse({
-      currentPw,
-      newPw,
-      confirmPw,
-    });
-
-    if (!parseResult.success) {
-      toast({
-        title: "Validation failed",
-        description: parseResult.error.errors[0]?.message || "Please check password requirements.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setPwSaving(true);
+  async function update(freshCode: boolean) {
+    if (!active.current || lock.current || !valid || freshCode !== !!challenge) return;
+    lock.current = true;
+    setSaving(true);
+    setChallenge(null);
     try {
-      // 1. Reauthenticate user using current password
-      const { error: reauthError } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password: currentPw,
-      });
-
-      if (reauthError) {
-        throw new Error("Incorrect current password. Reauthentication failed.");
+      if (!freshCode) {
+        const confirmed = await confirmPassword(actorId, email, currentPw);
+        if (!active.current) return;
+        if (!confirmed) return void failed("Check your current password and try again.");
       }
-
-      // 2. Perform the update with new password
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: newPw,
-      });
-
-      if (updateError) throw updateError;
-
-      // 3. Clear fields
+      const state = await readVerification(actorId);
+      if (!active.current) return;
+      if (state.step !== "ready" || (freshCode && !state.owner)) {
+        return void failed("Verify your account before changing your password.");
+      }
+      if (state.owner && !freshCode) {
+        setChallenge(state.devices);
+        return;
+      }
+      const { data, error } = await supabase.auth.updateUser({ current_password: currentPw, password: newPw });
+      if (!active.current) return;
+      if (error || data.user?.id !== actorId) throw new Error("Password change unconfirmed.");
       setCurrentPw("");
       setNewPw("");
       setConfirmPw("");
-
-      toast({
-        title: "Password updated successfully.",
-        className: "bg-success text-success-foreground",
-      });
-    } catch (err: any) {
-      toast({
-        title: "Failed to update password",
-        description: err.message,
-        variant: "destructive",
-      });
+      toast({ title: "Password updated successfully.", className: "bg-success text-success-foreground" });
+    } catch {
+      if (active.current) failed("Could not confirm the password change. Check your connection and sign in again.");
     } finally {
-      setPwSaving(false);
+      lock.current = false;
+      if (active.current) setSaving(false);
     }
-  };
+  }
 
   return (
     <Card className="bg-card border-border rounded-lg mb-6 overflow-hidden">
       <Collapsible defaultOpen={false} className="group">
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background"
-          >
+          <button type="button" disabled={saving || !!challenge}
+            className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background">
             <div className="flex items-center gap-2 min-w-0">
               <div className="p-2 bg-primary/10 rounded-lg shrink-0">
                 <KeyRound className="w-5 h-5 text-primary" />
               </div>
-              <div className="min-w-0">
-                <CardTitle className="text-lg">Change Password</CardTitle>
-              </div>
+              <CardTitle className="text-lg">Change Password</CardTitle>
             </div>
             <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180" />
           </button>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <CardContent className="space-y-4 max-w-md border-t border-border/50 pt-6">
-            <PasswordField
-              label="Current Password"
-              value={currentPw}
-              onChange={setCurrentPw}
-              show={showCurrentPw}
-              onToggle={() => setShowCurrentPw(!showCurrentPw)}
-            />
-
-            <div>
-              <PasswordField
-                label="New Password"
-                value={newPw}
-                onChange={setNewPw}
-                show={showNewPw}
-                onToggle={() => setShowNewPw(!showNewPw)}
-              />
-
-              <div className="mt-3 p-3 rounded-lg bg-accent/30 border border-border/50 space-y-2">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Password Requirements
-                </p>
-                <ul className="space-y-1.5 text-xs text-foreground/80">
-                  <li className="flex items-center gap-2">
-                    {hasMinLength ? (
-                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
-                    ) : (
-                      <X className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
-                    <span>At least 8 characters</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    {hasUppercase ? (
-                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
-                    ) : (
-                      <X className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
-                    <span>At least one uppercase letter</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    {hasNumber ? (
-                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
-                    ) : (
-                      <X className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
-                    <span>At least one number</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    {hasSpecial ? (
-                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
-                    ) : (
-                      <X className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
-                    <span>At least one special character (!@#$%^&*)</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    {matchesConfirm ? (
-                      <Check className="w-3.5 h-3.5 text-success shrink-0" />
-                    ) : (
-                      <X className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
-                    <span>Passwords must match</span>
-                  </li>
-                </ul>
+          <CardContent className="max-w-md border-t border-border/50 pt-6">
+            {challenge ? (
+              <div className="space-y-4">
+                <p className="text-sm">Confirm your password change with a fresh Google Authenticator code.</p>
+                <AuthenticatorChallenge purpose="settings" actorId={actorId} devices={challenge}
+                  onVerified={() => void update(true)} onCancel={() => setChallenge(null)} />
               </div>
-            </div>
-
-            <PasswordField
-              label="Confirm New Password"
-              value={confirmPw}
-              onChange={setConfirmPw}
-              show={showConfirmPw}
-              onToggle={() => setShowConfirmPw(!showConfirmPw)}
-            />
-
-            <div className="flex justify-start pt-2 border-t border-border/50">
-              <Button
-                type="button"
-                onClick={handleUpdatePassword}
-                disabled={!isPasswordValid || pwSaving}
-                className="px-6 rounded-lg font-medium"
-              >
-                {pwSaving ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> Updating...
-                  </>
-                ) : (
-                  "Update Password"
-                )}
-              </Button>
-            </div>
+            ) : (
+              <fieldset className="min-w-0 space-y-4" disabled={saving} aria-label="Change password">
+                <PasswordField label="Current Password" value={currentPw} onChange={setCurrentPw} />
+                <div>
+                  <PasswordField label="New Password" value={newPw} onChange={setNewPw} />
+                  <div className="mt-3 p-3 rounded-lg bg-accent/30 border border-border/50 space-y-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Password Requirements</p>
+                    <ul className="space-y-1.5 text-xs text-foreground/80">
+                      {requirements.map(([pattern, label]) =>
+                        <Requirement key={label} label={label} met={pattern.test(newPw)} />)}
+                      <Requirement label="Passwords must match" met={!!newPw && newPw === confirmPw} />
+                    </ul>
+                  </div>
+                </div>
+                <PasswordField label="Confirm New Password" value={confirmPw} onChange={setConfirmPw} />
+                <div className="flex justify-start pt-2 border-t border-border/50">
+                  <Button type="button" onClick={() => void update(false)} disabled={!valid || saving}
+                    className="px-6 rounded-lg font-medium">
+                    {saving ? <><Loader2 className="w-4 h-4 animate-spin mr-1.5" /> Updating…</> : "Update Password"}
+                  </Button>
+                </div>
+              </fieldset>
+            )}
           </CardContent>
         </CollapsibleContent>
       </Collapsible>
     </Card>
   );
-};
-
-// Sub-component
-interface PasswordFieldProps {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  show: boolean;
-  onToggle: () => void;
 }
 
-function PasswordField({ label, value, onChange, show, onToggle }: PasswordFieldProps) {
+function Requirement({ label, met }: { label: string; met: boolean }) {
+  return (
+    <li className="flex items-center gap-2">
+      {met ? <Check aria-hidden="true" className="w-3.5 h-3.5 text-success shrink-0" />
+        : <X aria-hidden="true" className="w-3.5 h-3.5 text-destructive shrink-0" />}
+      <span className="sr-only">{met ? "Met" : "Required"}</span>
+      <span>{label}</span>
+    </li>
+  );
+}
+
+function PasswordField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  const [show, setShow] = useState(false);
   return (
     <div>
-      <label className="text-sm font-medium text-foreground block mb-1.5">{label}</label>
+      <label htmlFor={id} className="text-sm font-medium text-foreground block mb-1.5">{label}</label>
       <div className="relative">
-        <Input
-          type={show ? "text" : "password"}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="pr-10"
-        />
-        <button
-          type="button"
-          onClick={onToggle}
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-        >
+        <Input id={id} type={show ? "text" : "password"}
+          autoComplete={label === "Current Password" ? "current-password" : "new-password"}
+          value={value} onChange={(e) => onChange(e.target.value)} className="pr-10" />
+        <button type="button" aria-label={`${show ? "Hide" : "Show"} ${label}`} aria-pressed={show}
+          onClick={() => setShow(!show)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
           {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
       </div>

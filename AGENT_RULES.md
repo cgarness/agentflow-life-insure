@@ -759,6 +759,12 @@ Every task that ships code **must** append a `WORK_LOG.md` entry. If the task di
 
 After each AgentFlow work item, update the matching [V1 tracker](https://app.notion.com/p/43fc1202353481e7802ddeb60b73d043) row before reporting completion or beginning another build. Record the date, result, verification evidence, release state, blockers and next action. Refresh the summary counts. Keep local passes separate from live verification. Mark Done and set the verification date only after the applicable §8.1 checks pass.
 
+### Item 06 · Sole-owner verification (isolated candidate, activation pending)
+
+- Before the first communications agreement, read only the signed-in actor’s status via `get_my_account_verification()`. An ordinary profile query requires acceptance. A status result never grants CRM access. Preserve the previous request hook, existing agreement checks, tenant scoping and the extra SMS identity check on notifications.
+- Verify the real signed-in Super Admin against the protected owner constraint, current session and verified TOTP factor. View As never switches the actor. Agency users have no AgentFlow MFA prompt or enrollment settings. Require independent owner backup sign-in before activation. Keep setup and enforcement as separate approvals.
+- A refreshed login is still the same session. Offer 30-day trust only when a fresh password login can independently obtain server-verified second-factor assurance with a revocable credential. Keep recovery, password and authenticator changes subject to fresh verification. Never infer trust from browser state or extend session limits to simulate it.
+
 ---
 
 ## 10. Forbidden Patterns

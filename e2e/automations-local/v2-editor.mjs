@@ -117,7 +117,17 @@ async function verifySmsEligibility() {
       ('${randomUUID()}','${agency}','Agency ${seed}','sms','agency','${body}','marketing','${owner}'),
       ('${randomUUID()}','${agency}','Earlier ${seed}','sms','agency','Thank you for your inquiry.','informational','${owner}'),
       ('${randomUUID()}','${agency}','Personal ${seed}','sms','personal','${body}',null,'${owner}');`);
-  await page.goto(APP + '/automations', { waitUntil: 'domcontentloaded' });
+  // Observe a new request from the editor instead of an in-flight login response.
+  const [request] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'POST' &&
+      r.url() === settings.API_URL + '/rest/v1/rpc/get_my_account_verification'),
+    page.goto(APP + '/automations', { waitUntil: 'domcontentloaded' }),
+  ]);
+  const status = await request.response();
+  assert.equal(status?.status(), 200, 'Signed-in editor needs the verification status RPC');
+  const account = await status.json().catch(() => null);
+  assert.ok(account?.actor_id === owner && account.active === true &&
+    account.owner === false && account.step === 'ready', 'Expected the active agency editor');
   const agreement = page.getByRole('heading', { name: 'Communications agreement' });
   const create = button(page, 'Create automation');
   await agreement.or(create).first().waitFor();
@@ -232,10 +242,10 @@ if (process.argv[2] === 'sms-eligibility') {
   try {
     await verifySmsEligibility();
   } catch (error) {
-    for (const context of browser.contexts()) for (const page of context.pages()) {
-      console.error(new URL(page.url()).pathname, (await page.locator('body').innerText().catch(() => '')).slice(-1200));
-    }
-    console.error(evidence.sessions.map(item => ({label: item.label, errors: item.consoleErrors.slice(-3), api: item.net.httpErrors.slice(-6)})));
+    // Report failure counts only. Keep page contents and signed-in responses private.
+    console.error(evidence.sessions.map(item => ({
+      consoleErrors: item.consoleErrors.length, httpErrors: item.net.httpErrors.length,
+    })));
     throw error;
   } finally { await browser.close(); }
   process.exit(0);

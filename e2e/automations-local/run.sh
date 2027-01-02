@@ -41,7 +41,7 @@ if [[ $mode == sms-eligibility && -n ${AF09_STAGE:-} ]]; then
     }
     paths+=("$path")
   done <<'PINNED09'
-3a8ad22038edf58afeceeb18bda7538fddb0d918 src
+b67f659040cd5ab7a1da6dab5dea3c29aa907527 src
 7be3de836d3c3ae91b27ad76621113b5b7aa1bff public
 cef94e023a1762983c4aeef26e071f34572fa3fd index.html
 cccba36e59908cb742b40a06156a58cb80d8e419 package.json
@@ -54,16 +54,16 @@ bd632c03c650e22960111b6e18e896d4b8b6db2e vite.config.ts
 0c1e9907a59e7c7b032fecfd0b7ff91bf0b765cc tailwind.config.ts
 98e689fb6cb8635b8e444fc2c6c27080bc8c1c56 e2e/team-open-local/fakeTwilioVoice.ts
 f4a12d69d29f94182e06bb44674bcda20f551b76 e2e/team-open-local/vite.local.config.ts
-7d1860574386eb64a5571d3f757fe8ef5d5135fa supabase/migrations
-957515d33bf0be068cf057e8ef89d0ad747de7ba supabase/functions
+987ae572059472b85d2016bb81b403f360bd7781 supabase/migrations
+226273e1e0f4a456f8f9532ea8803eae48f8b8b1 supabase/functions
 205def543b816b0750dbf25dea362a58c98cc6dc e2e/automations-local/import-map.json
 40fb18fcb5586fa53881cf8dd4c482bf4ec5f6fc e2e/automations-local/fixture.mjs
 b1ef5df3ad81c1740e847fd225d8f1ed66e68b4c e2e/automations-local/gateway.mjs
 50081ccf35dfb37c2f4f84d57705ace8a0ebb0be e2e/automations-local/upgrade.sh
-2a0f5e1e28664d85e12c69ceb7f792cdb9757312 e2e/automations-local/agentflow-09-fixture.mjs
-1da1af29005e7fb45746bd5b024b23b9a4ee607a e2e/automations-local/agentflow-09-acceptance.spec.ts
-9fb395cb76fbe158a4385bb52382fe15ecdbd8fa e2e/automations-local/agentflow-09-services.sh
-794de55541157dabc29480630caf87d05db0864f e2e/automations-local/agentflow-09-services.mjs
+294906916351cb1c9416cd44db15115dcf4e14c0 e2e/automations-local/agentflow-09-fixture.mjs
+04857fd617edbf241caabc69c0ece49b65d1deea e2e/automations-local/agentflow-09-acceptance.spec.ts
+141bc7f2d4419495361ff9f601e52ef92bba69a7 e2e/automations-local/agentflow-09-services.sh
+1ecf27b42139c5fcdb36cca4f864995412eaf2d3 e2e/automations-local/agentflow-09-services.mjs
 ac8530f8ab11f180b12bf94c62e4b32244294f7e supabase/tests/recording_read_scope.sql
 6312aadf360f70fb2e2e93c7ce7b3c05ba52071c supabase/tests/manual_sms_sender_preview.sql
 9dcba19b9dd708c70b7435b0df713be1c91e1c06 supabase/tests/ordinary_sms_contact_scope.sql
@@ -158,7 +158,14 @@ fi
 export GOTRUE_DB_DATABASE_URL="postgres://supabase_auth_admin:$PGPASSWORD@$db/postgres"
 export PGRST_DB_URI="postgres://authenticator:$PGPASSWORD@$db/postgres"
 export PGRST_JWT_SECRET="$GOTRUE_JWT_SECRET"
-start "$auth" -e GOTRUE_DB_DATABASE_URL -e GOTRUE_JWT_SECRET -e GOTRUE_DB_DRIVER=postgres \
+owner06=
+mfa_auth=()
+if [[ $mode == sms-eligibility && ( ${AF09_STAGE:-} == browser || ${AF09_STAGE:-} == extended || ${AF09_STAGE:-} == services ) ]]; then
+  owner06=$(node -p "require('node:crypto').randomUUID()")
+  mfa_auth=(-e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true
+    -e GOTRUE_MFA_MAX_ENROLLED_FACTORS=10 -e GOTRUE_SESSIONS_ALLOW_LOW_AAL=15m)
+fi
+start "$auth" "${mfa_auth[@]}" -e GOTRUE_DB_DATABASE_URL -e GOTRUE_JWT_SECRET -e GOTRUE_DB_DRIVER=postgres \
   -e GOTRUE_SITE_URL=http://127.0.0.1:8089 -e API_EXTERNAL_URL=http://127.0.0.1:54340/auth/v1 \
   -e GOTRUE_API_HOST=0.0.0.0 -e PORT=9999 -e GOTRUE_JWT_ADMIN_ROLES=service_role \
   -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_JWT_AUD=authenticated \
@@ -232,9 +239,19 @@ PYHISTORY
     "${sql[@]}" -1 -f - < supabase/migrations/20261230231500_guard_scoped_global_search.sql
     [[ $("${sql[@]}" -Atc "select to_regprocedure('public.observe_contact_inbound_sms(uuid,text,text,text,text,text)') is not null and to_regclass('private.inbound_sms_receipts') is null and to_regclass('private.inbound_sms_retention') is null") == t ]]
   }
+  prepare_realtime_target() {
+    # Schema-only browser fixture. The historical agreement attaches a policy
+    # only if the relation already exists. The service test starts real Realtime.
+    docker exec -i -e PGPASSWORD "$db" psql -Xq -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA IF NOT EXISTS realtime AUTHORIZATION postgres;
+GRANT USAGE ON SCHEMA realtime TO postgres;
+CREATE TABLE realtime.messages(id uuid PRIMARY KEY);
+ALTER TABLE realtime.messages OWNER TO postgres;
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+SQL
+  }
   run_access_checks() {
     local suite
-    install_access
     for suite in conversation_access_revision scoped_global_search conversation_inbox_revision \
       agency_group_privacy communications_agreement ordinary_sms_contact_scope manual_sms_sender_preview; do
       sha256sum "supabase/tests/$suite.sql"
@@ -246,19 +263,30 @@ PYHISTORY
     fi
     echo "PASS access on $SMS_TEST_HISTORY with the original SMS observer"
   }
-  run_item09() {
-    local pid anon browser_pkg
-    install_access
-    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
-    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+  install_verification_status() {
+    local owner06=$1
+    # Historical SMS inputs omit the sole-owner constraint. Reuse the pinned
+    # check verbatim except for the random identity in this disposable run.
+    python3 - "$owner06" <<'OWNER06' | "${sql[@]}" -f -
+import pathlib,re,sys,uuid
+owner=uuid.UUID(sys.argv[1])
+if owner.version!=4: raise SystemExit('Expected a disposable owner')
+ddl=pathlib.Path('supabase/migrations/20261212031911_first_agency_admin.sql').read_text()
+start='ALTER TABLE public.profiles ADD CONSTRAINT profiles_sole_super_admin CHECK ('
+check=ddl.split(start,1)[1].split(';',1)[0]
+check,n=re.subn(r'[0-9a-f-]{36}',str(owner),check)
+if n!=1: raise SystemExit('Unexpected sole-owner constraint')
+print(start+check+';')
+OWNER06
+    "${sql[@]}" -f - <supabase/migrations/20270101211033_item06_verification_status.sql
+  }
+  restart_access_api() {
     # Restart only this job's disposable API so it sees all grants, the
     # pre-request hook and the functions added above on its first request.
     docker restart "$rest" >/dev/null
     kill -0 "${processes[0]}"
-    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
-      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
-      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
-    "${clean[@]}" node --input-type=module <<'READY09'
+    env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" \
+      node --input-type=module <<'READY09'
 import { settings } from './e2e/automations-local/fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 if (settings.API_URL !== 'http://127.0.0.1:54340') throw Error('Loopback required');
@@ -274,36 +302,21 @@ for (let i = 0; i < 50; i++) {
 }
 throw Error('Disposable API did not confirm access to the message schema');
 READY09
-    if [[ $AF09_STAGE == services ]]; then
-      af09_run_services
-    else
-      # No privileged key in the app, browser or fixture output. The only
-      # browser links to the host are two Unix sockets to fixed loopback ports.
-      export AF09_EXTENDED=0
-      if [[ $AF09_STAGE == extended ]]; then export AF09_EXTENDED=1; fi
-      clean+=("AF09_EXTENDED=$AF09_EXTENDED")
-      local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
-      local image=mcr.microsoft.com/playwright:v1.56.1-noble
-      browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
-      [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
-      [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
-      env -i PATH="$PATH" HOME="$dir" AF09_EXTENDED="$AF09_EXTENDED" node --experimental-strip-types "$spec" --self-test
-      docker pull --quiet "$image" >/dev/null
-      mkdir "$dir/links"
-      # Strip types on the same Node version that ran the offline checks.
-      node --input-type=module - "$spec" >"$dir/links/check.mjs" <<'STRIP09'
-import { stripTypeScriptTypes } from 'node:module';
-import { readFileSync } from 'node:fs';
-process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[2], 'utf8')));
-STRIP09
-      node --check "$dir/links/check.mjs"
-      anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
-      env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" \
-        VITE_SUPABASE_URL=http://127.0.0.1:54340 node --input-type=module - "$dir" <<'SITE09' &
+  }
+  # Serve a finished build before starting the editor's existing login deadline.
+  # Only the network-isolated browser on history 136 needs the socket bridge.
+  start_sms_preview() {
+    local anon pid
+    [[ $SMS_TEST_HISTORY == 128 || $SMS_TEST_HISTORY == 136 ]]
+    anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
+    env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" \
+      VITE_SUPABASE_URL=http://127.0.0.1:54340 node --input-type=module - "$dir" "$SMS_TEST_HISTORY" <<'SITE09' &
 import { build, preview } from 'vite';
 import { createServer, createConnection } from 'node:net';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const dir = process.argv[2];
+const bridge = process.argv[3] === '136';
 // The local config substitutes the standard Voice wrapper. Also close the
 // recorder's relative import and the direct SDK import in the inbounds room.
 const fake = resolve('e2e/team-open-local/fakeTwilioVoice.ts');
@@ -341,7 +354,8 @@ await preview({ ...config, preview: {
   host: '127.0.0.1', port: 8089, strictPort: true,
   headers: { 'Content-Security-Policy': "default-src 'self'; connect-src 'self' http://127.0.0.1:54340; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src 'none'; worker-src 'none'" },
 } });
-for (const port of [8089, 54340]) {
+writeFileSync(dir + '/preview-' + process.pid + '.ready', '', { flag: 'wx' });
+for (const port of bridge ? [8089, 54340] : []) {
   createServer(socket => {
     const local = createConnection(port, '127.0.0.1');
     local.on('error', () => socket.destroy());
@@ -351,15 +365,57 @@ for (const port of [8089, 54340]) {
   }).listen(dir + '/links/' + port + '.sock');
 }
 SITE09
-      pid=$!
-      processes+=("$pid")
-      for _ in {1..150}; do
+    pid=$!
+    processes+=("$pid")
+    for _ in {1..150}; do
+      kill -0 "$pid"
+      if [[ -f $dir/preview-$pid.ready &&
+            ( $SMS_TEST_HISTORY == 128 || ( -S $dir/links/54340.sock && -S $dir/links/8089.sock ) ) ]]; then
+        curl --noproxy '*' --fail --silent http://127.0.0.1:8089/login >/dev/null
         kill -0 "$pid"
-        [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]] && break
-        sleep 1
-      done
-      [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]]
-      curl --noproxy '*' --fail --silent http://127.0.0.1:8089/login >/dev/null
+        return
+      fi
+      sleep 1
+    done
+    echo 'The isolated SMS preview did not become ready.' >&2
+    return 1
+  }
+  run_item09() {
+    local browser_pkg
+    install_access
+    if [[ -n $owner06 ]]; then
+      install_verification_status "$owner06"
+    fi
+    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    restart_access_api
+    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
+      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
+      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
+    if [[ $AF09_STAGE == services ]]; then
+      af09_run_services
+    else
+      # No privileged key in the app, browser or fixture output. The only
+      # browser links to the host are two Unix sockets to fixed loopback ports.
+      export AF09_EXTENDED=0
+      if [[ $AF09_STAGE == extended ]]; then export AF09_EXTENDED=1; fi
+      clean+=("AF09_EXTENDED=$AF09_EXTENDED")
+      local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
+      local image=mcr.microsoft.com/playwright:v1.56.1-noble
+      browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
+      [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
+      [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
+      env -i PATH="$PATH" HOME="$dir" AF09_EXTENDED="$AF09_EXTENDED" node --experimental-strip-types "$spec" --self-test
+      docker pull --quiet "$image" >/dev/null
+      mkdir "$dir/links"
+      # Strip types on the same Node version that ran the offline checks.
+      node --input-type=module - "$spec" >"$dir/links/check.mjs" <<'STRIP09'
+import { stripTypeScriptTypes } from 'node:module';
+import { readFileSync } from 'node:fs';
+process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[2], 'utf8')));
+STRIP09
+      node --check "$dir/links/check.mjs"
+      start_sms_preview
       cat >"$dir/links/local.mjs" <<'LOOPBACK09'
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
@@ -403,12 +459,17 @@ LOOPBACK09
       if [[ $AF09_STAGE == extended ]]; then
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
-        "${clean[@]}" node e2e/automations-local/agentflow-09-fixture.mjs --platform |
+        "${clean[@]}" AF06_OWNER_ID="$owner06" node e2e/automations-local/agentflow-09-fixture.mjs --platform |
           run_isolated_browser --platform
+        [[ $("${sql[@]}" -Atc "select count(*) from auth.sessions s join public.profiles p on p.id=s.user_id
+          join auth.mfa_factors f on f.id=s.factor_id and f.user_id=p.id
+          where p.is_super_admin and s.aal='aal2' and f.status='verified'
+            and f.factor_type='totp' and f.friendly_name='Backup'") == 1 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from auth.users where last_sign_in_at is not null') == 9 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.profiles where is_super_admin') == 1 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 4 ]]
         [[ $("${sql[@]}" -Atc 'select count(*) from public.messages') == 16 ]]
+        echo 'PASS Stage B owner denial at password, primary and separate backup verification, then View As'
         echo 'PASS 8 ordinary users plus isolated owner, synthetic report records and reverse departure'
       else
         [[ $("${sql[@]}" -Atc 'select count(*) from public.calls') == 0 ]]
@@ -437,6 +498,9 @@ ALTER TABLE storage.objects OWNER TO postgres;
 ALTER TABLE storage.buckets OWNER TO postgres;
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 SQL
+      if [[ -n $owner06 ]]; then
+        prepare_realtime_target
+      fi
     fi
     while read -r file; do
       if [[ $file == */20261019015242_* ]]; then
@@ -455,6 +519,7 @@ PYJOB
     if [[ -n ${AF09_STAGE:-} ]]; then
       run_item09
     else
+      install_access
       run_access_checks
       if [[ ${AF03_SENDER_CASES:-} == 1 ]]; then
         [[ -z ${LOCAL_POSTGRES_IMAGE:-} && -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} ]]
@@ -514,16 +579,14 @@ for name in sys.argv[1:]:
     if name in expected and digest != expected[name]:
         sys.exit('Unexpected manual SMS migration or fixture: ' + name)
 PYHASH
+  [[ $SMS_TEST_HISTORY == 128 ]]
+  prepare_realtime_target
   for file in supabase/migrations/20261129{052751,052901,052927,052929,052931,052933}_*.sql "$forward" "$managed" \
       supabase/tests/automation_v2_authoring.sql supabase/tests/communications_automation_channels.sql; do
     "${sql[@]}" -f - < "$file"
   done
   node e2e/automations-local/bootstrap.mjs
-  anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
-  env -i PATH="$PATH" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" VITE_SUPABASE_URL=http://127.0.0.1:54340 \
-    node_modules/.bin/vite --config e2e/team-open-local/vite.local.config.ts >"$dir/vite.log" 2>&1 &
-  processes+=("$!")
-  curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent http://127.0.0.1:8089/login >/dev/null
+  start_sms_preview
   export AUTOMATION_TEST_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" AUTOMATION_TEST_ACCOUNT_SUFFIX=a1
   # Install with two already-enforced agencies so this is also a migration/backfill rehearsal.
   "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
@@ -616,7 +679,13 @@ SQL
   "${sql[@]}" -f - < "$sender_authoring"
   [[ $("${sql[@]}" -Atc "select private.automation_block_fields('send_sms','4') is not null") == t && $(receipts) == "$original" ]]
   echo 'PASS: all releases rolled back and reinstalled with identical SMS receipts and campaign source restrictions.'
-  "${sql[@]}" -c "notify pgrst,'reload schema'"
+  # The current editor reads its caller's verification status before opening
+  # the agreement. Install Stage A only after the historical rollback tests.
+  # Reserve a random constraint ID without creating a privileged account.
+  install_access
+  install_verification_status "$(node -p "require('node:crypto').randomUUID()")"
+  [[ $(receipts) == "$original" && $(sources) == "$original_sources" ]]
+  restart_access_api
   node e2e/automations-local/v2-editor.mjs sms-eligibility
   "${sql[@]}" -f - < scripts/tests/automations/workflow-sender-fixture.sql
   "${DENO_BIN:-deno}" run --node-modules-dir=manual --no-lock --import-map=e2e/automations-local/import-map.json \

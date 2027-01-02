@@ -5993,6 +5993,7 @@ export type Database = {
       confirm_policy_issuance: { Args: { p_request_id: string; p_policy_id: string; p_issued_on: string }; Returns: Json }
       get_policy_issuance: { Args: { p_client_id: string }; Returns: Json }
       policy_issuance_available: { Args: Record<PropertyKey, never>; Returns: boolean }
+      get_my_account_verification: { Args: Record<PropertyKey, never>; Returns: Json }
       get_my_communications_agreement: { Args: Record<PropertyKey, never>; Returns: Json }
       accept_communications_agreement: {
         Args: { p_version: string; p_expected_actor: string; p_expected_organization: string }

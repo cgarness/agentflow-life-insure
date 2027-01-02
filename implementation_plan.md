@@ -1,3 +1,157 @@
+# Item 06 · Draft PR 571 · Stabilize the isolated SMS editor login
+
+**January 1, 2027 Pacific · Approved by Chris Garness · One test runner and two project records**
+
+[Draft PR #571](https://github.com/cgarness/agentflow-life-insure/pull/571) is the only active build. Codex continues on `test/item06-owner-verification-1d7f1b10` from [4613651c](https://github.com/cgarness/agentflow-life-insure/commit/4613651c7c57715c6363bfd7670c6678065c3855). The main branch remains at `1d7f1b10`. Keep owner review on hold.
+
+## Why this follow-up is needed
+
+The [release verifier](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164895165535) confirmed all 27 test results on the same proposed merge, `b573e738`. These included both SMS histories, the activation refusal, setup rollback, owner Realtime, backup verification, View As and eight ordinary users. The full frontend suites passed with the expected skips and no runtime errors.
+
+The separate SMS workflow stopped on the [first attempt](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036/job/164892074539) and [repeat](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036/job/164893406887) while waiting for the first sign-in field. No account had signed in. The [combined job](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164892074791) exercised the same editor successfully. GitHub did not record the failed page's network events before sign-in.
+
+In isolated Chromium, a cold development server returned the login HTML while the app was still loading. One local trial timed out after 30 seconds with 962 successful responses. The other reached the form after 25.9 seconds and 1,193 successful responses. Serving the same app from the existing isolated build brought the form up in 0.88–1.78 seconds in four trials across Node 22.16.0 and 22.23.5, with four successful responses each. These trials stopped before authentication. They demonstrate a startup timing risk. They do not establish which resource delayed the GitHub runs.
+
+## Approved scope under §8
+
+| File | Intended change |
+| --- | --- |
+| `implementation_plan.md` | Add the approved supplement before implementation and retain the prior decisions. |
+| `e2e/automations-local/run.sh` | Reuse the existing isolated Vite build and preview for the 128-history SMS editor. Share the build configuration with the 136-history browser checks. Keep the socket bridge exclusive to the container browser. Check the new process and local site readiness before the existing login trial. Keep the original browser deadlines, assertions, provider blocks, pinned inputs, loopback URLs, separate histories and cleanup. |
+| `WORK_LOG.md` | Record results, the prior failed attempts, the correction, remaining checks and handoff, newest first. |
+
+## Verification and decision
+
+1. Verify the branch, tracker, open work and hosting isolation again. Finish reviewing the previous automated jobs. Record any additional failures independently. Stop for conflicting changes.
+2. Use only disposable, synthetic data. Check shell syntax, input pins, normal and interrupted startup, cleanup, local login and isolation. Run `npx tsc --noEmit`, `npm run typecheck` and `npm run check:release`. Verify that the three-file patch applies and reverses exactly.
+3. Publish one update to this draft only. Run the standalone SMS job and the complete GitHub checks on the resulting revision. Verify both histories, the original access and consent assertions, no real sends and all 27 release results. Update the V1 tracker. Leave any earlier owner request untouched and use only current results for future decisions.
+4. No changes to the app, login rules, workflows, dependencies, database, hosted settings or real accounts. No owner approval, merge, production release, enrollment, external communications or historical migration replay. Google Authenticator stays limited to Chris’s Super Admin account. The existing V1 decision defers 30-day trust.
+
+---
+
+# Item 06 · Draft PR 571 · Isolated test corrections
+
+**January 1, 2027 Pacific · Security verification · Approved by Chris Garness for one test-only update to draft #571**
+
+The sole active build is [draft PR #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Chris is the owner and Codex will update the existing branch `test/item06-owner-verification-1d7f1b10`. Its first review head is `23b112a3`, based on `1d7f1b10`. GitHub’s merge revision `cf80d69a` has the same tree as the verified local patch. The proposed follow-up changes only test infrastructure and the two project documents.
+
+## What GitHub established
+
+The [standard release command](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287402) passed, including ordinary dependency resolution. The [service rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287319) proved native notification delivery to a verified owner, no delivery for password-only or suspended sessions, tenant boundaries, restoration and ordinary-user controls. The [extended rehearsal](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287337) verified backup sign-in and View As. No real users, calls or outbound messages were involved in the rehearsals.
+
+| Failed check | Evidence and correction |
+| --- | --- |
+| [Installation](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406/job/164843287473) | The database correctly refused activation without an owner. The runner produced SQLSTATE P0002 followed by a space. The check expected a colon. Match the exact sanitized error including the migration, activation line, state and reason. Keep the refusal and rollback checks. |
+| [Reporting](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837306) and jobs sharing the same fixture | All six backdated sales fall in the preceding year on January 1 in Los Angeles. Both ordered aggregates are null. Preserve the year-to-date row count and compare empty results correctly. Check exact order on an additional nonempty snapshot as of yesterday in the agency timezone, including tie breaks. The same fixture is on main. |
+| [Automation SMS](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837373) | The historical 128-migration test starts the current app without its new status RPC. The signed-in call returned HTTP 404. Provide the real setup prerequisites before running the current editor on that disposable history. Keep the historical inputs and all existing consent and sender checks. |
+| [SMS consent browser check](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837333) | A trial click found Send disabled in the ready case. The same check passed in the combined run. In Chromium, filling the composer before access arrived reproduced the disabled button. The original failed frame did not record its input value. Wait for permission before typing, verify retained text and keep all timing and denial controls. |
+
+## File list for §8
+
+| Path | Proposed change |
+| --- | --- |
+| `implementation_plan.md` | Record this supplement before edits and retain prior decisions. |
+| `WORK_LOG.md` | Record the first draft results, corrections, checks and remaining gates, newest first. |
+| `scripts/tests/communications-agreement/item06-install.py` | Verify the exact expected no-owner refusal using the existing runner format. Reject unrelated state, file, guard, message or unexpected success. |
+| `supabase/tests/performance_sold_date.sql` | Cover empty year-to-date results and a separate nonempty ordered set without changing dates in the application or any clock. |
+| `e2e/automations-local/run.sh` | Prepare the disposable 128-history editor for the current status check. Reuse the real Stage A setup and prerequisites. Keep both SMS manifests, all access checks and the independent 136-history checks intact. |
+| `e2e/automations-local/v2-editor.mjs` | Where needed, explicitly verify that the ordinary signed-in editor receives a successful status response. Never log identities, tokens or response bodies. No mock authorization or fallback on a missing RPC. |
+| `scripts/tests/sms-responsiveness/verify-number-preview.mjs` | Wait for existing positive readiness indicators before entering the ready-case draft. Keep negative trials, contact selection and no-send checks. |
+| `scripts/tests/sms-responsiveness/measure.mjs` | Exercise the same input order when history is delayed. Wait only for SMS access and keep the assertion that typing and sending occur before history finishes. |
+
+## Verification and limits
+
+1. Confirm the exact branch, base, previous results and release isolation before any update. Check for other work. Use existing isolated fixtures and synthetic records only. No app, production database, migration, workflow, dependency, dialer, permissions or delivery changes.
+2. Run the installer error controls, SQL fixture and date-boundary checks, browser readiness and delayed-history cases, input hashes, TypeScript, project checks and release verification. Keep the original time limits and every existing assertion. Require all GitHub jobs on the resulting merge revision. Do not certify a new revision using results from a previous one.
+3. Issue one test-only update to the existing draft. No direct push to main, merge, owner approval, hosted change, enrollment, call, SMS or email. Record the result in the V1 tracker. Keep 30-day trust deferred as agreed for V1. Independent owner recovery, service coverage, the API version header, registration controls and the existing migration history still need review before production.
+
+---
+
+# Item 06 · Owner verification and recovery
+
+**January 1, 2027 Pacific · Security · In progress**
+
+Chris Garness owns the decision. Codex implements the single active build on `test/item06-owner-verification-1d7f1b10` from [main 1d7f1b10](https://github.com/cgarness/agentflow-life-insure/commit/1d7f1b10e31e747109bbbe4f1cad44fda368fb6b). Chris approved the initial sign-in work, the owner-only server checks, the private release review and the integration supplement below. The current authorization covers local tests and one isolated draft PR after checking release isolation. It excludes merging, hosted changes, live enrollment and external communications.
+
+## Product and release decisions
+
+- Require Google Authenticator for the sole Super Admin. Preserve ordinary sign-in, recovery and agency settings for Admins, Team Leaders and Agents. Use the actual signed-in owner for View As. Keep all organization, agreement and messaging checks.
+- A verified session may refresh. A fresh password sign-in, recovery, password update or authenticator change requires verification. Defer 30-day browser trust beyond V1. No local flag can grant access.
+- Treat setup and enforcement as separate operations with separate approval. Stage A exposes only caller status before the agreement and prepares owner setup. Stage B checks the verified session for protected requests. Test both stages and reversal with disposable identities. Rehearse activation refusal when prerequisites are missing.
+- Confirm independent primary and backup sign-ins, replacement and owner recovery before any activation. Review registration controls, all applicable services and migration delivery separately. Do not replay prior migrations or change provider settings.
+- The private review added a caller check before privileged welcome email handling and expanded test coverage. Preserve the delivery provider and its configuration.
+
+## Approved base candidate · 37 files
+
+- `.github/workflows/v1-03-candidate.yml`
+- `AGENT_RULES.md`
+- `WORK_LOG.md`
+- `e2e/automations-local/agentflow-09-acceptance.spec.ts`
+- `e2e/automations-local/agentflow-09-fixture.mjs`
+- `e2e/automations-local/run.sh`
+- `implementation_plan.md`
+- `scripts/tests/communications-agreement/item06-browser.py`
+- `scripts/tests/communications-agreement/item06-install.py`
+- `scripts/tests/communications-agreement/item06-run.sh`
+- `scripts/tests/communications-agreement/item06-trusted-browser.mjs`
+- `scripts/tests/communications-agreement/item06-verification.mjs`
+- `scripts/tests/dashboard-ui/verify.mjs`
+- `scripts/tests/google-sheets-ui/verify.mjs`
+- `scripts/tests/verify-v1-03-results.mjs`
+- `src/App.tsx`
+- `src/components/auth/AccountVerificationGate.tsx`
+- `src/components/auth/AuthenticatorChallenge.tsx`
+- `src/components/auth/AuthenticatorSetup.tsx`
+- `src/components/auth/__tests__/accountVerification.test.tsx`
+- `src/components/settings/MyProfile.tsx`
+- `src/components/settings/profile/AuthenticatorCard.tsx`
+- `src/components/settings/profile/ProfilePasswordCard.tsx`
+- `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx`
+- `src/components/settings/profile/__tests__/myProfileSurface.test.tsx`
+- `src/integrations/supabase/types.ts`
+- `src/lib/accountVerification.ts`
+- `src/pages/ResetPassword.tsx`
+- `src/pages/__tests__/resetPassword.test.tsx`
+- `supabase/functions/_shared/communicationsAgreement.test.ts`
+- `supabase/functions/send-welcome-email/index.test.ts`
+- `supabase/functions/send-welcome-email/index.ts`
+- `supabase/migrations/20270101211033_item06_verification_status.sql`
+- `supabase/migrations/20270101211037_item06_require_verification.sql`
+- `supabase/migrations/rollback/20270101211033_item06_verification_status.rollback.sql`
+- `supabase/migrations/rollback/20270101211037_item06_require_verification.rollback.sql`
+- `supabase/tests/item06_account_verification.sql`
+
+## File list for §8
+
+Only edit the applicable paths in this list. The changes build on the prior local candidate. Do not change application SQL, the deployment settings, the delivery provider or the contact-save implementation.
+
+| File | Proposed change |
+| --- | --- |
+| `implementation_plan.md` | Record the approved limits and report remaining gates. |
+| `WORK_LOG.md` | Add local evidence, release status and the next decision, newest first. |
+| `src/components/contacts/__tests__/fullScreenContactViewSaveFailure.test.tsx` | When needed, split the six rejected-save inputs into isolated cases so each has its own setup and cleanup. Retain the original label, every assertion and all inputs. Keep the default timeouts. |
+| `src/lib/accountVerification.ts` | Recognize the provider’s enrollment-disabled response separately and preserve all other checks. |
+| `src/components/auth/AuthenticatorSetup.tsx` | Explain closed registration clearly to the owner without suggesting repeated attempts. |
+| `src/components/settings/profile/AuthenticatorCard.tsx` | Warn when removal would leave only one authenticator. Keep surviving-device confirmation and final-device refusal. Allow a verified owner to retire a lost device. |
+| `src/components/auth/__tests__/accountVerification.test.tsx` | Cover unavailable enrollment and existing error behavior. |
+| `src/components/settings/profile/__tests__/authenticatorSettings.test.tsx` | Verify the warning, cancellation, last-device protection and ordinary-role isolation. |
+| `e2e/automations-local/agentflow-09-services.sh` | Prepare the isolated Realtime policy target in time for the agreement migration. Keep the private network, disposable services and provider isolation. |
+| `e2e/automations-local/agentflow-09-services.mjs` | Keep all eight ordinary users’ tests. Add a separate disposable owner check for notification delivery, denied password-only access, agency boundaries and suspension. Use an acknowledged subscription and independent delivery controls. |
+| `e2e/automations-local/agentflow-09-fixture.mjs` | Reuse the real local Auth owner setup and primary and backup checks. Keep private data out of output. |
+| `e2e/automations-local/run.sh` | Wire the isolated owner service check and update reviewed input pins. Keep both historical SMS manifests and all existing checks. |
+| `scripts/tests/verify-v1-03-results.mjs` | Update exact inventories only for demonstrated additions. Retain every previous case, both skip lists, duplicate counts and failure controls. |
+| `.github/workflows/v1-03-candidate.yml` | Supply the same disposable verification helper to the service job. Preserve merge-parent checks, read-only permissions, required receipts and owner review. |
+
+## Verification and publication
+
+1. Run TypeScript, release checks with inert settings, focused sign-in and contact-save tests, and both complete frontend suites. Preserve every original case and expected skip. Keep failures in the review record.
+2. Verify the isolated SQL, Auth and browser flows. Exercise closed enrollment and device removal warnings. Use only synthetic fixtures and prevent external sends. Review all 31 pinned inputs and both historical SMS manifests.
+3. Check exact GitHub base and branch, hosted environment isolation and the 40-path cumulative patch before publishing. Verify application and reversal on a clean copy. Stop at a private handoff if isolation is uncertain.
+4. On the exact draft merge revision, require the normal release dependency check, installer, owner View As and native Realtime tests alongside every existing CI job. Require explicit results for verified delivery and denial controls. Keep the owner review pending.
+5. Record verification and blockers in the V1 tracker. Leave setup, activation and release for subsequent decisions.
+
+---
+
 # Item 04 · Rebuild an empty AgentFlow database
 
 December 31, 2026 Pacific · Owner Chris Garness · Test branch `test/v1-04-install-58c39713` · Application snapshot `58c397134d4045afef68a936bd7f8aa83f25786d`

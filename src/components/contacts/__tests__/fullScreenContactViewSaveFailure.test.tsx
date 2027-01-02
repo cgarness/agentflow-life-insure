@@ -215,14 +215,18 @@ describe("FullScreenContactView.handleSave — a refused save is reported, not s
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("falls back to a safe message when the rejection carries no usable one", async () => {
-    for (const thrown of [new Error(""), new Error("   "), "a bare string", { code: 42 }, null, undefined]) {
-      cleanup();
-      h.errorToasts.length = 0;
-      h.successToasts.length = 0;
-      onUpdate = vi.fn(async () => {
-        throw thrown;
-      });
+  // Give each rejection a fresh editor and the normal per-test timeout.
+  const fallback = "falls back to a safe message when the rejection carries no usable one";
+  for (const [label, thrown] of [
+    [fallback, new Error("")],
+    [`${fallback} (whitespace-only Error)`, new Error("   ")],
+    [`${fallback} (string)`, "a bare string"],
+    [`${fallback} (object with only a code)`, { code: 42 }],
+    [`${fallback} (null)`, null],
+    [`${fallback} (undefined)`, undefined],
+  ] as const) {
+    it(label, async () => {
+      onUpdate.mockRejectedValue(thrown);
       await renderAndEdit();
       save();
 
@@ -230,8 +234,8 @@ describe("FullScreenContactView.handleSave — a refused save is reported, not s
       expect(h.errorToasts[0]).toBe("Failed to save contact");
       expect(h.successToasts).toHaveLength(0);
       expect(inEditMode()).toBe(true);
-    }
-  });
+    });
+  }
 
   it("stays recoverable — a retry that succeeds completes normally", async () => {
     let attempt = 0;

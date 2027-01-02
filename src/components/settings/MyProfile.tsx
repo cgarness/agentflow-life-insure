@@ -8,10 +8,11 @@ import { ProfileStateLicensesCard } from "./profile/ProfileStateLicensesCard";
 import { ProfileCarriersCard } from "./profile/ProfileCarriersCard";
 import { ProfilePreferencesCard } from "./profile/ProfilePreferencesCard";
 import { ProfileGoalsCard } from "./profile/ProfileGoalsCard";
+import { AuthenticatorCard } from "./profile/AuthenticatorCard";
 import { ProfilePasswordCard } from "./profile/ProfilePasswordCard";
 
 const MyProfile: React.FC = () => {
-  const { user } = useAuth();
+  const { user, realProfile, isImpersonating } = useAuth();
 
   if (!user) {
     return (
@@ -34,7 +35,12 @@ const MyProfile: React.FC = () => {
       <ProfileCarriersCard />
       <ProfilePreferencesCard />
       <ProfileGoalsCard />
-      <ProfilePasswordCard />
+      {!isImpersonating && realProfile?.id === user.id && (
+        <>
+          {realProfile.is_super_admin === true && <AuthenticatorCard />}
+          <ProfilePasswordCard />
+        </>
+      )}
     </div>
   );
 };

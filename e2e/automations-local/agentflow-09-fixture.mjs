@@ -1,9 +1,12 @@
-// Only for the fresh 136-history browser stage of run.sh. The single output is a
-// private pipe to Playwright. Neither the Auth responses nor the pipe are logged.
+// Fresh 136-history stages of run.sh only. Output is a private pipe to
+// Playwright or the service test. Neither Auth responses nor the pipe are logged.
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { fstatSync } from "node:fs";
+import { fstatSync, readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { AuthClient } from "@supabase/auth-js";
 import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
 
 const revision = "e9fc3d9a730e336b967ad70334e2de52eb412927";
 const roles = { admin: "Admin", leader: "Team Leader", owner: "Agent", receiver: "Agent" };
@@ -32,13 +35,16 @@ async function createActor(settings, agency, key, org, upline) {
   const email = address(agency, key);
   const password = randomBytes(30).toString("base64url");
   // Trusted app metadata is separate from the fields read by handle_new_user.
-  // Only GoTrue issues identities. The browser will create the first session.
+  // Only GoTrue issues identities. Reserve the local constraint's UUID for the
+  // sole owner. Ordinary users always create their first session in Chromium.
+  const id = key === "platform" ? process.env.AF06_OWNER_ID : undefined;
+  if (key === "platform") requireFixture(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id));
   const response = await fetch(settings.API_URL + "/auth/v1/admin/users", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
     headers: { "Content-Type": "application/json", apikey: settings.SERVICE_ROLE_KEY,
       Authorization: "Bearer " + settings.SERVICE_ROLE_KEY },
     body: JSON.stringify({
-      email, password, email_confirm: true,
+      id, email, password, email_confirm: true,
       app_metadata: { organization_id: org, role },
       user_metadata: { organization_id: org, role, first_name: title(agency),
         last_name: title(key), upline_id: upline, needs_app_wizard: false, app_wizard_completed: true },
@@ -46,7 +52,7 @@ async function createActor(settings, agency, key, org, upline) {
   });
   requireFixture(response.ok);
   const user = await response.json();
-  requireFixture(user.email === email && typeof user.id === "string" &&
+  requireFixture((!id || user.id === id) && user.email === email && typeof user.id === "string" &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(user.id));
   return { id: user.id, password };
 }
@@ -77,6 +83,136 @@ function reportAndLinkRows(agency, {org, lead, control, users, contacts}) {
     ) AS fixture(current_id,kind,prior_id,marker);`;
 }
 
+// Generate codes only for the local Auth service's own disposable factors.
+// Seeds stay in host memory. No login, code or response in arguments or logs.
+function code(factor) {
+  const value = execFileSync("python3", ["-c", "import sys,pyotp; print(pyotp.TOTP(sys.stdin.read()).now())"],
+    { input: factor.totp.secret, encoding: "utf8", stdio: "pipe", timeout: 5000 }).trim();
+  requireFixture(/^\d{6}$/.test(value));
+  return value;
+}
+
+async function prepareVerification(settings, actor, service = false) {
+  stage = "owner enrollment";
+  const client = new AuthClient({
+    url: settings.API_URL + "/auth/v1", headers: { apikey: settings.ANON_KEY },
+    autoRefreshToken: false, persistSession: false, detectSessionInUrl: false,
+    fetch: (url, options) => {
+      requireFixture(new URL(url).origin === "http://127.0.0.1:54340");
+      return fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(20000) });
+    },
+  });
+  const ok = result => { requireFixture(!result.error); return result.data; };
+  const login = async () => {
+    const signed = ok(await client.signInWithPassword({ email: address("cedar","platform"), password: actor.password }));
+    requireFixture(signed.user.id === actor.id);
+    requireFixture(ok(await client.mfa.getAuthenticatorAssuranceLevel()).currentLevel === "aal1");
+  };
+  const prove = async factor => {
+    const used = ok(await client.mfa.challengeAndVerify({ factorId: factor.id, code: code(factor) }));
+    requireFixture(used.user.id === actor.id);
+    requireFixture(ok(await client.mfa.getAuthenticatorAssuranceLevel()).currentLevel === "aal2");
+  };
+  await login();
+  const factors = [];
+  for (const friendlyName of ["Primary", "Backup"]) {
+    const factor = ok(await client.mfa.enroll({ factorType: "totp", friendlyName }));
+    requireFixture(factor.totp.secret && factors.every(f => f.id !== factor.id && f.totp.secret !== factor.totp.secret));
+    if (Date.now() % 30000 > 25000) await delay(30500 - Date.now() % 30000);
+    await prove(factor);
+    factors.push(factor);
+  }
+  ok(await client.signOut({ scope: "local" }));
+  requireFixture(sql(`SELECT count(*) FROM auth.mfa_factors WHERE user_id='${actor.id}'
+    AND factor_type='totp' AND status='verified'`) === "2");
+  stage = "isolated verification enforcement";
+  sql(readFileSync("supabase/migrations/20270101211037_item06_require_verification.sql", "utf8"));
+  // A new time window prevents reuse of either enrollment code. A fresh
+  // password-only login must be denied before an independent primary proof.
+  await delay(30500 - Date.now() % 30000);
+  await login();
+  const agreement = async () => {
+    const { session } = ok(await client.getSession());
+    return fetch(settings.API_URL + "/rest/v1/rpc/get_my_communications_agreement", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
+      headers: { apikey: settings.ANON_KEY, Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
+      body: "{}",
+    });
+  };
+  const denied = await agreement();
+  requireFixture(denied.status === 401 && (await denied.json()).code === "PT401");
+  stage = "owner primary verification";
+  await prove(factors[0]);
+  requireFixture((await agreement()).ok);
+  ok(await client.signOut({ scope: "local" }));
+  requireFixture(sql(`SELECT count(*) FROM auth.sessions WHERE user_id='${actor.id}'`) === "0");
+  if (service) {
+    // Two independent, active Auth sessions for one disposable identity.
+    // The backup is verified before starting the password-only session.
+    stage = "owner backup verification";
+    await login();
+    if (Date.now() % 30000 > 25000) await delay(30500 - Date.now() % 30000);
+    await prove(factors[1]);
+    requireFixture((await agreement()).ok);
+    const verified = ok(await client.getSession()).session.access_token;
+    await login();
+    const passwordOnly = ok(await client.getSession()).session.access_token;
+    const blocked = await agreement();
+    requireFixture(verified && passwordOnly && verified !== passwordOnly &&
+      blocked.status === 401 && (await blocked.json()).code === "PT401");
+    return { id: actor.id, verified, passwordOnly };
+  }
+  // The browser has its own fresh sign-in. Send only a short-lived backup
+  // code through the existing private pipe, with ample time to enter it.
+  if (Date.now() % 30000 > 6000) await delay(30500 - Date.now() % 30000);
+  return code(factors[1]);
+}
+
+async function createOwner(settings, org) {
+  stage = "isolated owner creation";
+  const actor = await createActor(settings,"cedar","platform",org,null);
+  sql(`BEGIN;
+    UPDATE public.profiles SET onboarding_complete=true, is_super_admin=true
+      WHERE id='${actor.id}' AND organization_id='${org}' AND status='Active' AND role='Admin'
+        AND email='${address("cedar","platform")}' AND NOT is_super_admin;
+    INSERT INTO private.communications_agreement_acceptances(actor_id,organization_id,version,terms_text)
+      SELECT '${actor.id}','${org}',version,terms_text FROM private.current_communications_agreement();
+    DO $$ BEGIN
+      IF (SELECT count(*) FROM public.profiles WHERE is_super_admin)<>1
+        OR NOT EXISTS(SELECT FROM public.profiles WHERE id='${actor.id}' AND is_super_admin)
+        OR EXISTS (SELECT FROM auth.sessions WHERE user_id='${actor.id}')
+        THEN RAISE EXCEPTION 'Isolated owner setup failed'; END IF;
+    END $$;
+    COMMIT;`);
+  return actor;
+}
+
+// Called in-process after the eight ordinary service sign-ins. Only return
+// short-lived access tokens to the local Realtime clients, never to stdout.
+export async function prepareServiceOwner() {
+  const env = process.env;
+  requireFixture(env.AF09_STAGE === "services" && !extended && env.AF09_DISPOSABLE_STACK === revision &&
+    env.PGOPTIONS === "-c agentflow.synthetic_channels=on" && env.PGPASSWORD &&
+    /^af-auto-test-[0-9]+-db$/.test(env.AUTOMATIONS_DB_CONTAINER) && fstatSync(0).isFIFO() &&
+    !env.DEBUG && !env.NODE_DEBUG && !env.NODE_USE_ENV_PROXY && !env.DOCKER_HOST && !env.DOCKER_CONTEXT);
+  const { settings } = await import("./fixture.mjs");
+  requireFixture(settings.API_URL === "http://127.0.0.1:54340" && settings.DB_CONTAINER === env.AUTOMATIONS_DB_CONTAINER);
+  const org = sql(`
+    SELECT id FROM public.organizations WHERE slug='af09-cedar'
+      AND current_database()='postgres' AND current_user='postgres'
+      AND current_setting('agentflow.synthetic_channels',true)='on'
+      AND current_setting('cron.launch_active_jobs',true)='off'
+      AND EXISTS (SELECT FROM private.twilio_provisioning_gate WHERE singleton AND NOT enabled)
+      AND NOT EXISTS (SELECT FROM private.workflow_engine_config WHERE supabase_url<>'')
+      AND (SELECT count(*) FROM public.profiles)=8
+      AND (SELECT count(*) FROM auth.users)=8
+      AND (SELECT count(*) FROM auth.users WHERE last_sign_in_at IS NOT NULL)=8
+      AND NOT EXISTS (SELECT FROM public.profiles WHERE is_super_admin)
+      AND NOT EXISTS (SELECT FROM public.sms_dispatches);`);
+  requireFixture(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(org));
+  return prepareVerification(settings, await createOwner(settings, org), true);
+}
+
 // This is a second pipe after the ordinary runs are complete. No service or
 // database credential goes to the browser. No real owner account is used.
 async function platformExercise(settings) {
@@ -99,22 +235,9 @@ async function platformExercise(settings) {
       AND NOT EXISTS (SELECT FROM public.sms_dispatches);
   `).split("|");
   requireFixture([org,target].every(id => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)));
-  stage = "isolated owner creation";
-  const actor = await createActor(settings,"cedar","platform",org,null);
-  sql(`BEGIN;
-    UPDATE public.profiles SET onboarding_complete=true, is_super_admin=true
-      WHERE id='${actor.id}' AND organization_id='${org}' AND status='Active' AND role='Admin'
-        AND email='${address("cedar","platform")}' AND NOT is_super_admin;
-    INSERT INTO private.communications_agreement_acceptances(actor_id,organization_id,version,terms_text)
-      SELECT '${actor.id}','${org}',version,terms_text FROM private.current_communications_agreement();
-    DO $$ BEGIN
-      IF (SELECT count(*) FROM public.profiles WHERE is_super_admin)<>1
-        OR NOT EXISTS(SELECT FROM public.profiles WHERE id='${actor.id}' AND is_super_admin)
-        OR EXISTS (SELECT FROM auth.sessions WHERE user_id='${actor.id}')
-        THEN RAISE EXCEPTION 'Isolated owner setup failed'; END IF;
-    END $$;
-    COMMIT;`);
-  process.stdout.write(JSON.stringify({revision,org,target,actor}));
+  const actor = await createOwner(settings, org);
+  const backupCode = await prepareVerification(settings,actor);
+  process.stdout.write(JSON.stringify({revision,org,target,actor,backupCode}));
 }
 
 const prepare = `
@@ -377,7 +500,7 @@ async function main() {
   process.stdout.write(JSON.stringify(input));
 }
 
-main().catch(() => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => {
   console.error("AgentFlow 09 fixture failed during " + stage);
   process.exitCode = 1;
 });
