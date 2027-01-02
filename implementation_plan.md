@@ -1,3 +1,34 @@
+# Item 06 · Draft PR 571 · Stabilize the isolated SMS editor login
+
+**January 1, 2027 Pacific · Approved by Chris Garness · One test runner and two project records**
+
+[Draft PR #571](https://github.com/cgarness/agentflow-life-insure/pull/571) is the only active build. Codex continues on `test/item06-owner-verification-1d7f1b10` from [4613651c](https://github.com/cgarness/agentflow-life-insure/commit/4613651c7c57715c6363bfd7670c6678065c3855). The main branch remains at `1d7f1b10`. Keep owner review on hold.
+
+## Why this follow-up is needed
+
+The [release verifier](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164895165535) confirmed all 27 test results on the same proposed merge, `b573e738`. These included both SMS histories, the activation refusal, setup rollback, owner Realtime, backup verification, View As and eight ordinary users. The full frontend suites passed with the expected skips and no runtime errors.
+
+The separate SMS workflow stopped on the [first attempt](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036/job/164892074539) and [repeat](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036/job/164893406887) while waiting for the first sign-in field. No account had signed in. The [combined job](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164892074791) exercised the same editor successfully. GitHub did not record the failed page's network events before sign-in.
+
+In isolated Chromium, a cold development server returned the login HTML while the app was still loading. One local trial timed out after 30 seconds with 962 successful responses. The other reached the form after 25.9 seconds and 1,193 successful responses. Serving the same app from the existing isolated build brought the form up in 0.88–1.78 seconds in four trials across Node 22.16.0 and 22.23.5, with four successful responses each. These trials stopped before authentication. They demonstrate a startup timing risk. They do not establish which resource delayed the GitHub runs.
+
+## Approved scope under §8
+
+| File | Intended change |
+| --- | --- |
+| `implementation_plan.md` | Add the approved supplement before implementation and retain the prior decisions. |
+| `e2e/automations-local/run.sh` | Reuse the existing isolated Vite build and preview for the 128-history SMS editor. Share the build configuration with the 136-history browser checks. Keep the socket bridge exclusive to the container browser. Check the new process and local site readiness before the existing login trial. Keep the original browser deadlines, assertions, provider blocks, pinned inputs, loopback URLs, separate histories and cleanup. |
+| `WORK_LOG.md` | Record results, the prior failed attempts, the correction, remaining checks and handoff, newest first. |
+
+## Verification and decision
+
+1. Verify the branch, tracker, open work and hosting isolation again. Finish reviewing the previous automated jobs. Record any additional failures independently. Stop for conflicting changes.
+2. Use only disposable, synthetic data. Check shell syntax, input pins, normal and interrupted startup, cleanup, local login and isolation. Run `npx tsc --noEmit`, `npm run typecheck` and `npm run check:release`. Verify that the three-file patch applies and reverses exactly.
+3. Publish one update to this draft only. Run the standalone SMS job and the complete GitHub checks on the resulting revision. Verify both histories, the original access and consent assertions, no real sends and all 27 release results. Update the V1 tracker. Leave any earlier owner request untouched and use only current results for future decisions.
+4. No changes to the app, login rules, workflows, dependencies, database, hosted settings or real accounts. No owner approval, merge, production release, enrollment, external communications or historical migration replay. Google Authenticator stays limited to Chris’s Super Admin account. The existing V1 decision defers 30-day trust.
+
+---
+
 # Item 06 · Draft PR 571 · Isolated test corrections
 
 **January 1, 2027 Pacific · Security verification · Approved by Chris Garness for one test-only update to draft #571**

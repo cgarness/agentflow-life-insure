@@ -1,3 +1,15 @@
+## January 1, 2027 Pacific · Item 06 · Isolated SMS editor startup
+
+**In progress.** Chris Garness approved this three-file correction and one update to [draft #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Codex started from `4613651c` on `test/item06-owner-verification-1d7f1b10`, with main at `1d7f1b10`. The earlier [release verifier](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005035/job/164895165535) confirmed 27 test results on `b573e738`. Reports and commissions passed. Twelve workflows passed, one awaited owner review and the [separate SMS test](https://github.com/cgarness/agentflow-life-insure/actions/runs/53246005036) timed out twice at the first login field. The local development server also timed out once while loading the app. The GitHub logs did not identify a specific delayed resource.
+
+**Files touched.** `implementation_plan.md`, `e2e/automations-local/run.sh` and `WORK_LOG.md`. The historical SMS editor now starts from the same isolated bundle as the two-agency browser. It checks the preview process, its readiness marker and the login page before the browser starts. Only the container browser uses the socket bridge. The browser deadline, authorization and sender checks, Voice substitute, network restrictions and cleanup remain intact.
+
+**Local verification.** Shell and JavaScript syntax, 31 pinned inputs, both historical manifests, ordered SQL checks, direct TypeScript, project typecheck and five release runner tests passed. Four Chromium trials on Node 22.16.0 and 22.23.5 reached the first login field in 0.86–1.43 seconds. The isolated preview blocked external styles as intended. Normal teardown passed. An interrupted build and an unrelated server returning HTTP 200 at the login path were both rejected and cleaned up. The local release command passed with 138 lint warnings, zero errors and a successful Vite build.
+
+**Handoff.** Test and documentation changes only. No changes to app behavior, workflows, migrations, hosted settings or real accounts. Docker is unavailable locally. Require fresh GitHub results on the new proposed merge, including both histories, the container browser and all release checks. Keep earlier owner review untouched. Private recovery, provider and registration controls, service coverage and migration delivery remain separate. Thirty-day browser trust is deferred beyond V1.
+
+---
+
 ## January 1, 2027 Pacific · Item 06 · Draft #571 test corrections
 
 **In progress.** Chris Garness approved eight files and one update to [draft #571](https://github.com/cgarness/agentflow-life-insure/pull/571). Codex started from `23b112a3` on `test/item06-owner-verification-1d7f1b10`, based on `1d7f1b10`. The original [isolated run](https://github.com/cgarness/agentflow-life-insure/actions/runs/53230837406) passed 22 of 27 required jobs. Both frontend suites, standard release, native owner Realtime, two-agency browser checks and owner View As passed. Eight of fourteen workflows passed overall. The owner review was skipped as required.

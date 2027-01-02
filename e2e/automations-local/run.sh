@@ -303,48 +303,20 @@ for (let i = 0; i < 50; i++) {
 throw Error('Disposable API did not confirm access to the message schema');
 READY09
   }
-  run_item09() {
-    local pid anon browser_pkg
-    install_access
-    if [[ -n $owner06 ]]; then
-      install_verification_status "$owner06"
-    fi
-    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
-    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
-    restart_access_api
-    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
-      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
-      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
-    if [[ $AF09_STAGE == services ]]; then
-      af09_run_services
-    else
-      # No privileged key in the app, browser or fixture output. The only
-      # browser links to the host are two Unix sockets to fixed loopback ports.
-      export AF09_EXTENDED=0
-      if [[ $AF09_STAGE == extended ]]; then export AF09_EXTENDED=1; fi
-      clean+=("AF09_EXTENDED=$AF09_EXTENDED")
-      local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
-      local image=mcr.microsoft.com/playwright:v1.56.1-noble
-      browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
-      [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
-      [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
-      env -i PATH="$PATH" HOME="$dir" AF09_EXTENDED="$AF09_EXTENDED" node --experimental-strip-types "$spec" --self-test
-      docker pull --quiet "$image" >/dev/null
-      mkdir "$dir/links"
-      # Strip types on the same Node version that ran the offline checks.
-      node --input-type=module - "$spec" >"$dir/links/check.mjs" <<'STRIP09'
-import { stripTypeScriptTypes } from 'node:module';
-import { readFileSync } from 'node:fs';
-process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[2], 'utf8')));
-STRIP09
-      node --check "$dir/links/check.mjs"
-      anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
-      env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" \
-        VITE_SUPABASE_URL=http://127.0.0.1:54340 node --input-type=module - "$dir" <<'SITE09' &
+  # Serve a finished build before starting the editor's existing login deadline.
+  # Only the network-isolated browser on history 136 needs the socket bridge.
+  start_sms_preview() {
+    local anon pid
+    [[ $SMS_TEST_HISTORY == 128 || $SMS_TEST_HISTORY == 136 ]]
+    anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
+    env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" \
+      VITE_SUPABASE_URL=http://127.0.0.1:54340 node --input-type=module - "$dir" "$SMS_TEST_HISTORY" <<'SITE09' &
 import { build, preview } from 'vite';
 import { createServer, createConnection } from 'node:net';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const dir = process.argv[2];
+const bridge = process.argv[3] === '136';
 // The local config substitutes the standard Voice wrapper. Also close the
 // recorder's relative import and the direct SDK import in the inbounds room.
 const fake = resolve('e2e/team-open-local/fakeTwilioVoice.ts');
@@ -382,7 +354,8 @@ await preview({ ...config, preview: {
   host: '127.0.0.1', port: 8089, strictPort: true,
   headers: { 'Content-Security-Policy': "default-src 'self'; connect-src 'self' http://127.0.0.1:54340; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-src 'none'; worker-src 'none'" },
 } });
-for (const port of [8089, 54340]) {
+writeFileSync(dir + '/preview-' + process.pid + '.ready', '', { flag: 'wx' });
+for (const port of bridge ? [8089, 54340] : []) {
   createServer(socket => {
     const local = createConnection(port, '127.0.0.1');
     local.on('error', () => socket.destroy());
@@ -392,15 +365,57 @@ for (const port of [8089, 54340]) {
   }).listen(dir + '/links/' + port + '.sock');
 }
 SITE09
-      pid=$!
-      processes+=("$pid")
-      for _ in {1..150}; do
+    pid=$!
+    processes+=("$pid")
+    for _ in {1..150}; do
+      kill -0 "$pid"
+      if [[ -f $dir/preview-$pid.ready &&
+            ( $SMS_TEST_HISTORY == 128 || ( -S $dir/links/54340.sock && -S $dir/links/8089.sock ) ) ]]; then
+        curl --noproxy '*' --fail --silent http://127.0.0.1:8089/login >/dev/null
         kill -0 "$pid"
-        [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]] && break
-        sleep 1
-      done
-      [[ -S $dir/links/54340.sock && -S $dir/links/8089.sock ]]
-      curl --noproxy '*' --fail --silent http://127.0.0.1:8089/login >/dev/null
+        return
+      fi
+      sleep 1
+    done
+    echo 'The isolated SMS preview did not become ready.' >&2
+    return 1
+  }
+  run_item09() {
+    local browser_pkg
+    install_access
+    if [[ -n $owner06 ]]; then
+      install_verification_status "$owner06"
+    fi
+    [[ $("${sql[@]}" -Atc 'show cron.launch_active_jobs') == off ]]
+    [[ $("${sql[@]}" -Atc 'select count(*) from public.sms_dispatches') == 0 ]]
+    restart_access_api
+    local clean=(env -i PATH="$PATH" HOME="$dir" NO_PROXY='*' PGOPTIONS="$PGOPTIONS"
+      AUTOMATIONS_DB_CONTAINER="$db" AUTOMATIONS_LOCAL_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS"
+      AF09_DISPOSABLE_STACK="$AF09_DISPOSABLE_STACK" PGPASSWORD="$PGPASSWORD")
+    if [[ $AF09_STAGE == services ]]; then
+      af09_run_services
+    else
+      # No privileged key in the app, browser or fixture output. The only
+      # browser links to the host are two Unix sockets to fixed loopback ports.
+      export AF09_EXTENDED=0
+      if [[ $AF09_STAGE == extended ]]; then export AF09_EXTENDED=1; fi
+      clean+=("AF09_EXTENDED=$AF09_EXTENDED")
+      local spec=e2e/automations-local/agentflow-09-acceptance.spec.ts
+      local image=mcr.microsoft.com/playwright:v1.56.1-noble
+      browser_pkg=$(dirname "${PLAYWRIGHT_MODULE:?Install the pinned test browser}")
+      [[ $(node -p "require(process.env.PLAYWRIGHT_MODULE+'/package.json').version") == 1.56.1 ]]
+      [[ $(node -p "require('node:module').createRequire(process.env.PLAYWRIGHT_MODULE+'/index.js')('playwright-core/package.json').version") == 1.56.1 ]]
+      env -i PATH="$PATH" HOME="$dir" AF09_EXTENDED="$AF09_EXTENDED" node --experimental-strip-types "$spec" --self-test
+      docker pull --quiet "$image" >/dev/null
+      mkdir "$dir/links"
+      # Strip types on the same Node version that ran the offline checks.
+      node --input-type=module - "$spec" >"$dir/links/check.mjs" <<'STRIP09'
+import { stripTypeScriptTypes } from 'node:module';
+import { readFileSync } from 'node:fs';
+process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[2], 'utf8')));
+STRIP09
+      node --check "$dir/links/check.mjs"
+      start_sms_preview
       cat >"$dir/links/local.mjs" <<'LOOPBACK09'
 import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
@@ -571,11 +586,7 @@ PYHASH
     "${sql[@]}" -f - < "$file"
   done
   node e2e/automations-local/bootstrap.mjs
-  anon=$(node -pe 'require(process.env.AUTOMATIONS_LOCAL_SETTINGS).ANON_KEY')
-  env -i PATH="$PATH" NO_PROXY='*' VITE_SUPABASE_ANON_KEY="$anon" VITE_SUPABASE_URL=http://127.0.0.1:54340 \
-    node_modules/.bin/vite --config e2e/team-open-local/vite.local.config.ts >"$dir/vite.log" 2>&1 &
-  processes+=("$!")
-  curl --retry 30 --retry-all-errors --retry-delay 1 --fail --silent http://127.0.0.1:8089/login >/dev/null
+  start_sms_preview
   export AUTOMATION_TEST_SETTINGS="$AUTOMATIONS_LOCAL_SETTINGS" AUTOMATION_TEST_ACCOUNT_SUFFIX=a1
   # Install with two already-enforced agencies so this is also a migration/backfill rehearsal.
   "${sql[@]}" -v sms_eligibility=true -f - < scripts/tests/automations/channel-fixture.sql
